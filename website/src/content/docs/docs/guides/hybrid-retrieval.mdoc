@@ -46,8 +46,8 @@ Use the explicit form when candidate limits, filters, or weights differ by
 stage. `rrf_weights` length must equal the prefetch count.
 
 `USING bm25` without an explicit model resolves to the server-side
-`Qdrant/bm25` model — queries embed with unit weights and documents with tf
-saturation, staying wire-compatible with Qdrant's `qdrant/bm25`:
+`Qdrant/bm25` model. On remote Qdrant (1.15+) the server runs the inference; on
+Edge, `qdrant-edge` runs `EdgeBm25`. QQL does not tokenize or score BM25 itself:
 
 {% qqlExample title="bm25 defaults" %}
 ```sql

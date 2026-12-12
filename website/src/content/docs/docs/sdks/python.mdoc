@@ -382,7 +382,7 @@ print(tokenize(query))
 | `compile(source, params=...)` | route dictionary | Obtain the Qdrant method, path, and payload (optionally binding params) |
 | `bind(query, params, *, truncate_vectors=False)` | bound string or `Stmt` | Substitute `:name` / `?` parameters; `Stmt` + `truncate_vectors=True` returns a readable string |
 | `inject_filter` / `execute` | host-friendly convenience result | One-shot transform or execution |
-| `HttpEmbedder` | embedder object | Supply remote dense, multi, image, and rerank endpoints (sparse resolves to local BM25; see the embedder ladder in the API surface reference) |
+| `HttpEmbedder` | embedder object | Supply remote dense, multi, image, and rerank endpoints (sparse `qdrant/bm25` is delegated to Qdrant server-side inference; see the embedder ladder in the API surface reference) |
 
 `HttpEmbedder` accepts dense plus optional multi, image, and rerank groups:
 

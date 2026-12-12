@@ -298,7 +298,7 @@ binding](/docs/language/queries/#parameter-binding--prepared-queries).
 | `QQL-EMBEDDING-IMAGE` | Image embedding is unavailable (no image/CLIP vision path configured) |
 | `QQL-EMBEDDING-MODEL` | The requested embedding model is not available from the configured embedder |
 | `QQL-EMBEDDING-MULTI` | Multivector embedding is unavailable (no multi path configured) |
-| `QQL-EMBEDDING-SPARSE` | Sparse embedding is unavailable on this embedder (non-default `MODEL` with local BM25) |
+| `QQL-EMBEDDING-SPARSE` | Sparse embedding is unavailable on this embedder (a sparse `MODEL` other than `qdrant/bm25` that this embedder cannot serve) |
 
 ## Lint & formatting
 

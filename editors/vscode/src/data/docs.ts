@@ -239,7 +239,7 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     title: "SPARSE",
     category: "DDL / mode",
     summary:
-      "Sparse (BM25-style) vector column or retrieval leg. Per-vector alter: `WITH SPARSE name (SPARSE (…) | INDEX (…))`. Local BM25 document tuning (`k1`, `b`, `avg_len`) lives in the SDKs (`setBm25Params`, write-path only) — not in QQL.",
+      "Sparse vector column or retrieval leg. Per-vector alter: `WITH SPARSE name (SPARSE (…) | INDEX (…))`. BM25 sparse vectors (`MODEL 'qdrant/bm25'`) are produced by Qdrant (server inference or qdrant-edge), not by QQL.",
     example: "ALTER COLLECTION docs WITH SPARSE bm25 (SPARSE (modifier = 'idf'));",
   },
   MULTIVECTOR: {

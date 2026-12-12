@@ -71,7 +71,7 @@ Key decisions:
 - Bare `USING HYBRID` needs schema with exactly one dense and one sparse vector. Name them explicitly when the collection holds more than one of either kind.
 - `FUSION` defaults to `RRF`. Use `FUSION DBSF` for distribution-based score fusion.
 - RRF tuning lives in `PARAMS (rrf_k = 60, rrf_weights = [0.8, 0.2])`. Never in `WITH (...)`.
-- Sparse leg embeds with local BM25. Query weights stay unit. Document weights use tf saturation. See `qql-embeddings.md`.
+- Sparse leg uses Qdrant BM25: server-side `qdrant/bm25` inference on remote Qdrant, `qdrant-edge` `EdgeBm25` on Edge. QQL does not tokenize or score. See `qql-embeddings.md`.
 
 ## 4. Fusion over prefetches
 

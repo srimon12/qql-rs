@@ -160,7 +160,7 @@ before assuming a dense config covers multi-vector, image, or rerank work:
 
 | Capability | Node `HttpEmbedder` | Python `HttpEmbedder` | WASM client |
 |---|---|---|---|
-| Dense text (`endpoint`, `model`, `dimension`) | yes | yes (dense settings; sparse resolves to local BM25) | yes via `setHttpEmbedder(endpoint, model, dimension)` |
+| Dense text (`endpoint`, `model`, `dimension`) | yes | yes (dense settings; sparse `qdrant/bm25` is delegated to Qdrant server-side inference) | yes via `setHttpEmbedder(endpoint, model, dimension)` |
 | Multi or ColBERT (`multiEndpoint`, `multiModel`, `multiDimension`) | yes | yes | yes via `setHttpMultiEmbedder(endpoint, model, dimension)` |
 | Image or CLIP (`imageEndpoint`, `imageModel`, `imageDimension`) | yes | yes | yes via `setHttpImageEmbedder(endpoint, model, dimension)` |
 | Cross-encoder rerank (`rerankEndpoint`, `rerankModel`) | yes | yes | yes via `setHttpReranker(endpoint, model)` |
