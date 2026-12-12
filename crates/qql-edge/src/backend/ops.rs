@@ -135,6 +135,8 @@ impl QdrantOps for EdgeQdrant {
                         qdrant_edge::VectorStorageDatatype::Float16 => "float16",
                         qdrant_edge::VectorStorageDatatype::Uint8 => "uint8",
                         qdrant_edge::VectorStorageDatatype::Turbo4 => "turbo4",
+ qdrant_edge::VectorStorageDatatype::Turbo8 => "turbo8",
+ qdrant_edge::VectorStorageDatatype::Turbo16 => "turbo16",
                     }
                     .to_string()
                 }),
@@ -171,6 +173,8 @@ impl QdrantOps for EdgeQdrant {
                                 qdrant_edge::VectorStorageDatatype::Float16 => "float16",
                                 qdrant_edge::VectorStorageDatatype::Uint8 => "uint8",
                                 qdrant_edge::VectorStorageDatatype::Turbo4 => "turbo4",
+                                qdrant_edge::VectorStorageDatatype::Turbo8 => "turbo8",
+                                qdrant_edge::VectorStorageDatatype::Turbo16 => "turbo16",
                             }
                             .into(),
                         ),

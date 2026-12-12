@@ -33,11 +33,11 @@ fastembed = { version = "7.8", optional = true, default-features = false, featur
     "image-models",
     "fancy-regex",
 ] }
-qdrant-edge = "0.8"
+qdrant-edge = "0.9"
 
 tokio = { workspace = true, features = ["rt", "sync"] }
 async-trait = { workspace = true }
-# Same `NotNan` newtype qdrant-edge 0.8 uses in `EdgeBm25Config` (k/b/avg_len).
+# Same `NotNan` newtype qdrant-edge 0.9 uses in `EdgeBm25Config` (k/b/avg_len).
 ordered-float = "5.3"
 serde = { workspace = true }
 serde_json = { workspace = true }
