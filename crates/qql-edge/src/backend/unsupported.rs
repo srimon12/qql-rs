@@ -55,6 +55,12 @@ pub enum EdgeUnsupported {
     StrictMode,
     /// `WITH METADATA` (no collection metadata in qdrant-edge).
     Metadata,
+    /// `HNSW (indexing_algorithm / indexing_effort)` (no PiPNN builder in qdrant-edge 0.9.0).
+    IndexingAlgorithm,
+    /// `FUSION DBSF` with `PARAMS (weights = […])` (qdrant-edge 0.9.0 DBSF is unweighted).
+    WeightedDbsf,
+    /// `BATCH { … } PARAMS (on_error = 'fail_query')` (no per-query isolation in qdrant-edge).
+    BatchOnError,
 }
 
 impl EdgeUnsupported {
@@ -80,6 +86,9 @@ impl EdgeUnsupported {
             Self::Wal => "QQL-EDGE-UNSUPPORTED-WAL",
             Self::StrictMode => "QQL-EDGE-UNSUPPORTED-STRICT-MODE",
             Self::Metadata => "QQL-EDGE-UNSUPPORTED-METADATA",
+            Self::IndexingAlgorithm => "QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM",
+            Self::WeightedDbsf => "QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS",
+            Self::BatchOnError => "QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR",
         }
     }
 
@@ -114,6 +123,9 @@ impl EdgeUnsupported {
             Self::Wal => "collection WITH WAL",
             Self::StrictMode => "collection WITH STRICT_MODE",
             Self::Metadata => "collection WITH METADATA",
+            Self::IndexingAlgorithm => "HNSW (indexing_algorithm / indexing_effort)",
+            Self::WeightedDbsf => "FUSION DBSF PARAMS (weights = […])",
+            Self::BatchOnError => "BATCH PARAMS (on_error = 'fail_query')",
         }
     }
 
@@ -177,6 +189,15 @@ impl EdgeUnsupported {
             }
             Self::Metadata => {
                 "qdrant-edge collection configs do not store arbitrary collection metadata"
+            }
+            Self::IndexingAlgorithm => {
+                "qdrant-edge 0.9.0 HnswConfig has no indexing_algorithm / indexing_effort (no PiPNN graph builder)"
+            }
+            Self::WeightedDbsf => {
+                "qdrant-edge 0.9.0 FusionInternal::Dbsf carries no per-prefetch weights"
+            }
+            Self::BatchOnError => {
+                "qdrant-edge 0.9.0 has no typed per-query batch errors (QueryBatchError); a failing member aborts the local batch"
             }
         }
     }
@@ -419,6 +440,8 @@ mod tests {
             payload_m: None,
             inline_storage: None,
             memory: None,
+            indexing_algorithm: None,
+            indexing_effort: None,
         };
         let mut request = qql_plan::UpdateCollectionRequest {
             vectors: Some(std::collections::BTreeMap::from([(

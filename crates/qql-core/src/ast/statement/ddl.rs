@@ -144,6 +144,18 @@ pub struct HnswRuntimeConfig {
     pub inline_storage: Option<bool>,
     /// Memory placement of the HNSW graph.
     pub memory: Option<MemoryPlacement>,
+    /// Graph build algorithm (`auto` = PiPNN for large segments, `hnsw`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub indexing_algorithm: Option<IndexingAlgorithm>,
+    /// Graph build effort (`low` / `medium` / `high` / `xhigh`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub indexing_effort: Option<IndexingEffort>,
 }
 
 /// `WITH VECTOR (…)` storage settings.
@@ -208,6 +220,12 @@ pub struct CollectionParamsConfig {
     pub on_disk_payload: Option<bool>,
     /// Memory placement of the payload storage (`Cold` / `Cached` only; never `Pinned`).
     pub payload_memory: Option<MemoryPlacement>,
+    /// Memory placement of the point-id tracker (`id_tracker.memory`, Qdrant 1.20).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub id_tracker_memory: Option<MemoryPlacement>,
     /// Total number of shards.
     pub shard_number: Option<u64>,
     /// Shard placement method: `auto` or `custom`.

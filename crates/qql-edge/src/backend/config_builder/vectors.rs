@@ -154,9 +154,9 @@ fn edge_sparse_vector_params(
 ) -> Result<qdrant_edge::EdgeSparseVectorParams, QqlError> {
     let index = params.index.as_ref();
     let datatype = match index.and_then(|index| index.datatype) {
-        Some(VectorDatatype::Turbo4) => {
+        Some(dt @ (VectorDatatype::Turbo4 | VectorDatatype::Turbo8 | VectorDatatype::Turbo16)) => {
             return Err(edge_config_error(format!(
-                "sparse vector '{name}': datatype turbo4 is not supported for sparse vectors (expected float32, float16, or uint8)"
+                "sparse vector '{name}': datatype {dt} is not supported for sparse vectors (expected float32, float16, or uint8)"
             )));
         }
         other => other.map(edge_datatype),

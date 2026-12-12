@@ -5,13 +5,14 @@ use serde_json::Value;
 
 use crate::ConvertError;
 use crate::decode::modes::{
-    formula_query, fusion, order_by, relevance_feedback, rrf_params, sample,
+    dbsf_params, formula_query, fusion, order_by, relevance_feedback, rrf_params, sample,
 };
 use crate::decode::vector;
 use crate::json::{self, child, index, invalid};
 use qql_core::ast::{FusionMethod, MmrConfig, QueryExpr, QueryInput, RecommendStrategy};
 
-/// RRF parameters carried by the `{"rrf": …}` query variant.
+/// Fusion parameters carried by the `{"rrf": …}` / `{"dbsf": …}` query
+/// variants (`k` is always `None` for DBSF).
 pub(crate) struct RrfParams {
     pub(crate) k: Option<u64>,
     pub(crate) weights: Option<Vec<f64>>,
@@ -61,6 +62,7 @@ pub(crate) fn query_interface(
         "sample",
         "fusion",
         "rrf",
+        "dbsf",
         "text",
         "formula",
         "relevance_feedback",
@@ -112,6 +114,17 @@ pub(crate) fn query_interface(
                 },
                 rrf: None,
                 text: Some(scoring),
+            });
+        }
+        "dbsf" => {
+            let dbsf = dbsf_params(obj, path)?;
+            return Ok(Interface {
+                expression: QueryExpr::Fusion {
+                    method: FusionMethod::Dbsf,
+                    prefetch: Vec::new(),
+                },
+                rrf: Some(dbsf),
+                text: None,
             });
         }
         "rrf" => {

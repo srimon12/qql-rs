@@ -18,6 +18,8 @@ pub const HNSW_KEYS: &[&str] = &[
     "payload_m",
     "inline_storage",
     "memory",
+    "indexing_algorithm",
+    "indexing_effort",
 ];
 
 pub const SPARSE_INDEX_KEYS: &[&str] = &["full_scan_threshold", "on_disk", "datatype", "memory"];
@@ -99,6 +101,12 @@ fn format_hnsw_block(config: &HnswConfig) -> Option<String> {
     push_u64(&mut opts, "payload_m", config.payload_m);
     push_bool(&mut opts, "inline_storage", config.inline_storage);
     push_memory(&mut opts, "memory", config.memory);
+    if let Some(value) = config.indexing_algorithm {
+        opts.push(format!("indexing_algorithm = '{}'", value.as_str()));
+    }
+    if let Some(value) = config.indexing_effort {
+        opts.push(format!("indexing_effort = '{}'", value.as_str()));
+    }
     finish_block("HNSW", opts)
 }
 

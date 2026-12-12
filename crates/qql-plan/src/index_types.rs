@@ -231,6 +231,10 @@ pub struct IndexOptions {
     /// Memory placement of the index.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory: Option<MemoryPlacement>,
+    /// Array path whose elements are indexed as separate entries
+    /// (`nested = 'offers'` for `offers[].price`, Qdrant 1.20).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub nested: Option<String>,
 }
 
 impl IndexOptions {

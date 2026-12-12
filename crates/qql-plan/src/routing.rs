@@ -403,10 +403,12 @@ pub fn to_rest_route(op: &PlannedOperation) -> Result<Route, RestProjectionError
             wait,
             timeout,
             consistency,
+            on_error,
         } => match key {
             crate::batch::BatchKey::Query { collection, .. } => {
-                let (_, _, batch) =
+                let (_, _, mut batch) =
                     crate::batch::build_query_batch(operations).map_err(batch_invariant)?;
+                batch.on_error = *on_error;
                 Route {
                     method: Method::Post,
                     path: format!("/collections/{collection}/points/query/batch"),

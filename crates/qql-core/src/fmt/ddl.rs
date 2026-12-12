@@ -351,6 +351,12 @@ pub(crate) fn render_hnsw_block(hnsw: &HnswRuntimeConfig) -> Option<String> {
     if let Some(value) = hnsw.memory {
         options.push(format!("memory = '{}'", value.as_str()));
     }
+    if let Some(value) = hnsw.indexing_algorithm {
+        options.push(format!("indexing_algorithm = '{}'", value.as_str()));
+    }
+    if let Some(value) = hnsw.indexing_effort {
+        options.push(format!("indexing_effort = '{}'", value.as_str()));
+    }
     if options.is_empty() {
         None
     } else {
@@ -417,6 +423,9 @@ pub(crate) fn render_params_block(params: &CollectionParamsConfig) -> Option<Str
     }
     if let Some(value) = params.payload_memory {
         options.push(format!("payload_memory = '{}'", value.as_str()));
+    }
+    if let Some(value) = params.id_tracker_memory {
+        options.push(format!("id_tracker_memory = '{}'", value.as_str()));
     }
     if let Some(value) = params.shard_number {
         options.push(format!("shard_number = {}", value));

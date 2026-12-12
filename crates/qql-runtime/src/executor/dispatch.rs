@@ -79,6 +79,7 @@ impl Executor {
                 message: format!("Batch: {ok_count}/{total} operations ok"),
                 data: None,
                 telemetry: None,
+                batch_error: None,
             });
         }
 
@@ -185,6 +186,7 @@ impl Executor {
                 // Client-side scoring over candidate envelopes: no single
                 // server timing to attribute.
                 telemetry: None,
+                batch_error: None,
             });
         }
 
@@ -303,6 +305,7 @@ impl Executor {
             message: format!("Found {n} hits (cross-encoder)"),
             data: Some(ExecData::Hits(out)),
             telemetry: None,
+            batch_error: None,
         })
     }
 }

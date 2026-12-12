@@ -280,6 +280,8 @@ pub(crate) fn edge_hnsw_spec(config: &qdrant_edge::HnswIndexConfig) -> qql_plan:
         payload_m: config.payload_m.map(|value| value as u64),
         inline_storage: config.inline_storage,
         memory: config.memory.map(|memory| memory_placement!(memory)),
+        indexing_algorithm: None,
+        indexing_effort: None,
     }
 }
 

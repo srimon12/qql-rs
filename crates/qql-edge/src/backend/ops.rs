@@ -562,6 +562,7 @@ impl QdrantOps for EdgeQdrant {
         Ok(BackendResponse {
             data,
             telemetry: None,
+            batch_error: None,
         })
     }
 
@@ -589,6 +590,11 @@ impl QdrantOps for EdgeQdrant {
         if consistency.is_some() {
             return Err(EdgeUnsupported::Consistency.error());
         }
+        // `fail_batch` is the local semantics already; `fail_query` needs typed
+        // per-member errors the engine cannot classify, so fail closed.
+        if batch.on_error == Some(qql_core::ast::BatchErrorMode::FailQuery) {
+            return Err(EdgeUnsupported::BatchOnError.error());
+        }
         for request in &batch.searches {
             reject_shard_key(request.shard_key.as_ref())?;
         }
@@ -597,6 +603,7 @@ impl QdrantOps for EdgeQdrant {
             results.push(BackendResponse {
                 data: ExecData::Hits(self.execute_edge_query(collection, req).await?),
                 telemetry: None,
+                batch_error: None,
             });
         }
         Ok(results)
@@ -665,6 +672,7 @@ impl QdrantOps for EdgeQdrant {
                 results.push(BackendResponse {
                     data: ExecData::Mutation { affected: None },
                     telemetry: None,
+                    batch_error: None,
                 });
             }
         }

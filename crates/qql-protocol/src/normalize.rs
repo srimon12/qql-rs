@@ -5,6 +5,7 @@
 //! operation. No I/O: server telemetry travels on the response, never on the
 //! error path.
 
+use crate::QueryBatchError;
 use qql_core::error::QqlError;
 
 use qql_plan::PlannedOperation;
@@ -37,6 +38,9 @@ pub fn normalize_planned(
 ) -> Result<ExecResponse, QqlError> {
     let telemetry = response.telemetry.take();
     let label = op.operation_label();
+    if let Some(error) = response.batch_error.take() {
+        return Ok(batch_error_response(label, telemetry, error));
+    }
     let (message, data) = match op {
         PlannedOperation::Query { .. }
         | PlannedOperation::Scroll { .. }
@@ -117,6 +121,7 @@ pub fn normalize_planned(
         message,
         data,
         telemetry,
+        batch_error: None,
     })
 }
 
@@ -129,6 +134,9 @@ pub fn normalize_planned(
 /// `Vec<PlannedOperation>` can move into the wire batch with zero clones.
 pub fn normalize_query_item(mut response: BackendResponse) -> Result<ExecResponse, QqlError> {
     let telemetry = response.telemetry.take();
+    if let Some(error) = response.batch_error.take() {
+        return Ok(batch_error_response("QUERY", telemetry, error));
+    }
     let count = response.data.hits().map_or(0, |hits| hits.len());
     Ok(ExecResponse {
         ok: true,
@@ -136,7 +144,33 @@ pub fn normalize_query_item(mut response: BackendResponse) -> Result<ExecRespons
         message: format!("Found {count} hits"),
         data: Some(response.data),
         telemetry,
+        batch_error: None,
     })
+}
+
+/// A failed `on_error = 'fail_query'` batch member: `ok = false`, no data, the
+/// typed error kept on `batch_error` so it is never mistaken for empty hits.
+fn batch_error_response(
+    label: &str,
+    telemetry: Option<crate::telemetry::ServerTelemetry>,
+    error: QueryBatchError,
+) -> ExecResponse {
+    ExecResponse {
+        ok: false,
+        operation: label.to_string(),
+        message: alloc_message(&error),
+        data: None,
+        telemetry,
+        batch_error: Some(error),
+    }
+}
+
+fn alloc_message(error: &QueryBatchError) -> String {
+    format!(
+        "QQL-BATCH-QUERY-ERROR [{}]: {}",
+        error.code.as_str(),
+        error.message
+    )
 }
 
 /// Normalize one mutation-batch member response from its owned wire operation.
@@ -171,6 +205,7 @@ pub fn normalize_update_item(
         message,
         data,
         telemetry,
+        batch_error: None,
     })
 }
 
@@ -205,6 +240,7 @@ mod tests {
         let response = BackendResponse {
             data: ExecData::Hits(vec![hit(1, 0.95), hit(2, 0.85)]),
             telemetry: telemetry.clone(),
+            batch_error: None,
         };
 
         let planned_res = normalize_planned(&op, response.clone()).expect("normalize_planned");
@@ -243,6 +279,7 @@ mod tests {
             let resp = BackendResponse {
                 data: ExecData::Mutation { affected: None },
                 telemetry: telemetry.clone(),
+                batch_error: None,
             };
 
             let from_planned =
@@ -265,6 +302,7 @@ mod tests {
         let resp = BackendResponse {
             data: ExecData::Mutation { affected: None },
             telemetry: None,
+            batch_error: None,
         };
 
         let from_planned = normalize_planned(&op, resp.clone()).unwrap();
@@ -298,6 +336,7 @@ mod tests {
             BackendResponse {
                 data: ExecData::Groups(groups),
                 telemetry: None,
+                batch_error: None,
             },
         )
         .expect("normalize_planned");
@@ -313,6 +352,7 @@ mod tests {
             BackendResponse {
                 data: ExecData::Mutation { affected: None },
                 telemetry: None,
+                batch_error: None,
             },
         )
         .expect("normalize_planned");

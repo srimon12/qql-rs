@@ -89,7 +89,7 @@ fn index_options(schema: &json::Obj, path: &str) -> Result<Vec<(String, AstValue
                 })?;
                 options.push((key.clone(), AstValue::Int(n)));
             }
-            "memory" => {
+            "memory" | "nested" => {
                 let raw = json::string_at(value, &child(path, key))?;
                 options.push((key.clone(), AstValue::Str(raw.to_string())));
             }

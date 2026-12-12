@@ -151,6 +151,7 @@ The same structured fields are projected differently by each host binding.
 | `QQL-VALIDATION-BATCH-MIXED` | `BATCH` members mix collections or query/mutation families |
 | `QQL-VALIDATION-BATCH-PARAMS` | `PARAMS` timeout/consistency placed on a member instead of the `BATCH` header (or vice versa) |
 | `QQL-VALIDATION-BATCH-WAIT` | `WAIT` placed on a member instead of the `BATCH` header, or on a query batch |
+| `QQL-VALIDATION-BATCH-ON-ERROR` | `PARAMS (on_error = ...)` used outside a query `BATCH { ... }` header (single `QUERY`, batch member, or mutation batch), or a mode other than `fail_batch` / `fail_query` |
 | `QQL-VALIDATION-ANALYZE-BATCH` | `EXPLAIN ANALYZE` does not support `BATCH` scripts; analyze single statements individually |
 | `QQL-VALIDATION-MIN-SHOULD` | `MIN SHOULD` count must be `>= 1` |
 | `QQL-VALIDATION-NESTING` | Query `CTE` / `PREFETCH` nesting exceeds the depth the embedding and topology walks support |
@@ -169,6 +170,7 @@ The same structured fields are projected differently by each host binding.
 | `QQL-PLAN-SHARD-KEY` | Unknown shard replica state |
 | `QQL-BATCH-CARDINALITY` | A batch RPC returned a different item count than the operations sent |
 | `QQL-BATCH-INVARIANT` | A mutation batch mixed collections or contained a non-mutation operation |
+| `QQL-BATCH-QUERY-ERROR` | A member of a `BATCH { ... } PARAMS (on_error = 'fail_query')` query batch failed on its own; the member result has `ok = false` and a typed `batch_error` (`[code]: message`) |
 | `QQL-CONFIG` | Local client config (`~/.qql/config.json`) is missing, unreadable, or unparsable |
 | `QQL-CLI-IO` | A script file could not be read from disk |
 | `QQL-PLAN-CROSS-RERANK-CANDIDATE` | A `CROSS RERANK` prefetch must plan as a search query |
@@ -366,6 +368,9 @@ usually carry a remediation hint pointing at remote Qdrant.
 | `QQL-EDGE-UNSUPPORTED-FORMULA-FUNCTION` | `MAX` / `MIN` / `ACOSH` formula functions; qdrant-edge 0.8 has no such `Expression` variants |
 | `QQL-EDGE-UNSUPPORTED-ROUTE` | The planned operation has no edge route implementation (defensive fallback) |
 | `QQL-EDGE-UNSUPPORTED-METADATA` | `WITH METADATA` is not available offline |
+| `QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM` | `WITH HNSW (indexing_algorithm / indexing_effort)` is not available offline; qdrant-edge 0.9.0 has no PiPNN builder |
+| `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS` | `FUSION DBSF` with `PARAMS (weights = [...])`; qdrant-edge 0.9.0 DBSF is unweighted |
+| `QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR` | `BATCH { ... } PARAMS (on_error = 'fail_query')` is not available offline; qdrant-edge 0.9.0 has no typed per-query batch errors |
 | `QQL-EDGE-UNSUPPORTED-STRICT-MODE` | `WITH STRICT_MODE` policy enforcement is not available offline |
 | `QQL-EDGE-UNSUPPORTED-WAL` | Per-collection `WITH WAL` settings are not available offline |
 | `QQL-EDGE-INVALID-POINT-ID` | Offline point IDs accept unsigned integers or UUIDs only |
@@ -436,6 +441,7 @@ QQL-BACKEND-READ
 QQL-BACKEND-STRICT-MODE
 QQL-BATCH-CARDINALITY
 QQL-BATCH-INVARIANT
+QQL-BATCH-QUERY-ERROR
 QQL-BIND-BATCH-LENGTH
 QQL-BIND-DUPLICATE-PARAM
 QQL-BIND-HEADER
@@ -487,11 +493,14 @@ QQL-EDGE-TIMEOUT
 QQL-EDGE-TYPE
 QQL-EDGE-UNSUPPORTED-ALTER-PARAMS
 QQL-EDGE-UNSUPPORTED-ALTER-QUANTIZATION
+QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR
 QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS
 QQL-EDGE-UNSUPPORTED-CONSISTENCY
 QQL-EDGE-UNSUPPORTED-CROSS-RERANK
+QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS
 QQL-EDGE-UNSUPPORTED-FORMULA-FUNCTION
 QQL-EDGE-UNSUPPORTED-GROUP-LOOKUP
+QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM
 QQL-EDGE-UNSUPPORTED-METADATA
 QQL-EDGE-UNSUPPORTED-OPTIMIZER-KEY
 QQL-EDGE-UNSUPPORTED-POINT-REF
@@ -659,6 +668,7 @@ QQL-VALIDATION-ANALYZE-BATCH
 QQL-VALIDATION-BATCH-EMPTY
 QQL-VALIDATION-BATCH-MEMBER
 QQL-VALIDATION-BATCH-MIXED
+QQL-VALIDATION-BATCH-ON-ERROR
 QQL-VALIDATION-BATCH-PARAMS
 QQL-VALIDATION-BATCH-WAIT
 QQL-VALIDATION-CONFIG

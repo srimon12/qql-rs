@@ -1865,3 +1865,54 @@ fn bulk_upsert_copy_bench_report() {
         "bulk upsert {N}x{DIM}: plan min {plan_best:.2}ms, plan→proto min {proto_best:.2}ms, plan→REST min {rest_best:.2}ms"
     );
 }
+
+#[test]
+fn grpc_query_batch_error_converts_every_code() {
+    use super::execute_read::query_batch_error_from_proto;
+    use qql_protocol::QueryBatchErrorCode;
+    let cases = [
+        (
+            qdrant::QueryBatchErrorCode::Other as i32,
+            QueryBatchErrorCode::Other,
+        ),
+        (
+            qdrant::QueryBatchErrorCode::PointNotFound as i32,
+            QueryBatchErrorCode::PointNotFound,
+        ),
+        (
+            qdrant::QueryBatchErrorCode::NotFound as i32,
+            QueryBatchErrorCode::NotFound,
+        ),
+        (
+            qdrant::QueryBatchErrorCode::BadRequest as i32,
+            QueryBatchErrorCode::BadRequest,
+        ),
+        (99, QueryBatchErrorCode::Other),
+    ];
+    for (wire, expected) in cases {
+        let error = query_batch_error_from_proto(qdrant::QueryBatchError {
+            code: wire,
+            message: "m".into(),
+            point_id: None,
+        })
+        .unwrap();
+        assert_eq!(error.code, expected);
+        assert_eq!(error.point_id, None);
+    }
+    let error = query_batch_error_from_proto(qdrant::QueryBatchError {
+        code: qdrant::QueryBatchErrorCode::PointNotFound as i32,
+        message: "No point with id 7 found".into(),
+        point_id: Some(qdrant::PointId {
+            point_id_options: Some(qdrant::point_id::PointIdOptions::Num(7)),
+        }),
+    })
+    .unwrap();
+    assert_eq!(error.point_id, Some(qql_plan::PlanPointId::Number(7)));
+    assert_eq!(error.message, "No point with id 7 found");
+}
+
+#[test]
+fn grpc_batch_error_mode_wire_values_match_proto() {
+    assert_eq!(qdrant::BatchErrorMode::FailBatch as i32, 0);
+    assert_eq!(qdrant::BatchErrorMode::FailQuery as i32, 1);
+}

@@ -85,6 +85,12 @@ pub(crate) async fn execute_create_collection(
             .map(|n| u32_param(n, "replication_factor"))
             .transpose()?,
         on_disk_payload: params.and_then(|p| p.on_disk_payload),
+        id_tracker: params
+            .and_then(|p| p.id_tracker.as_ref())
+            .and_then(|tracker| tracker.memory)
+            .map(|memory| qdrant::IdTrackerParams {
+                memory: Some(memory_to_proto(memory)),
+            }),
         payload: params
             .and_then(|p| p.payload.as_ref())
             .and_then(|payload| payload.memory)
@@ -300,6 +306,7 @@ pub(crate) async fn execute_list_collections(
     Ok(BackendResponse {
         data: ExecData::Collections(resp.collections.into_iter().map(|c| c.name).collect()),
         telemetry,
+        batch_error: None,
     })
 }
 
@@ -321,6 +328,7 @@ pub(crate) async fn execute_get_collection(
     Ok(BackendResponse {
         data: ExecData::Collection(collection_info_from_grpc(&info)),
         telemetry,
+        batch_error: None,
     })
 }
 
@@ -355,5 +363,6 @@ pub(crate) async fn execute_list_shard_keys(
     Ok(BackendResponse {
         data: ExecData::ShardKeys(keys),
         telemetry,
+        batch_error: None,
     })
 }

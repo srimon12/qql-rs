@@ -132,10 +132,82 @@ impl core::fmt::Display for MemoryPlacement {
     }
 }
 
+/// HNSW graph build algorithm (Qdrant 1.20 `IndexingAlgorithm`).
+///
+/// `Auto` picks PiPNN for the main graph of large segments and HNSW otherwise.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
+pub enum IndexingAlgorithm {
+    /// Server picks PiPNN or HNSW per segment (default).
+    Auto,
+    /// Always build the graph with incremental HNSW inserts.
+    Hnsw,
+}
+
+impl IndexingAlgorithm {
+    /// Canonical lowercase keyword.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Hnsw => "hnsw",
+        }
+    }
+
+    /// Parse case-insensitively. Unknown → `None`.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "auto" => Some(Self::Auto),
+            "hnsw" => Some(Self::Hnsw),
+            _ => None,
+        }
+    }
+}
+
+/// HNSW/PiPNN graph build effort (Qdrant 1.20 `IndexingEffort`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
+pub enum IndexingEffort {
+    /// Fastest build (`ef_construct` 64 for HNSW).
+    Low,
+    /// Default effort (`ef_construct` 100 for HNSW).
+    Medium,
+    /// Higher quality (`ef_construct` 200 for HNSW).
+    High,
+    /// Highest quality (`ef_construct` 400 for HNSW).
+    #[cfg_attr(feature = "serde", serde(rename = "xhigh"))]
+    XHigh,
+}
+
+impl IndexingEffort {
+    /// Canonical lowercase keyword.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Low => "low",
+            Self::Medium => "medium",
+            Self::High => "high",
+            Self::XHigh => "xhigh",
+        }
+    }
+
+    /// Parse case-insensitively. Unknown → `None`.
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.to_ascii_lowercase().as_str() {
+            "low" => Some(Self::Low),
+            "medium" => Some(Self::Medium),
+            "high" => Some(Self::High),
+            "xhigh" => Some(Self::XHigh),
+            _ => None,
+        }
+    }
+}
+
 /// Dense / sparse vector storage datatype (OpenAPI `Datatype`).
 ///
 /// Aliases accepted at parse: `f32`→`Float32`, `f16`→`Float16`, `u8`→`Uint8`,
-/// `t4`→`Turbo4`. Sparse indexes reject `Turbo4` (unsupported upstream).
+/// `t4`→`Turbo4`, `t8`→`Turbo8`, `t16`→`Turbo16`. Sparse indexes reject the
+/// Turbo datatypes (unsupported upstream).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
 #[cfg_attr(feature = "serde", serde(rename_all = "lowercase"))]
@@ -148,6 +220,10 @@ pub enum VectorDatatype {
     Uint8,
     /// 4-bit Turbo quantized storage (dense vectors only).
     Turbo4,
+    /// 8-bit Turbo quantized storage (dense vectors only, Qdrant 1.20).
+    Turbo8,
+    /// 16-bit Turbo quantized storage (dense vectors only, Qdrant 1.20).
+    Turbo16,
 }
 
 impl VectorDatatype {
@@ -158,6 +234,8 @@ impl VectorDatatype {
             Self::Float16 => "float16",
             Self::Uint8 => "uint8",
             Self::Turbo4 => "turbo4",
+            Self::Turbo8 => "turbo8",
+            Self::Turbo16 => "turbo16",
         }
     }
 
@@ -168,6 +246,8 @@ impl VectorDatatype {
             "float16" | "f16" => Some(Self::Float16),
             "uint8" | "u8" => Some(Self::Uint8),
             "turbo4" | "t4" => Some(Self::Turbo4),
+            "turbo8" | "t8" => Some(Self::Turbo8),
+            "turbo16" | "t16" => Some(Self::Turbo16),
             _ => None,
         }
     }
@@ -175,7 +255,7 @@ impl VectorDatatype {
     /// Sparse indexes support float32 / float16 / uint8 only (not turbo4).
     pub fn parse_sparse(s: &str) -> Option<Self> {
         match Self::parse(s) {
-            Some(Self::Turbo4) => None,
+            Some(Self::Turbo4 | Self::Turbo8 | Self::Turbo16) => None,
             other => other,
         }
     }

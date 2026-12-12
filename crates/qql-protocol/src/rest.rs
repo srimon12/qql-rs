@@ -12,6 +12,7 @@
 //!
 //! [`ServerTelemetry::from_envelope_opt`]: crate::telemetry::ServerTelemetry::from_envelope_opt
 
+use crate::{QueryBatchError, QueryBatchErrorCode};
 use std::collections::HashMap;
 
 use serde_json::Value;
@@ -95,7 +96,11 @@ pub fn parse_planned(op: &PlannedOperation, envelope: Value) -> Result<BackendRe
             ));
         }
     };
-    Ok(BackendResponse { data, telemetry })
+    Ok(BackendResponse {
+        data,
+        telemetry,
+        batch_error: None,
+    })
 }
 
 /// Parse one `/points/query/batch` result array: each OpenAPI `QueryResponse`
@@ -125,8 +130,15 @@ pub fn parse_query_batch(result: Value) -> Result<Vec<BackendResponse>, QqlError
                     ));
                 }
             };
+            // Qdrant 1.20.3 `on_error: fail_query`: a failed member carries a
+            // typed `error` (and empty points). Parse it strictly; never drop it.
+            let batch_error = match map.remove("error") {
+                None | Some(Value::Null) => None,
+                Some(value) => Some(parse_query_batch_error(value)?),
+            };
             let points = match map.remove("points") {
                 Some(Value::Array(points)) => points,
+                None | Some(Value::Null) if batch_error.is_some() => Vec::new(),
                 _ => {
                     return Err(envelope_err(
                         "query batch item is missing points as an array",
@@ -141,6 +153,7 @@ pub fn parse_query_batch(result: Value) -> Result<Vec<BackendResponse>, QqlError
                 data: ExecData::Hits(hits),
                 // Telemetry only (lenient); the hits above are strict.
                 telemetry,
+                batch_error,
             })
         })
         .collect()
@@ -181,6 +194,7 @@ fn parse_update_batch_item(item: Value) -> Result<BackendResponse, QqlError> {
         "acknowledged" | "completed" => Ok(BackendResponse {
             data: ExecData::Mutation { affected: None },
             telemetry: None,
+            batch_error: None,
         }),
         "wait_timeout" => Err(QqlError::backend(
             "QQL-BACKEND-BATCH",
@@ -389,6 +403,31 @@ fn parse_hit(value: Value) -> Result<SearchHit, QqlError> {
         payload,
         collection: None,
         vector,
+    })
+}
+
+/// OpenAPI `QueryBatchError { code, message, point_id? }`. Unknown future
+/// codes map to `Other`; a missing code or message is an envelope error.
+fn parse_query_batch_error(value: Value) -> Result<QueryBatchError, QqlError> {
+    let Value::Object(mut map) = value else {
+        return Err(envelope_err("query batch item error is not an object"));
+    };
+    let code = match map.remove("code") {
+        Some(Value::String(code)) => QueryBatchErrorCode::parse(&code),
+        _ => return Err(envelope_err("query batch item error is missing code")),
+    };
+    let message = match map.remove("message") {
+        Some(Value::String(message)) => message,
+        _ => return Err(envelope_err("query batch item error is missing message")),
+    };
+    let point_id = match map.remove("point_id") {
+        None | Some(Value::Null) => None,
+        Some(id) => Some(parse_point_id(id)?),
+    };
+    Ok(QueryBatchError {
+        code,
+        message,
+        point_id,
     })
 }
 
@@ -820,6 +859,76 @@ mod tests {
         let err = parse_query_batch(json!([{"status": "error", "error": "point 42 not found"}]))
             .unwrap_err();
         assert_eq!(err.code, "QQL-BACKEND-ENVELOPE");
+    }
+
+    #[test]
+    fn parses_query_batch_item_errors_without_dropping_them() {
+        use crate::{QueryBatchErrorCode, normalize::normalize_query_item};
+        let items = parse_query_batch(json!([
+            {"points": [{"id": 1, "score": 0.9}]},
+            {"points": [], "error": {"code": "point_not_found", "message": "No point with id 42 found", "point_id": 42}},
+            {"points": [], "error": {"code": "bad_request", "message": "bad query", "point_id": null}},
+            {"points": [], "error": {"code": "something_new", "message": "x", "point_id": "5c56c793-69f3-4fbf-87e6-c4bf54c28c26"}},
+            {"error": {"code": "not_found", "message": "vector name missing"}},
+            {"points": [{"id": 2, "score": 0.5}], "error": null},
+        ]))
+        .unwrap();
+        assert_eq!(items.len(), 6);
+        assert!(items[0].batch_error.is_none());
+        let e1 = items[1].batch_error.as_ref().unwrap();
+        assert_eq!(e1.code, QueryBatchErrorCode::PointNotFound);
+        assert_eq!(e1.point_id, Some(PlanPointId::Number(42)));
+        let e2 = items[2].batch_error.as_ref().unwrap();
+        assert_eq!(
+            (e2.code, e2.point_id.as_ref()),
+            (QueryBatchErrorCode::BadRequest, None)
+        );
+        let e3 = items[3].batch_error.as_ref().unwrap();
+        assert_eq!(e3.code, QueryBatchErrorCode::Other);
+        assert_eq!(
+            e3.point_id,
+            Some(PlanPointId::String(
+                "5c56c793-69f3-4fbf-87e6-c4bf54c28c26".into()
+            ))
+        );
+        assert_eq!(
+            items[4].batch_error.as_ref().unwrap().code,
+            QueryBatchErrorCode::NotFound
+        );
+        assert!(items[5].batch_error.is_none());
+
+        // A failed member normalizes to ok = false with no data, never empty hits.
+        let mut items = items.into_iter();
+        let ok = normalize_query_item(items.next().unwrap()).unwrap();
+        assert!(ok.ok && ok.batch_error.is_none());
+        let failed = normalize_query_item(items.next().unwrap()).unwrap();
+        assert!(!failed.ok);
+        assert!(failed.data.is_none());
+        assert!(
+            failed
+                .message
+                .starts_with("QQL-BATCH-QUERY-ERROR [point_not_found]")
+        );
+        let value = serde_json::to_value(&failed).unwrap();
+        assert_eq!(
+            value["batch_error"],
+            json!({"code": "point_not_found", "message": "No point with id 42 found", "point_id": 42})
+        );
+        let ok_value = serde_json::to_value(&ok).unwrap();
+        assert!(ok_value.get("batch_error").is_none());
+
+        // Malformed errors are envelope violations, not silently ignored.
+        for bad in [
+            json!([{"points": [], "error": "point 42 not found"}]),
+            json!([{"points": [], "error": {"code": "other"}}]),
+            json!([{"points": [], "error": {"message": "m"}}]),
+            json!([{"points": [], "error": {"code": "other", "message": "m", "point_id": true}}]),
+        ] {
+            assert_eq!(
+                parse_query_batch(bad).unwrap_err().code,
+                "QQL-BACKEND-ENVELOPE"
+            );
+        }
     }
 
     #[test]

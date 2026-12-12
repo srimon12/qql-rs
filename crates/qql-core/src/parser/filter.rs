@@ -349,6 +349,13 @@ impl<'a> AstLowerer<'a> {
                     prefix: self.parse_string()?,
                 });
             }
+            if self.peek()?.kind == TokenKind::Substring {
+                self.advance()?;
+                return Ok(FilterExpr::MatchSubstring {
+                    field,
+                    substring: self.parse_string()?,
+                });
+            }
             if self.peek()?.kind == TokenKind::Tokens {
                 self.advance()?;
                 return Ok(FilterExpr::MatchTokens {

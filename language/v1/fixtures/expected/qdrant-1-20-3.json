@@ -1,0 +1,677 @@
+{
+  "schema": "qql.ast/v1",
+  "statements": [
+    {
+      "CreateCollection": {
+        "collection": "docs",
+        "config": {
+          "hnsw": {
+            "ef_construct": null,
+            "full_scan_threshold": null,
+            "indexing_algorithm": "auto",
+            "indexing_effort": "xhigh",
+            "inline_storage": null,
+            "m": 16,
+            "max_indexing_threads": null,
+            "memory": null,
+            "on_disk": null,
+            "payload_m": null
+          },
+          "metadata": null,
+          "optimizers": null,
+          "params": null,
+          "quantization": null,
+          "quantization_update": null,
+          "sparse_vector_diffs": [],
+          "strict_mode": null,
+          "vector_diffs": [],
+          "vectors": null,
+          "wal": null
+        },
+        "mode": {
+          "Dense": {
+            "model": null
+          }
+        },
+        "sparse_vectors": [],
+        "vectors": [
+          {
+            "distance": "Cosine",
+            "hnsw": null,
+            "multivector": null,
+            "name": "dense",
+            "quantization": null,
+            "size": 128,
+            "vectors": null
+          }
+        ]
+      }
+    },
+    {
+      "CreateCollection": {
+        "collection": "products",
+        "config": {
+          "hnsw": null,
+          "metadata": null,
+          "optimizers": null,
+          "params": {
+            "id_tracker_memory": "cached",
+            "on_disk_payload": null,
+            "payload_memory": null,
+            "read_fan_out_delay_ms": null,
+            "read_fan_out_factor": null,
+            "replication_factor": null,
+            "shard_keys": null,
+            "shard_number": null,
+            "sharding_method": null,
+            "write_consistency_factor": null
+          },
+          "quantization": {
+            "always_ram": false,
+            "bits": 8.0,
+            "compression": null,
+            "encoding": null,
+            "memory": null,
+            "qtype": "Turbo",
+            "quantile": null,
+            "query_encoding": null
+          },
+          "quantization_update": {
+            "config": {
+              "always_ram": false,
+              "bits": 8.0,
+              "compression": null,
+              "encoding": null,
+              "memory": null,
+              "qtype": "Turbo",
+              "quantile": null,
+              "query_encoding": null
+            },
+            "disabled": false
+          },
+          "sparse_vector_diffs": [],
+          "strict_mode": [
+            [
+              "enabled",
+              {
+                "Bool": true
+              }
+            ],
+            [
+              "require_tenant_filter",
+              {
+                "Bool": true
+              }
+            ]
+          ],
+          "vector_diffs": [],
+          "vectors": null,
+          "wal": null
+        },
+        "mode": {
+          "Dense": {
+            "model": null
+          }
+        },
+        "sparse_vectors": [],
+        "vectors": [
+          {
+            "distance": "Dot",
+            "hnsw": null,
+            "multivector": null,
+            "name": "small",
+            "quantization": null,
+            "size": 64,
+            "vectors": {
+              "datatype": "turbo8",
+              "memory": null,
+              "on_disk": null
+            }
+          },
+          {
+            "distance": "Cosine",
+            "hnsw": null,
+            "multivector": null,
+            "name": "large",
+            "quantization": null,
+            "size": 256,
+            "vectors": {
+              "datatype": "turbo16",
+              "memory": null,
+              "on_disk": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "AlterCollection": {
+        "collection": "docs",
+        "config": {
+          "hnsw": {
+            "ef_construct": null,
+            "full_scan_threshold": null,
+            "indexing_algorithm": "hnsw",
+            "indexing_effort": "low",
+            "inline_storage": null,
+            "m": null,
+            "max_indexing_threads": null,
+            "memory": null,
+            "on_disk": null,
+            "payload_m": null
+          },
+          "metadata": null,
+          "optimizers": null,
+          "params": null,
+          "quantization": null,
+          "quantization_update": null,
+          "sparse_vector_diffs": [],
+          "strict_mode": null,
+          "vector_diffs": [],
+          "vectors": null,
+          "wal": null
+        }
+      }
+    },
+    {
+      "AlterCollection": {
+        "collection": "docs",
+        "config": {
+          "hnsw": null,
+          "metadata": null,
+          "optimizers": null,
+          "params": {
+            "id_tracker_memory": "pinned",
+            "on_disk_payload": null,
+            "payload_memory": null,
+            "read_fan_out_delay_ms": null,
+            "read_fan_out_factor": null,
+            "replication_factor": null,
+            "shard_keys": null,
+            "shard_number": null,
+            "sharding_method": null,
+            "write_consistency_factor": null
+          },
+          "quantization": null,
+          "quantization_update": null,
+          "sparse_vector_diffs": [],
+          "strict_mode": null,
+          "vector_diffs": [],
+          "vectors": null,
+          "wal": null
+        }
+      }
+    },
+    {
+      "CreateIndex": {
+        "collection": "products",
+        "field": "price",
+        "field_type": "float",
+        "options": [
+          [
+            "nested",
+            {
+              "Str": "offers"
+            }
+          ]
+        ],
+        "wait": null
+      }
+    },
+    {
+      "Scroll": {
+        "after": null,
+        "collection": "products",
+        "filter": {
+          "MatchSubstring": {
+            "field": "sku",
+            "substring": "XL-"
+          }
+        },
+        "limit": 10,
+        "order_by": null,
+        "shard_key": null,
+        "with_payload": null,
+        "with_vector": null
+      }
+    },
+    {
+      "Query": {
+        "collection": {
+          "Explicit": "products"
+        },
+        "ctes": [
+          {
+            "name": "dense",
+            "query": {
+              "collection": {
+                "Explicit": "products"
+              },
+              "ctes": [],
+              "expression": {
+                "Nearest": {
+                  "input": {
+                    "Text": {
+                      "model": null,
+                      "text": "shoes"
+                    }
+                  },
+                  "mmr": null,
+                  "prefetch": [],
+                  "using": {
+                    "kind": "Dense",
+                    "multi": false,
+                    "name": "semantic"
+                  }
+                }
+              },
+              "filter": null,
+              "group": null,
+              "output": {
+                "payload": null,
+                "vectors": null
+              },
+              "page": {
+                "limit": 100,
+                "offset": null
+              },
+              "params": null,
+              "score_threshold": null,
+              "shard_key": null
+            }
+          },
+          {
+            "name": "sparse",
+            "query": {
+              "collection": {
+                "Explicit": "products"
+              },
+              "ctes": [],
+              "expression": {
+                "Nearest": {
+                  "input": {
+                    "Text": {
+                      "model": null,
+                      "text": "shoes"
+                    }
+                  },
+                  "mmr": null,
+                  "prefetch": [],
+                  "using": {
+                    "kind": "Sparse",
+                    "multi": false,
+                    "name": "lexical"
+                  }
+                }
+              },
+              "filter": null,
+              "group": null,
+              "output": {
+                "payload": null,
+                "vectors": null
+              },
+              "page": {
+                "limit": 100,
+                "offset": null
+              },
+              "params": null,
+              "score_threshold": null,
+              "shard_key": null
+            }
+          }
+        ],
+        "expression": {
+          "Fusion": {
+            "method": "Dbsf",
+            "prefetch": [
+              {
+                "filter": null,
+                "lookup": null,
+                "score_threshold": null,
+                "source": {
+                  "Cte": "dense"
+                }
+              },
+              {
+                "filter": null,
+                "lookup": null,
+                "score_threshold": null,
+                "source": {
+                  "Cte": "sparse"
+                }
+              }
+            ]
+          }
+        },
+        "filter": null,
+        "group": null,
+        "output": {
+          "payload": null,
+          "vectors": null
+        },
+        "page": {
+          "limit": 10,
+          "offset": null
+        },
+        "params": {
+          "acorn": null,
+          "consistency": null,
+          "exact": null,
+          "hnsw_ef": null,
+          "idf": null,
+          "indexed_only": null,
+          "max_selectivity": null,
+          "quantization": null,
+          "rrf_k": null,
+          "timeout": null,
+          "weights": [
+            0.75,
+            0.25
+          ]
+        },
+        "score_threshold": null,
+        "shard_key": null
+      }
+    },
+    {
+      "Query": {
+        "collection": {
+          "Explicit": "products"
+        },
+        "ctes": [
+          {
+            "name": "dense",
+            "query": {
+              "collection": {
+                "Explicit": "products"
+              },
+              "ctes": [],
+              "expression": {
+                "Nearest": {
+                  "input": {
+                    "Text": {
+                      "model": null,
+                      "text": "shoes"
+                    }
+                  },
+                  "mmr": null,
+                  "prefetch": [],
+                  "using": {
+                    "kind": "Dense",
+                    "multi": false,
+                    "name": "semantic"
+                  }
+                }
+              },
+              "filter": null,
+              "group": null,
+              "output": {
+                "payload": null,
+                "vectors": null
+              },
+              "page": {
+                "limit": 100,
+                "offset": null
+              },
+              "params": null,
+              "score_threshold": null,
+              "shard_key": null
+            }
+          },
+          {
+            "name": "sparse",
+            "query": {
+              "collection": {
+                "Explicit": "products"
+              },
+              "ctes": [],
+              "expression": {
+                "Nearest": {
+                  "input": {
+                    "Text": {
+                      "model": null,
+                      "text": "shoes"
+                    }
+                  },
+                  "mmr": null,
+                  "prefetch": [],
+                  "using": {
+                    "kind": "Sparse",
+                    "multi": false,
+                    "name": "lexical"
+                  }
+                }
+              },
+              "filter": null,
+              "group": null,
+              "output": {
+                "payload": null,
+                "vectors": null
+              },
+              "page": {
+                "limit": 100,
+                "offset": null
+              },
+              "params": null,
+              "score_threshold": null,
+              "shard_key": null
+            }
+          }
+        ],
+        "expression": {
+          "Fusion": {
+            "method": "Rrf",
+            "prefetch": [
+              {
+                "filter": null,
+                "lookup": null,
+                "score_threshold": null,
+                "source": {
+                  "Cte": "dense"
+                }
+              },
+              {
+                "filter": null,
+                "lookup": null,
+                "score_threshold": null,
+                "source": {
+                  "Cte": "sparse"
+                }
+              }
+            ]
+          }
+        },
+        "filter": null,
+        "group": null,
+        "output": {
+          "payload": null,
+          "vectors": null
+        },
+        "page": {
+          "limit": 10,
+          "offset": null
+        },
+        "params": {
+          "acorn": null,
+          "consistency": null,
+          "exact": null,
+          "hnsw_ef": null,
+          "idf": null,
+          "indexed_only": null,
+          "max_selectivity": null,
+          "quantization": null,
+          "rrf_k": 60,
+          "timeout": null,
+          "weights": [
+            2.0,
+            1.0
+          ]
+        },
+        "score_threshold": null,
+        "shard_key": null
+      }
+    },
+    {
+      "Batch": {
+        "params": {
+          "acorn": null,
+          "consistency": null,
+          "exact": null,
+          "hnsw_ef": null,
+          "idf": null,
+          "indexed_only": null,
+          "max_selectivity": null,
+          "on_error": "fail_query",
+          "quantization": null,
+          "rrf_k": null,
+          "timeout": null,
+          "weights": null
+        },
+        "statements": [
+          {
+            "Query": {
+              "collection": {
+                "Explicit": "docs"
+              },
+              "ctes": [],
+              "expression": {
+                "Nearest": {
+                  "input": {
+                    "Vector": {
+                      "Dense": [
+                        0.1,
+                        0.2
+                      ]
+                    }
+                  },
+                  "mmr": null,
+                  "prefetch": [],
+                  "using": {
+                    "kind": null,
+                    "multi": false,
+                    "name": "dense"
+                  }
+                }
+              },
+              "filter": null,
+              "group": null,
+              "output": {
+                "payload": null,
+                "vectors": null
+              },
+              "page": {
+                "limit": 5,
+                "offset": null
+              },
+              "params": null,
+              "score_threshold": null,
+              "shard_key": null
+            }
+          },
+          {
+            "Query": {
+              "collection": {
+                "Explicit": "docs"
+              },
+              "ctes": [],
+              "expression": {
+                "Nearest": {
+                  "input": {
+                    "Vector": {
+                      "Dense": [
+                        0.3,
+                        0.4
+                      ]
+                    }
+                  },
+                  "mmr": null,
+                  "prefetch": [],
+                  "using": {
+                    "kind": null,
+                    "multi": false,
+                    "name": "dense"
+                  }
+                }
+              },
+              "filter": null,
+              "group": null,
+              "output": {
+                "payload": null,
+                "vectors": null
+              },
+              "page": {
+                "limit": 5,
+                "offset": null
+              },
+              "params": null,
+              "score_threshold": null,
+              "shard_key": null
+            }
+          }
+        ],
+        "wait": null
+      }
+    },
+    {
+      "Batch": {
+        "params": {
+          "acorn": null,
+          "consistency": null,
+          "exact": null,
+          "hnsw_ef": null,
+          "idf": null,
+          "indexed_only": null,
+          "max_selectivity": null,
+          "on_error": "fail_batch",
+          "quantization": null,
+          "rrf_k": null,
+          "timeout": 10,
+          "weights": null
+        },
+        "statements": [
+          {
+            "Query": {
+              "collection": {
+                "Explicit": "docs"
+              },
+              "ctes": [],
+              "expression": {
+                "Nearest": {
+                  "input": {
+                    "Vector": {
+                      "Dense": [
+                        0.1,
+                        0.2
+                      ]
+                    }
+                  },
+                  "mmr": null,
+                  "prefetch": [],
+                  "using": {
+                    "kind": null,
+                    "multi": false,
+                    "name": "dense"
+                  }
+                }
+              },
+              "filter": null,
+              "group": null,
+              "output": {
+                "payload": null,
+                "vectors": null
+              },
+              "page": {
+                "limit": 5,
+                "offset": null
+              },
+              "params": null,
+              "score_threshold": null,
+              "shard_key": null
+            }
+          }
+        ],
+        "wait": null
+      }
+    }
+  ]
+}

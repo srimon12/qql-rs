@@ -100,6 +100,7 @@ fn normalize_turbo_bits_str(raw: &str) -> Option<String> {
             "bits1_5" => "1.5",
             "bits2" => "2",
             "bits4" => "4",
+            "bits8" => "8",
             _ => return None,
         }
         .to_string(),

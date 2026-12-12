@@ -57,6 +57,16 @@ pub fn lower_create_index(stmt: &CreateIndexStmt) -> Result<CreateIndexRequest, 
                     )
                 })?);
             }
+            "nested" => {
+                let raw = index_str(key, value)?;
+                if raw.trim().is_empty() {
+                    return Err(index_option_error(
+                        format!("{key} must be a non-empty array path"),
+                        value.param_span(),
+                    ));
+                }
+                options.nested = Some(raw.into());
+            }
             "stemmer" => options.stemmer = Some(StemmingAlgorithm::parse(index_str(key, value)?)),
             "stopwords" => {
                 options.stopwords = Some(lower_stopwords(key, value)?);

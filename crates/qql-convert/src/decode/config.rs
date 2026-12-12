@@ -7,9 +7,9 @@ use crate::ConvertError;
 use crate::decode::quantization::quantization;
 use crate::json::{self, child, invalid, type_name};
 use qql_core::ast::{
-    CollectionParamsConfig, HnswRuntimeConfig, MemoryPlacement, MultivectorComparator,
-    MultivectorConfig, OptimizationThreads, OptimizersRuntimeConfig, SparseIndexConfig,
-    SparseVectorDef, VectorDatatype, VectorDef, VectorDistance, VectorsConfig,
+    CollectionParamsConfig, HnswRuntimeConfig, IndexingAlgorithm, IndexingEffort, MemoryPlacement,
+    MultivectorComparator, MultivectorConfig, OptimizationThreads, OptimizersRuntimeConfig,
+    SparseIndexConfig, SparseVectorDef, VectorDatatype, VectorDef, VectorDistance, VectorsConfig,
 };
 
 /// Decode a `HnswConfigDiff`.
@@ -24,7 +24,9 @@ pub(crate) fn hnsw(value: &Value, path: &str) -> Result<HnswRuntimeConfig, Conve
             | "on_disk"
             | "memory"
             | "payload_m"
-            | "inline_storage" => {}
+            | "inline_storage"
+            | "indexing_algorithm"
+            | "indexing_effort" => {}
             other => return Err(invalid(child(path, other), "unknown HNSW field")),
         }
     }
@@ -37,6 +39,24 @@ pub(crate) fn hnsw(value: &Value, path: &str) -> Result<HnswRuntimeConfig, Conve
         payload_m: json::opt_u64(obj, "payload_m", path)?,
         inline_storage: json::opt_bool(obj, "inline_storage", path)?,
         memory: memory(obj, "memory", path)?,
+        indexing_algorithm: match json::opt_string(obj, "indexing_algorithm", path)? {
+            None => None,
+            Some(raw) => Some(IndexingAlgorithm::parse(&raw).ok_or_else(|| {
+                invalid(
+                    child(path, "indexing_algorithm"),
+                    format!("unknown indexing_algorithm '{raw}' (expected auto, hnsw)"),
+                )
+            })?),
+        },
+        indexing_effort: match json::opt_string(obj, "indexing_effort", path)? {
+            None => None,
+            Some(raw) => Some(IndexingEffort::parse(&raw).ok_or_else(|| {
+                invalid(
+                    child(path, "indexing_effort"),
+                    format!("unknown indexing_effort '{raw}' (expected low, medium, high, xhigh)"),
+                )
+            })?),
+        },
     })
 }
 
@@ -331,6 +351,7 @@ pub(crate) fn create_params(
         read_fan_out_delay_ms: json::opt_u64(obj, "read_fan_out_delay_ms", path)?,
         on_disk_payload: json::opt_bool(obj, "on_disk_payload", path)?,
         payload_memory: payload_memory(obj, path)?,
+        id_tracker_memory: id_tracker_memory(obj, path)?,
         shard_number: json::opt_u64(obj, "shard_number", path)?,
         sharding_method: sharding_method(obj, path)?,
         shard_keys: None,
@@ -350,7 +371,8 @@ pub(crate) fn update_params(
             | "read_fan_out_factor"
             | "read_fan_out_delay_ms"
             | "on_disk_payload"
-            | "payload" => {}
+            | "payload"
+            | "id_tracker" => {}
             other => {
                 return Err(invalid(
                     child(path, other),
@@ -366,10 +388,28 @@ pub(crate) fn update_params(
         read_fan_out_delay_ms: json::opt_u64(obj, "read_fan_out_delay_ms", path)?,
         on_disk_payload: json::opt_bool(obj, "on_disk_payload", path)?,
         payload_memory: payload_memory(obj, path)?,
+        id_tracker_memory: id_tracker_memory(obj, path)?,
         shard_number: None,
         sharding_method: None,
         shard_keys: None,
     })
+}
+
+/// Decode `id_tracker: {memory}` into a memory placement (Qdrant 1.20).
+fn id_tracker_memory(obj: &json::Obj, path: &str) -> Result<Option<MemoryPlacement>, ConvertError> {
+    let Some(tracker) = json::opt_object(obj, "id_tracker", path)? else {
+        return Ok(None);
+    };
+    let tracker_path = child(path, "id_tracker");
+    for key in tracker.keys() {
+        if key != "memory" {
+            return Err(invalid(
+                child(&tracker_path, key),
+                "unknown id_tracker field",
+            ));
+        }
+    }
+    memory(tracker, "memory", &tracker_path)
 }
 
 /// Decode `payload: {memory}` into a memory placement.

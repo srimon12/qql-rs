@@ -960,7 +960,6 @@ fn removed_pre_v1_aliases_are_rejected() {
         "ALTER COLLECTION docs WITH QUANTIZE (type = 'scalar')",
         "CREATE SHARD 'tenant' ON COLLECTION docs",
         "QUERY TEXT 'x' FROM docs PARAMS (k = 30)",
-        "QUERY TEXT 'x' FROM docs PARAMS (weights = [1.0])",
     ] {
         assert!(Parser::parse(source).is_err(), "{source}");
     }

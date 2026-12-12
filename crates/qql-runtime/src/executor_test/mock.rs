@@ -167,6 +167,7 @@ impl QdrantOps for MockQdrantClient {
             return Ok(BackendResponse {
                 data: ExecData::Mutation { affected: None },
                 telemetry: Some(mock_telemetry()),
+                batch_error: None,
             });
         }
         let route = qql_plan::plan::to_rest_route(op).expect("rest route");
@@ -181,6 +182,7 @@ impl QdrantOps for MockQdrantClient {
             return Ok(BackendResponse {
                 data: ExecData::Collections(self.collections.clone()),
                 telemetry: None,
+                batch_error: None,
             });
         }
         // Typed per-collection payload when configured.
@@ -194,6 +196,7 @@ impl QdrantOps for MockQdrantClient {
             return Ok(BackendResponse {
                 data: data.clone(),
                 telemetry: None,
+                batch_error: None,
             });
         }
         // Default typed payload carries server telemetry so the typed
@@ -202,6 +205,7 @@ impl QdrantOps for MockQdrantClient {
         Ok(BackendResponse {
             data: self.default_data(op),
             telemetry: Some(mock_telemetry()),
+            batch_error: None,
         })
     }
 
@@ -230,6 +234,7 @@ impl QdrantOps for MockQdrantClient {
             .map(|_| BackendResponse {
                 data: ExecData::Hits(Vec::new()),
                 telemetry: None,
+                batch_error: None,
             })
             .collect())
     }
@@ -256,6 +261,7 @@ impl QdrantOps for MockQdrantClient {
             .map(|_| BackendResponse {
                 data: ExecData::Mutation { affected: None },
                 telemetry: None,
+                batch_error: None,
             })
             .collect())
     }

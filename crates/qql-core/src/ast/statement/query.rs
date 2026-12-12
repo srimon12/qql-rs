@@ -395,8 +395,10 @@ pub struct SearchParams {
     pub quantization: Option<QuantizationSearchParams>,
     /// RRF smoothing constant `k`.
     pub rrf_k: Option<u64>,
-    /// Per-prefetch RRF weights.
-    pub rrf_weights: Option<Vec<f64>>,
+    /// Per-prefetch fusion weights for `FUSION RRF` and `FUSION DBSF`
+    /// (`PARAMS (weights = […])`; `rrf_weights` is accepted as an RRF alias).
+    #[cfg_attr(feature = "serde", serde(alias = "rrf_weights"))]
+    pub weights: Option<Vec<f64>>,
     /// BM25 term-frequency saturation `k` for a native text query
     /// (`USING <field> AS TEXT`). Server default when `None`.
     #[cfg_attr(
@@ -417,6 +419,45 @@ pub struct SearchParams {
     pub timeout: Option<u64>,
     /// Request-level read consistency (OpenAPI query param / proto field).
     pub consistency: Option<ReadConsistency>,
+    /// Query-batch error isolation (`PARAMS (on_error = 'fail_query')`).
+    /// Valid only on a `BATCH { … }` query-batch header (Qdrant 1.20.3
+    /// `QueryRequestBatch.on_error` / `QueryBatchPoints.on_error`).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub on_error: Option<BatchErrorMode>,
+}
+
+/// How an error in one query of a `BATCH { … }` affects the whole batch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]
+#[cfg_attr(feature = "serde", serde(rename_all = "snake_case"))]
+pub enum BatchErrorMode {
+    /// Default: an error in any query fails the whole batch request.
+    FailBatch,
+    /// A query-caused error fails only that query; its result carries a
+    /// typed batch error and the other queries run normally.
+    FailQuery,
+}
+
+impl BatchErrorMode {
+    /// Parse the canonical lowercase name (`fail_batch` / `fail_query`).
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "fail_batch" => Some(Self::FailBatch),
+            "fail_query" => Some(Self::FailQuery),
+            _ => None,
+        }
+    }
+
+    /// Canonical lowercase name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::FailBatch => "fail_batch",
+            Self::FailQuery => "fail_query",
+        }
+    }
 }
 
 /// Sparse-vector IDF scope.

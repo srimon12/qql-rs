@@ -7,7 +7,9 @@
 use alloc::collections::BTreeMap;
 use alloc::string::String;
 use alloc::vec::Vec;
-use qql_core::ast::{MemoryPlacement, VectorDatatype, VectorDistance};
+use qql_core::ast::{
+    IndexingAlgorithm, IndexingEffort, MemoryPlacement, VectorDatatype, VectorDistance,
+};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 /// HNSW index configuration for collection creation/update.
@@ -37,6 +39,12 @@ pub struct HnswConfig {
     /// Memory placement of the HNSW graph.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub memory: Option<MemoryPlacement>,
+    /// Graph build algorithm (`auto` | `hnsw`, Qdrant 1.20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexing_algorithm: Option<IndexingAlgorithm>,
+    /// Graph build effort (`low` | `medium` | `high` | `xhigh`, Qdrant 1.20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub indexing_effort: Option<IndexingEffort>,
 }
 
 /// `max_optimization_threads` wire value: an explicit thread count or `"auto"`.
@@ -217,7 +225,7 @@ pub struct BinaryQuantization {
 /// OpenAPI `TurboQuantQuantizationConfig`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TurboQuantization {
-    /// OpenAPI enum: `bits1` | `bits1_5` | `bits2` | `bits4`.
+    /// OpenAPI enum: `bits1` | `bits1_5` | `bits2` | `bits4` | `bits8`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub bits: Option<String>,
     /// Keep quantized vectors in RAM.
@@ -260,6 +268,9 @@ pub struct StrictModeConfig {
     /// Allow unindexed fields in update filters (`unindexed_filtering_update`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub unindexed_filtering_update: Option<bool>,
+    /// Require reads to filter on an `is_tenant` key (`require_tenant_filter`, Qdrant 1.20).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub require_tenant_filter: Option<bool>,
     /// Max HNSW ef in search params (`search_max_hnsw_ef`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub search_max_hnsw_ef: Option<u64>,
@@ -475,6 +486,14 @@ pub struct PayloadStorageParams {
     pub memory: Option<MemoryPlacement>,
 }
 
+/// OpenAPI `IdTrackerParams` (Qdrant 1.20).
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct IdTrackerParams {
+    /// Memory placement of the point-id mapping (`cold`/`cached`/`pinned`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub memory: Option<MemoryPlacement>,
+}
+
 /// OpenAPI `CollectionParams` / `CollectionParamsDiff` fields QQL can set.
 ///
 /// `CreateCollection` hoists replication/consistency/payload to the top level;
@@ -499,6 +518,9 @@ pub struct CollectionParams {
     /// Payload storage placement.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub payload: Option<PayloadStorageParams>,
+    /// Point-id tracker placement (`id_tracker.memory`, Qdrant 1.20).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id_tracker: Option<IdTrackerParams>,
 }
 
 /// Sharding method (`auto` | `custom`).

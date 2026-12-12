@@ -378,6 +378,7 @@ impl QdrantOps for RestQdrant {
             return Ok(BackendResponse {
                 data: ExecData::Mutation { affected: None },
                 telemetry: None,
+                batch_error: None,
             });
         }
         let route = qql_plan::plan::to_rest_route(op).map_err(|err| err.to_qql_error())?;

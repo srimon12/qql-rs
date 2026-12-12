@@ -216,6 +216,7 @@ impl Executor {
                     message: error.to_string(),
                     data: None,
                     telemetry: None,
+                    batch_error: None,
                 }]));
             }
         };

@@ -256,6 +256,8 @@ pub enum PlannedOperation {
         timeout: Option<u64>,
         /// Shared read consistency (`?consistency=`), query batches only.
         consistency: Option<ReadConsistencyParam>,
+        /// Query-batch error mode (`PARAMS (on_error = …)`), query batches only.
+        on_error: Option<qql_core::ast::BatchErrorMode>,
     },
 }
 
@@ -603,7 +605,10 @@ pub(crate) fn lower_query_to_planned(
 
 pub(crate) fn lower_statement_to_planned(statement: &Stmt) -> Result<PlannedOperation, QqlError> {
     match statement {
-        Stmt::Query(query) => lower_query_to_planned(query, &query.ctes),
+        Stmt::Query(query) => {
+            reject_query_on_error(query.params.as_ref())?;
+            lower_query_to_planned(query, &query.ctes)
+        }
         Stmt::Scroll(scroll) => Ok(PlannedOperation::Scroll {
             collection: scroll.collection.clone(),
             request: lower_scroll_request(
@@ -854,6 +859,7 @@ fn plan_batch(batch: &qql_core::ast::BatchStmt) -> Result<PlannedOperation, QqlE
                 ));
             }
             let (timeout, consistency) = batch_shared_read_opts(batch.params.as_ref())?;
+            let on_error = batch.params.as_ref().and_then(|params| params.on_error);
             for member in &batch.statements {
                 if let Stmt::Query(query) = member
                     && let Some(params) = query.params.as_ref()
@@ -877,9 +883,21 @@ fn plan_batch(batch: &qql_core::ast::BatchStmt) -> Result<PlannedOperation, QqlE
                 wait: None,
                 timeout,
                 consistency,
+                on_error,
             })
         }
         BatchKey::Mutation { collection, .. } => {
+            if batch
+                .params
+                .as_ref()
+                .is_some_and(|params| params.on_error.is_some())
+            {
+                return Err(QqlError::validation(
+                    "QQL-VALIDATION-BATCH-ON-ERROR",
+                    "PARAMS on_error applies only to query BATCH blocks, not mutation batches",
+                    None,
+                ));
+            }
             if let Some(params) = batch.params.as_ref()
                 && (params.timeout.is_some() || params.consistency.is_some())
             {
@@ -915,6 +933,7 @@ fn plan_batch(batch: &qql_core::ast::BatchStmt) -> Result<PlannedOperation, QqlE
                 wait: batch.wait,
                 timeout: None,
                 consistency: None,
+                on_error: None,
             })
         }
     }
@@ -950,7 +969,7 @@ fn batch_shared_read_opts(
         ("indexed_only", params.indexed_only.is_some()),
         ("quantization", params.quantization.is_some()),
         ("rrf_k", params.rrf_k.is_some()),
-        ("rrf_weights", params.rrf_weights.is_some()),
+        ("weights", params.weights.is_some()),
         ("bm25_k", params.bm25_k.is_some()),
         ("bm25_b", params.bm25_b.is_some()),
         ("idf", params.idf.is_some()),
@@ -968,6 +987,19 @@ fn batch_shared_read_opts(
         params.timeout,
         params.consistency.as_ref().map(ReadConsistencyParam::from),
     ))
+}
+
+/// `PARAMS (on_error = …)` is a query-batch header knob: a single QUERY or a
+/// batch member has no representation for it, so fail closed.
+fn reject_query_on_error(params: Option<&qql_core::ast::SearchParams>) -> Result<(), QqlError> {
+    if params.is_some_and(|params| params.on_error.is_some()) {
+        return Err(QqlError::validation(
+            "QQL-VALIDATION-BATCH-ON-ERROR",
+            "PARAMS on_error is valid only on a BATCH { … } query-batch header",
+            None,
+        ));
+    }
+    Ok(())
 }
 
 /// Explicit `WAIT` on a batch member, if any (all mutation kinds carry one).

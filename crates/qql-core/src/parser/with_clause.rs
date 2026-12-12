@@ -56,8 +56,17 @@ impl<'a> AstLowerer<'a> {
                         "rrf_k" => params.rrf_k = Some(positive_integer(value, &key, key_span)?),
                         "bm25_k" => params.bm25_k = Some(bm25_k(value, &key, key_span)?),
                         "bm25_b" => params.bm25_b = Some(bm25_b(value, &key, key_span)?),
-                        "rrf_weights" => {
-                            params.rrf_weights = Some(float_list(value, &key, key_span)?)
+                        // Unified fusion weights (RRF + DBSF); rrf_weights is the
+                        // backward-compatible RRF alias. Setting both is ambiguous.
+                        "weights" | "rrf_weights" => {
+                            if params.weights.is_some() {
+                                return Err(QqlError::validation(
+                                    "QQL-VALIDATION-SEARCH-PARAM",
+                                    "set either weights or rrf_weights, not both",
+                                    Some(key_span),
+                                ));
+                            }
+                            params.weights = Some(fusion_weights(value, &key, key_span)?)
                         }
                         "quantization" => {
                             params.quantization = Some(quantization(value, key_span)?);
@@ -70,6 +79,9 @@ impl<'a> AstLowerer<'a> {
                         "consistency" => {
                             params.consistency = Some(read_consistency(value, &key, key_span)?)
                         }
+                        // Qdrant 1.20.3 query-batch error mode; the planner
+                        // accepts it only on a `BATCH { … }` query header.
+                        "on_error" => params.on_error = Some(batch_error_mode(value, key_span)?),
                         _ => {
                             return Err(QqlError::validation(
                                 "QQL-VALIDATION-SEARCH-PARAM",
@@ -304,6 +316,27 @@ fn float_list(value: Value, key: &str, span: Span) -> Result<Vec<f64>, QqlError>
     Ok(res)
 }
 
+/// Fusion weights: a non-empty list of finite, non-negative numbers
+/// (Qdrant `Rrf.weights` / `Dbsf.weights`).
+fn fusion_weights(value: Value, key: &str, span: Span) -> Result<Vec<f64>, QqlError> {
+    let weights = float_list(value, key, span)?;
+    if weights.is_empty() {
+        return Err(QqlError::validation(
+            "QQL-VALIDATION-SEARCH-PARAM",
+            alloc::format!("{key} must contain at least one weight"),
+            Some(span),
+        ));
+    }
+    if weights.iter().any(|w| !w.is_finite() || *w < 0.0) {
+        return Err(QqlError::validation(
+            "QQL-VALIDATION-SEARCH-PARAM",
+            alloc::format!("{key} must contain finite, non-negative numbers"),
+            Some(span),
+        ));
+    }
+    Ok(weights)
+}
+
 /// BM25 `k`: finite and `>= 0` (Qdrant `Bm25Params.k`).
 fn bm25_k(value: Value, key: &str, span: Span) -> Result<f64, QqlError> {
     let value = finite_number(value, key, span)?;
@@ -373,6 +406,21 @@ fn unit_interval(value: Value, key: &str, span: Span) -> Result<f64, QqlError> {
         ));
     }
     Ok(value)
+}
+
+/// Query-batch `on_error`: `'fail_batch'` | `'fail_query'`.
+fn batch_error_mode(value: Value, span: Span) -> Result<crate::ast::BatchErrorMode, QqlError> {
+    let mode = match value {
+        Value::Str(s) => crate::ast::BatchErrorMode::parse(&s.to_ascii_lowercase()),
+        _ => None,
+    };
+    mode.ok_or_else(|| {
+        QqlError::validation(
+            "QQL-VALIDATION-BATCH-ON-ERROR",
+            "on_error must be 'fail_batch' or 'fail_query'",
+            Some(span),
+        )
+    })
 }
 
 /// OpenAPI `ReadConsistency`: integer factor or majority|quorum|all.

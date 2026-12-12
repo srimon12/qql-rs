@@ -44,6 +44,13 @@ export interface ExecResponse {
     message: string;
     data: unknown | null;
     telemetry?: ServerTelemetry | null;
+    batch_error?: QueryBatchError | null;
+}
+
+export interface QueryBatchError {
+    code: "point_not_found" | "not_found" | "bad_request" | "other";
+    message: string;
+    point_id?: number | string;
 }
 
 export interface ExecutionReport {

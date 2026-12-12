@@ -19,7 +19,16 @@ pub(crate) fn query_batch(body: &Value, ctx: DecodeCtx<'_>) -> Result<Vec<Stmt>,
     ctx.opts.reject_wait()?;
     let path = "body";
     let obj = json::object(body, path)?;
-    json::reject_unknown(obj, path, &["searches"])?;
+    json::reject_unknown(obj, path, &["searches", "on_error"])?;
+    let on_error = match json::opt_string(obj, "on_error", path)? {
+        None => None,
+        Some(mode) => Some(qql_core::ast::BatchErrorMode::parse(&mode).ok_or_else(|| {
+            invalid(
+                child(path, "on_error"),
+                "on_error must be 'fail_batch' or 'fail_query'",
+            )
+        })?),
+    };
     let searches = json::array(
         json::required(obj, "searches", path)?,
         &child(path, "searches"),
@@ -46,7 +55,7 @@ pub(crate) fn query_batch(body: &Value, ctx: DecodeCtx<'_>) -> Result<Vec<Stmt>,
         statements.push(Stmt::Query(Box::new(member)));
     }
     // Shared read opts become the block header; members must not repeat them.
-    let params = shared_read_params(ctx);
+    let params = shared_read_params(ctx, on_error);
     Ok(vec![Stmt::Batch(Box::new(BatchStmt {
         statements,
         wait: None,
@@ -54,14 +63,19 @@ pub(crate) fn query_batch(body: &Value, ctx: DecodeCtx<'_>) -> Result<Vec<Stmt>,
     }))])
 }
 
-/// Shared `?timeout=` / `?consistency=` as block-header `PARAMS`, if any.
-fn shared_read_params(ctx: DecodeCtx<'_>) -> Option<qql_core::ast::SearchParams> {
-    if ctx.opts.timeout.is_none() && ctx.opts.consistency.is_none() {
+/// Shared `?timeout=` / `?consistency=` and body `on_error` as block-header
+/// `PARAMS`, if any.
+fn shared_read_params(
+    ctx: DecodeCtx<'_>,
+    on_error: Option<qql_core::ast::BatchErrorMode>,
+) -> Option<qql_core::ast::SearchParams> {
+    if ctx.opts.timeout.is_none() && ctx.opts.consistency.is_none() && on_error.is_none() {
         return None;
     }
     let params = qql_core::ast::SearchParams {
         timeout: ctx.opts.timeout,
         consistency: ctx.opts.consistency.clone(),
+        on_error,
         ..Default::default()
     };
     Some(params)

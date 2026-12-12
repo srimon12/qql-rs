@@ -9,24 +9,14 @@ pub(crate) fn validate_query_stmt(query: &qql_core::ast::QueryStmt) -> Result<()
     }
     validate_query_expr(&query.expression)?;
 
-    let has_rrf_params = query
-        .params
-        .as_ref()
-        .is_some_and(|params| params.rrf_k.is_some() || params.rrf_weights.is_some());
-    let accepts_rrf_params = matches!(
-        &query.expression,
-        QueryExpr::Fusion {
-            method: qql_core::ast::FusionMethod::Rrf,
-            ..
-        } | QueryExpr::Hybrid {
-            fusion: qql_core::ast::FusionMethod::Rrf,
-            ..
-        }
-    );
-    let has_bm25_params = query
-        .params
-        .as_ref()
-        .is_some_and(|params| params.bm25_k.is_some() || params.bm25_b.is_some());
+    let fusion = match &query.expression {
+        QueryExpr::Fusion { method, .. } => Some(*method),
+        QueryExpr::Hybrid { fusion, .. } => Some(*fusion),
+        _ => None,
+    };
+    let params = query.params.as_ref();
+    let has_bm25_params =
+        params.is_some_and(|params| params.bm25_k.is_some() || params.bm25_b.is_some());
     if has_bm25_params && !is_text_query(&query.expression) {
         return Err(QqlError::validation(
             "QQL-VALIDATION-SEARCH-PARAM",
@@ -34,22 +24,25 @@ pub(crate) fn validate_query_stmt(query: &qql_core::ast::QueryStmt) -> Result<()
             None,
         ));
     }
-    if has_rrf_params && !accepts_rrf_params {
+    if params.is_some_and(|params| params.rrf_k.is_some())
+        && fusion != Some(qql_core::ast::FusionMethod::Rrf)
+    {
         return Err(QqlError::validation(
             "QQL-PLAN-RRF-PARAMS",
-            "rrf_k and rrf_weights are valid only with RRF fusion",
+            "rrf_k is valid only with RRF fusion",
             None,
         ));
     }
-    if let Some(weights) = query
-        .params
-        .as_ref()
-        .and_then(|params| params.rrf_weights.as_ref())
-    {
+    if let Some(weights) = params.and_then(|params| params.weights.as_ref()) {
+        if fusion.is_none() {
+            return Err(QqlError::validation(
+                "QQL-PLAN-RRF-PARAMS",
+                "weights are valid only with FUSION RRF or FUSION DBSF",
+                None,
+            ));
+        }
         let prefetch_count = match &query.expression {
-            QueryExpr::Fusion { prefetch, .. }
-            | QueryExpr::Rerank { prefetch, .. }
-            | QueryExpr::CrossRerank { prefetch, .. } => prefetch.len(),
+            QueryExpr::Fusion { prefetch, .. } => prefetch.len(),
             QueryExpr::Hybrid { .. } => 2,
             _ => 0,
         };
@@ -57,7 +50,7 @@ pub(crate) fn validate_query_stmt(query: &qql_core::ast::QueryStmt) -> Result<()
             return Err(QqlError::validation(
                 "QQL-PLAN-RRF-WEIGHTS",
                 format!(
-                    "rrf_weights contains {} values but fusion has {} prefetches",
+                    "weights contains {} values but fusion has {} prefetches",
                     weights.len(),
                     prefetch_count
                 ),
