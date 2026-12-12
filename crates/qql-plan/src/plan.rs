@@ -950,7 +950,7 @@ fn batch_shared_read_opts(
         ("indexed_only", params.indexed_only.is_some()),
         ("quantization", params.quantization.is_some()),
         ("rrf_k", params.rrf_k.is_some()),
-        ("rrf_weights", params.rrf_weights.is_some()),
+        ("weights", params.weights.is_some()),
         ("bm25_k", params.bm25_k.is_some()),
         ("bm25_b", params.bm25_b.is_some()),
         ("idf", params.idf.is_some()),

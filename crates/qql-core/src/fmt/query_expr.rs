@@ -401,9 +401,9 @@ pub(crate) fn render_search_params(params: &SearchParams) -> String {
     if let Some(value) = params.bm25_b {
         parts.push(format!("bm25_b = {}", render_f64(value)));
     }
-    if let Some(values) = &params.rrf_weights {
+    if let Some(values) = &params.weights {
         parts.push(format!(
-            "rrf_weights = [{}]",
+            "weights = [{}]",
             values
                 .iter()
                 .map(|v| render_f64(*v))

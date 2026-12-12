@@ -138,6 +138,12 @@ pub fn validate_hnsw_value(key: &str, value: &Value, span: Span) -> Result<(), Q
             ));
         }
         "memory" => validate_memory_value(key, value, span, true)?,
+        "indexing_algorithm" | "indexing_effort" if !matches!(value, Value::Str(_)) => {
+            return Err(validation_err(
+                alloc::format!("{} must be a string", key),
+                span,
+            ));
+        }
         _ => {}
     }
     Ok(())
@@ -153,18 +159,23 @@ pub fn validate_vectors_value(key: &str, value: &Value, span: Span) -> Result<()
                 span,
             ));
         }
-        "memory" => validate_memory_value(key, value, span, true)?,
+        // Qdrant 1.20.3: 'pinned' is not supported for dense vector storage.
+        "memory" => validate_memory_value(key, value, span, false)?,
         "datatype" => match value {
             Value::Str(s) if crate::ast::VectorDatatype::parse(s).is_some() => {}
             Value::Str(_) => {
                 return Err(validation_err(
-                    alloc::format!("{key} must be float32, float16, uint8, or turbo4"),
+                    alloc::format!(
+                        "{key} must be float32, float16, uint8, turbo4, turbo8, or turbo16"
+                    ),
                     span,
                 ));
             }
             _ => {
                 return Err(validation_err(
-                    alloc::format!("{key} must be a string (float32, float16, uint8, or turbo4)"),
+                    alloc::format!(
+                        "{key} must be a string (float32, float16, uint8, turbo4, turbo8, or turbo16)"
+                    ),
                     span,
                 ));
             }
@@ -266,6 +277,7 @@ pub fn validate_params_value(key: &str, value: &Value, span: Span) -> Result<(),
             ));
         }
         "payload_memory" => validate_memory_value(key, value, span, false)?,
+        "id_tracker_memory" => validate_memory_value(key, value, span, true)?,
         "sharding_method" => match value {
             Value::Str(s) if s.eq_ignore_ascii_case("auto") || s.eq_ignore_ascii_case("custom") => {
             }
@@ -459,6 +471,16 @@ pub fn validate_index_options(options: &[(String, Value)], span: Span) -> Result
                     ));
                 }
             }
+            // Qdrant 1.20 nested payload index: the array path whose
+            // elements are indexed separately (`nested = 'offers'`).
+            "nested" => {
+                if !matches!(v, Value::Str(s) if !s.trim().is_empty()) {
+                    return Err(validation_err(
+                        alloc::format!("{} must be a non-empty string (array path)", k),
+                        span,
+                    ));
+                }
+            }
             "tokenizer" | "stemmer" | "scoring" => {
                 if !matches!(v, Value::Str(_)) {
                     return Err(validation_err(
@@ -563,6 +585,7 @@ pub const STRICT_MODE_KEYS: &[&str] = &[
     "max_timeout",
     "unindexed_filtering_retrieve",
     "unindexed_filtering_update",
+    "require_tenant_filter",
     "search_max_hnsw_ef",
     "search_allow_exact",
     "search_max_oversampling",
@@ -605,6 +628,7 @@ pub fn validate_strict_mode_value(key: &str, value: &Value, span: Span) -> Resul
         "enabled"
         | "unindexed_filtering_retrieve"
         | "unindexed_filtering_update"
+        | "require_tenant_filter"
         | "search_allow_exact" => {
             if !matches!(value, Value::Bool(_)) {
                 return Err(validation_err(

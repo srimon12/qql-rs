@@ -3,7 +3,7 @@ pub use crate::semantic::{
     PlanFacetValue, PlanGroupId, PlanPointId, PlanPointVectors, PlanQueryInput, PlanShardKey,
     PlanVectorStruct, PlanVectorValue,
 };
-pub use qql_core::ast::{MemoryPlacement, VectorDatatype};
+pub use qql_core::ast::{IndexingAlgorithm, IndexingEffort, MemoryPlacement, VectorDatatype};
 
 // ── Method ──────────────────────────────────────────────────────
 

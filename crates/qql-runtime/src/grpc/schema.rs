@@ -248,6 +248,34 @@ fn hnsw_diff_to_spec(diff: &qdrant::HnswConfigDiff) -> HnswConfig {
             .memory
             .and_then(memory_to_str)
             .and_then(MemoryPlacement::parse),
+        indexing_algorithm: diff
+            .indexing_algorithm
+            .and_then(indexing_algorithm_to_str)
+            .and_then(qql_plan::types::IndexingAlgorithm::parse),
+        indexing_effort: diff
+            .indexing_effort
+            .and_then(indexing_effort_to_str)
+            .and_then(qql_plan::types::IndexingEffort::parse),
+    }
+}
+
+/// Proto `IndexingAlgorithm` → OpenAPI lowercase keyword.
+fn indexing_algorithm_to_str(value: i32) -> Option<&'static str> {
+    match qdrant::IndexingAlgorithm::try_from(value).ok()? {
+        qdrant::IndexingAlgorithm::Auto => Some("auto"),
+        qdrant::IndexingAlgorithm::Hnsw => Some("hnsw"),
+        qdrant::IndexingAlgorithm::Unknown => None,
+    }
+}
+
+/// Proto `IndexingEffort` → OpenAPI lowercase keyword.
+fn indexing_effort_to_str(value: i32) -> Option<&'static str> {
+    match qdrant::IndexingEffort::try_from(value).ok()? {
+        qdrant::IndexingEffort::Low => Some("low"),
+        qdrant::IndexingEffort::Medium => Some("medium"),
+        qdrant::IndexingEffort::High => Some("high"),
+        qdrant::IndexingEffort::XHigh => Some("xhigh"),
+        qdrant::IndexingEffort::Unknown => None,
     }
 }
 
@@ -406,6 +434,18 @@ fn hnsw_diff_to_map(diff: &qdrant::HnswConfigDiff) -> serde_json::Map<String, se
     }
     if let Some(name) = diff.memory.and_then(memory_to_str) {
         map.insert("memory".into(), serde_json::Value::String(name.into()));
+    }
+    if let Some(name) = diff.indexing_algorithm.and_then(indexing_algorithm_to_str) {
+        map.insert(
+            "indexing_algorithm".into(),
+            serde_json::Value::String(name.into()),
+        );
+    }
+    if let Some(name) = diff.indexing_effort.and_then(indexing_effort_to_str) {
+        map.insert(
+            "indexing_effort".into(),
+            serde_json::Value::String(name.into()),
+        );
     }
     map
 }

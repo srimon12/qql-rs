@@ -54,6 +54,12 @@ pub(crate) fn edge_hnsw_config_over(
     config: &HnswConfig,
     base: &qdrant_edge::HnswIndexConfig,
 ) -> Result<qdrant_edge::HnswIndexConfig, QqlError> {
+    // qdrant-edge 0.9.0 has no PiPNN graph builder: its `HnswConfig` carries
+    // no `indexing_algorithm` / `indexing_effort`, so fail closed instead of
+    // silently building a different graph than the statement asked for.
+    if config.indexing_algorithm.is_some() || config.indexing_effort.is_some() {
+        return Err(EdgeUnsupported::IndexingAlgorithm.error());
+    }
     let mut merged = *base;
     if let Some(m) = config.m {
         merged.m = usize_config("hnsw.m", m)?;

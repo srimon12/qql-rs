@@ -104,6 +104,11 @@ fn render_filter_predicate(filter: &FilterExpr) -> String {
             render_name(field),
             escape_string(prefix)
         ),
+        FilterExpr::MatchSubstring { field, substring } => format!(
+            "{} MATCH SUBSTRING '{}'",
+            render_name(field),
+            escape_string(substring)
+        ),
         FilterExpr::MatchTokens { field, text } => {
             format!(
                 "{} MATCH TOKENS '{}'",

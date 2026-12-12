@@ -329,6 +329,12 @@ fn convert_query(query: &QueryVariant, using: Option<&str>) -> Result<ScoringQue
             "dbsf" => Ok(ScoringQuery::Fusion(Fusion::Dbsf)),
             other => Err(edge_error(format!("unsupported fusion method '{other}'"))),
         },
+        // qdrant-edge 0.9.0 DBSF is unweighted: fail closed rather than
+        // silently dropping the requested per-prefetch weights.
+        QueryVariant::Dbsf(dbsf) => match dbsf.dbsf.weights {
+            None => Ok(ScoringQuery::Fusion(Fusion::Dbsf)),
+            Some(_) => Err(crate::backend::unsupported::EdgeUnsupported::WeightedDbsf.error()),
+        },
         QueryVariant::Rrf(rrf) => Ok(ScoringQuery::Fusion(Fusion::Rrf {
             k: usize::try_from(rrf.rrf.k.unwrap_or(2)).map_err(limit_error)?,
             weights: rrf.rrf.weights.as_ref().map(|weights| {

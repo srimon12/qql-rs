@@ -776,11 +776,11 @@
           "max_selectivity": null,
           "quantization": null,
           "rrf_k": 30,
-          "rrf_weights": [
+          "timeout": null,
+          "weights": [
             0.7,
             0.3
-          ],
-          "timeout": null
+          ]
         },
         "score_threshold": null,
         "shard_key": null

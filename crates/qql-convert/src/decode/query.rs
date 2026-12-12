@@ -162,10 +162,12 @@ pub(crate) fn core_query(
         None => None,
         Some(value) => decode_params(value, &child(path, "params"))?,
     };
-    if let Some(rrf) = interface.rrf {
+    if let Some(rrf) = interface.rrf
+        && (rrf.k.is_some() || rrf.weights.is_some())
+    {
         let params = params.get_or_insert_with(SearchParams::default);
         params.rrf_k = rrf.k;
-        params.rrf_weights = rrf.weights;
+        params.weights = rrf.weights;
     }
     if let Some(text) = interface.text
         && (text.k.is_some() || text.b.is_some())

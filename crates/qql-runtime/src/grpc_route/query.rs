@@ -215,27 +215,31 @@ pub(crate) fn to_grpc_rrf(rrf: &qql_plan::types::RrfQuery) -> Result<qdrant::Rrf
         }
         None => None,
     };
-    let weights = match rrf.rrf.weights.as_ref() {
-        Some(weights) => {
-            let mut out = Vec::with_capacity(weights.len());
-            for w in weights {
-                let w32 = *w as f32;
-                if (w32 as f64) != *w {
-                    return Err(QqlError::validation(
-                        "QQL-GRPC-RRF-WEIGHT",
-                        format!(
-                            "rrf_weights value {w} cannot be represented exactly on the gRPC path: the bundled Qdrant proto stores weights as f32"
-                        ),
-                        None,
-                    ));
-                }
-                out.push(w32);
-            }
-            out
-        }
-        None => Vec::new(),
-    };
+    let weights = to_grpc_weights(rrf.rrf.weights.as_deref())?;
     Ok(qdrant::Rrf { k, weights })
+}
+
+/// Convert plan fusion weights (RRF or DBSF) to the proto `repeated float`,
+/// rejecting any `f64` weight that does not round-trip through `f32`.
+pub(crate) fn to_grpc_weights(weights: Option<&[f64]>) -> Result<Vec<f32>, QqlError> {
+    let Some(weights) = weights else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::with_capacity(weights.len());
+    for w in weights {
+        let w32 = *w as f32;
+        if (w32 as f64) != *w {
+            return Err(QqlError::validation(
+                "QQL-GRPC-RRF-WEIGHT",
+                format!(
+                    "fusion weight {w} cannot be represented exactly on the gRPC path: the bundled Qdrant proto stores weights as f32"
+                ),
+                None,
+            ));
+        }
+        out.push(w32);
+    }
+    Ok(out)
 }
 
 pub(crate) fn to_query_variant(
@@ -326,6 +330,9 @@ pub(crate) fn to_query_variant(
             Variant::Fusion(val)
         }
         QueryVariant::Rrf(rrf) => Variant::Rrf(to_grpc_rrf(rrf)?),
+        QueryVariant::Dbsf(dbsf) => Variant::Dbsf(qdrant::Dbsf {
+            weights: to_grpc_weights(dbsf.dbsf.weights.as_deref())?,
+        }),
         QueryVariant::Formula(fq) => Variant::Formula(qdrant::Formula {
             expression: Some(plan_formula_to_grpc(&fq.formula)?),
             defaults: fq

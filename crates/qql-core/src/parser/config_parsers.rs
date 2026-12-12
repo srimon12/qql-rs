@@ -1,10 +1,10 @@
 use alloc::boxed::Box;
 
 use crate::ast::{
-    CollectionConfig, CollectionParamsConfig, HnswRuntimeConfig, MemoryPlacement,
-    MultivectorComparator, MultivectorConfig, OptimizersRuntimeConfig, QuantizationConfig,
-    QuantizationType, QuantizationUpdate, ShardKey, SparseIndexConfig, Value, VectorDatatype,
-    VectorsConfig,
+    CollectionConfig, CollectionParamsConfig, HnswRuntimeConfig, IndexingAlgorithm, IndexingEffort,
+    MemoryPlacement, MultivectorComparator, MultivectorConfig, OptimizersRuntimeConfig,
+    QuantizationConfig, QuantizationType, QuantizationUpdate, ShardKey, SparseIndexConfig, Value,
+    VectorDatatype, VectorsConfig,
 };
 use crate::error::{QqlError, Span};
 use crate::token::TokenKind;
@@ -53,6 +53,46 @@ fn config_memory(
     }
 }
 
+fn config_indexing_algorithm(
+    config: &[(alloc::string::String, Value)],
+    span: Span,
+) -> Result<Option<IndexingAlgorithm>, QqlError> {
+    match config_value(config, "indexing_algorithm") {
+        None => Ok(None),
+        Some(Value::Str(s)) => IndexingAlgorithm::parse(s).map(Some).ok_or_else(|| {
+            validation_err(
+                alloc::format!("indexing_algorithm must be 'auto' or 'hnsw', got '{s}'"),
+                span,
+            )
+        }),
+        Some(_) => Err(validation_err(
+            "indexing_algorithm must be a string ('auto' or 'hnsw')",
+            span,
+        )),
+    }
+}
+
+fn config_indexing_effort(
+    config: &[(alloc::string::String, Value)],
+    span: Span,
+) -> Result<Option<IndexingEffort>, QqlError> {
+    match config_value(config, "indexing_effort") {
+        None => Ok(None),
+        Some(Value::Str(s)) => IndexingEffort::parse(s).map(Some).ok_or_else(|| {
+            validation_err(
+                alloc::format!(
+                    "indexing_effort must be 'low', 'medium', 'high', or 'xhigh', got '{s}'"
+                ),
+                span,
+            )
+        }),
+        Some(_) => Err(validation_err(
+            "indexing_effort must be a string ('low', 'medium', 'high', or 'xhigh')",
+            span,
+        )),
+    }
+}
+
 fn config_dense_datatype(
     config: &[(alloc::string::String, Value)],
     span: Span,
@@ -62,7 +102,7 @@ fn config_dense_datatype(
         Some(Value::Str(s)) => match VectorDatatype::parse(s) {
             Some(dt) => Ok(Some(dt)),
             None => Err(validation_err(
-                "datatype must be float32, float16, uint8, or turbo4 for VECTOR",
+                "datatype must be float32, float16, uint8, turbo4, turbo8, or turbo16 for VECTOR",
                 span,
             )),
         },
@@ -163,11 +203,13 @@ impl<'a> AstLowerer<'a> {
                 | "on_disk"
                 | "payload_m"
                 | "inline_storage"
-                | "memory" => {}
+                | "memory"
+                | "indexing_algorithm"
+                | "indexing_effort" => {}
                 _ => {
                     return Err(validation_err(
                         alloc::format!(
-                            "unknown HNSW parameter '{}'. Expected: m, ef_construct, full_scan_threshold, max_indexing_threads, on_disk, payload_m, inline_storage, memory",
+                            "unknown HNSW parameter '{}'. Expected: m, ef_construct, full_scan_threshold, max_indexing_threads, on_disk, payload_m, inline_storage, memory, indexing_algorithm, indexing_effort",
                             key
                         ),
                         err_span,
@@ -209,6 +251,8 @@ impl<'a> AstLowerer<'a> {
                 payload_m,
                 inline_storage: config_bool(&config, "inline_storage"),
                 memory: config_memory(&config, "memory", err_span, true)?,
+                indexing_algorithm: config_indexing_algorithm(&config, err_span)?,
+                indexing_effort: config_indexing_effort(&config, err_span)?,
             })),
             optimizers: None,
             params: None,
@@ -244,7 +288,8 @@ impl<'a> AstLowerer<'a> {
         Ok(CollectionConfig {
             vectors: Some(Box::new(VectorsConfig {
                 on_disk: config_bool(&config, "on_disk"),
-                memory: config_memory(&config, "memory", err_span, true)?,
+                // Qdrant 1.20.3: 'pinned' is not supported for dense vector storage.
+                memory: config_memory(&config, "memory", err_span, false)?,
                 datatype: config_dense_datatype(&config, err_span)?,
             })),
             hnsw: None,
@@ -363,13 +408,14 @@ impl<'a> AstLowerer<'a> {
                 | "read_fan_out_delay_ms"
                 | "on_disk_payload"
                 | "payload_memory"
+                | "id_tracker_memory"
                 | "shard_number"
                 | "sharding_method"
                 | "shard_keys" => {}
                 _ => {
                     return Err(validation_err(
                         alloc::format!(
-                            "unknown PARAMS parameter '{}'. Expected: replication_factor, write_consistency_factor, read_fan_out_factor, read_fan_out_delay_ms, on_disk_payload, payload_memory, shard_number, sharding_method, shard_keys",
+                            "unknown PARAMS parameter '{}'. Expected: replication_factor, write_consistency_factor, read_fan_out_factor, read_fan_out_delay_ms, on_disk_payload, payload_memory, id_tracker_memory, shard_number, sharding_method, shard_keys",
                             key
                         ),
                         err_span,
@@ -402,6 +448,7 @@ impl<'a> AstLowerer<'a> {
                 )?,
                 on_disk_payload: config_bool(&config, "on_disk_payload"),
                 payload_memory: config_memory(&config, "payload_memory", err_span, false)?,
+                id_tracker_memory: config_memory(&config, "id_tracker_memory", err_span, true)?,
                 shard_number: config_positive_u64(&config, "shard_number", err_span)?,
                 sharding_method: match config_value(&config, "sharding_method") {
                     Some(Value::Str(s)) => Some(s.clone()),
@@ -684,14 +731,14 @@ impl<'a> AstLowerer<'a> {
                 Value::Float(f) => *f,
                 _ => {
                     return Err(validation_err(
-                        "bits must be a number (1, 1.5, 2, or 4) for TURBO quantization",
+                        "bits must be a number (1, 1.5, 2, 4, or 8) for TURBO quantization",
                         err_span,
                     ));
                 }
             };
-            if b != 1.0 && b != 1.5 && b != 2.0 && b != 4.0 {
+            if b != 1.0 && b != 1.5 && b != 2.0 && b != 4.0 && b != 8.0 {
                 return Err(validation_err(
-                    "bits must be one of 1, 1.5, 2, or 4 for TURBO quantization",
+                    "bits must be one of 1, 1.5, 2, 4, or 8 for TURBO quantization",
                     err_span,
                 ));
             }

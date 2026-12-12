@@ -88,6 +88,11 @@ fn lower_clause(filter: &FilterExpr) -> Result<FilterClause, QqlError> {
                 prefix: prefix.clone(),
             })
         }),
+        FilterExpr::MatchSubstring { field, substring } => field_condition(field, |fc| {
+            fc.r#match = Some(MatchValue::Substring {
+                substring: substring.clone(),
+            })
+        }),
         FilterExpr::MatchTokens { field, text } => field_condition(field, |fc| {
             fc.r#match = Some(MatchValue::TextAny {
                 text_any: text.clone(),

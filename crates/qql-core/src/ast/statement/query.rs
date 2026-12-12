@@ -395,8 +395,10 @@ pub struct SearchParams {
     pub quantization: Option<QuantizationSearchParams>,
     /// RRF smoothing constant `k`.
     pub rrf_k: Option<u64>,
-    /// Per-prefetch RRF weights.
-    pub rrf_weights: Option<Vec<f64>>,
+    /// Per-prefetch fusion weights for `FUSION RRF` and `FUSION DBSF`
+    /// (`PARAMS (weights = […])`; `rrf_weights` is accepted as an RRF alias).
+    #[cfg_attr(feature = "serde", serde(alias = "rrf_weights"))]
+    pub weights: Option<Vec<f64>>,
     /// BM25 term-frequency saturation `k` for a native text query
     /// (`USING <field> AS TEXT`). Server default when `None`.
     #[cfg_attr(

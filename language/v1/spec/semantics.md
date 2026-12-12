@@ -213,7 +213,7 @@ Body search parameters (OpenAPI `SearchParams`):
 | `hnsw_ef` | positive integer |
 | `exact`, `acorn`, `indexed_only` | boolean |
 | `rrf_k` | positive integer |
-| `rrf_weights` | list of numbers |
+| `weights` | non-empty list of finite, non-negative numbers (`FUSION RRF` and `FUSION DBSF`); `rrf_weights` is the backward-compatible RRF alias and setting both fails `QQL-VALIDATION-SEARCH-PARAM` |
 | `quantization` | object containing `ignore`/`rescore` booleans and positive `oversampling` |
 | `idf` | `'global'` / bare `global` (collection-wide), or `WHERE <filter>` (corpus is that QQL filter) |
 
@@ -241,8 +241,16 @@ PARAMS (idf = WHERE tenant_id = 'acme')
 LIMIT 10;
 ```
 
-For RRF, `rrf_weights` length must equal prefetch count. RRF-only parameters
-are invalid on non-RRF expressions.
+`PARAMS (…)` is a generic `key = value` bag in the grammar (like DDL `WITH (…)`
+config blocks); the key set and value shapes above are a closed list enforced
+by the lowerer, so unknown keys fail `QQL-VALIDATION-SEARCH-PARAM`. Only
+`idf = WHERE <filter>` has dedicated syntax.
+
+`weights` length must equal the prefetch count. `weights` are valid only on
+`FUSION RRF` / `FUSION DBSF` (`QQL-PLAN-RRF-PARAMS`); `rrf_k` only on RRF. With
+`FUSION DBSF`, `weights` lowers to `{"dbsf": {"weights": […]}}` (REST) /
+`Query.dbsf` (gRPC), Qdrant 1.20.3; Qdrant Edge 0.9.0 has no weighted DBSF and
+fails `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS`. The formatter emits `weights`.
 
 ## 5. Filters and formulas
 
@@ -255,6 +263,17 @@ and `MATCH ANY` lists are non-empty.
 around the corresponding positive node. Geo validation requires latitude in
 `[-90,90]`, longitude in `[-180,180]`, positive radius, and at least three
 points per polygon ring.
+
+### 5.0 MATCH SUBSTRING
+
+`field MATCH SUBSTRING 'text'` matches keyword values that contain the string
+(Qdrant 1.20 `MatchSubstring`, `{"match": {"substring": …}}`; byte-wise and
+case-sensitive). It is served by a keyword index with `prefix = true` or falls
+back to a payload scan.
+
+```sql
+SCROLL FROM products WHERE sku MATCH SUBSTRING 'XL-' LIMIT 10;
+```
 
 ### 5.1 MATCH PREFIX
 
@@ -323,10 +342,10 @@ Collection config keys are case-insensitive and unique:
 
 | Block | Accepted keys |
 |---|---|
-| `HNSW` | `m`, `ef_construct`, `full_scan_threshold`, `max_indexing_threads`, `on_disk`, `payload_m`, `inline_storage`, `memory` |
+| `HNSW` | `m`, `ef_construct`, `full_scan_threshold`, `max_indexing_threads`, `on_disk`, `payload_m`, `inline_storage`, `memory`, `indexing_algorithm` (`auto` \| `hnsw`), `indexing_effort` (`low` \| `medium` \| `high` \| `xhigh`) |
 | `VECTOR` | `on_disk`, `memory`, `datatype` |
 | `OPTIMIZERS` | `deleted_threshold`, `vacuum_min_vector_number`, `default_segment_number`, `max_segment_size`, `memmap_threshold`, `indexing_threshold`, `flush_interval_sec`, `max_optimization_threads`, `prevent_unoptimized` |
-| `PARAMS` | `replication_factor`, `write_consistency_factor`, `read_fan_out_factor`, `read_fan_out_delay_ms`, `on_disk_payload`, `payload_memory`, `shard_number`, `sharding_method`, `shard_keys` |
+| `PARAMS` | `replication_factor`, `write_consistency_factor`, `read_fan_out_factor`, `read_fan_out_delay_ms`, `on_disk_payload`, `payload_memory`, `id_tracker_memory` (`cold` \| `cached` \| `pinned`), `shard_number`, `sharding_method`, `shard_keys` |
 | `QUANTIZATION` | `type`, `disabled`, `always_ram`, `quantile`, `bits`, `compression`, `encoding`, `query_encoding`, `memory` |
 | sparse `INDEX`/`SPARSE` | `modifier`, `full_scan_threshold`, `on_disk`, `datatype`, `memory` |
 | `MULTIVECTOR` | `comparator` (`max_sim`) |
@@ -381,12 +400,20 @@ CREATE COLLECTION docs (
 ### 6.2 Vector datatype
 
 Dense `WITH VECTOR (datatype = …)` accepts `float32`, `float16`, `uint8`,
-`turbo4` (TurboQuant 4-bit), and short aliases `f32`, `f16`, `u8`, `t4`.
-Sparse index `datatype` accepts float32 / float16 / uint8 only (not `turbo4`).
+`turbo4` / `turbo8` / `turbo16` (TurboQuant storage), and short aliases `f32`,
+`f16`, `u8`, `t4`, `t8`, `t16`. Sparse index `datatype` accepts float32 / float16
+/ uint8 only (no Turbo datatypes). Dense `VECTOR (memory = …)` accepts `cold` /
+`cached` only: Qdrant 1.20.3 does not support `pinned` for dense vector storage.
+TurboQuant `bits` accepts `1`, `1.5`, `2`, `4`, `8`. `WITH STRICT_MODE (…)`
+accepts `require_tenant_filter = true | false` (Qdrant 1.20). HNSW
+`indexing_algorithm` / `indexing_effort` (PiPNN) fail
+`QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM` on Qdrant Edge 0.9.0.
 
 ### 6.3 Payload indexes
 
-Index options are limited to boolean `is_tenant`, `on_disk`, `enable_hnsw`,
+Index options include `nested = '<array_path>'` (Qdrant 1.20 nested payload
+index over array elements; non-empty string; not wired on Qdrant Edge, which
+fails closed) and are otherwise limited to boolean `is_tenant`, `on_disk`, `enable_hnsw`,
 `lowercase`, `ascii_folding`, `phrase_matching`, `lookup`, `range`,
 `is_principal`, and `prefix` (keyword prefix index); non-negative
 `min_token_len`/`max_token_len`; string `tokenizer`, `stemmer`, and `memory`;

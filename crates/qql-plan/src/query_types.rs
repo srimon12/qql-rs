@@ -308,6 +308,8 @@ pub enum QueryVariant {
     },
     /// Reciprocal-rank fusion with explicit parameters (`{"rrf": …}`).
     Rrf(RrfQuery),
+    /// Weighted distribution-based score fusion (`{"dbsf": {"weights": …}}`, Qdrant 1.20.3).
+    Dbsf(DbsfQuery),
     /// Arithmetic formula scoring (`{"formula": …}`).
     Formula(FormulaQuery),
     /// Native full-text query over a payload text index (`{"text": …}`,
@@ -377,6 +379,21 @@ pub struct RrfParams {
     /// Per-prefetch weights aligned with the prefetch order.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weights: Option<Vec<f64>>,
+}
+
+/// Distribution-based score fusion parameters (Qdrant 1.20.3 `Dbsf`).
+#[derive(Debug, Clone, Serialize)]
+pub struct DbsfParams {
+    /// Per-prefetch weights aligned with the prefetch order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weights: Option<Vec<f64>>,
+}
+
+/// Explicit `dbsf` query wrapper.
+#[derive(Debug, Clone, Serialize)]
+pub struct DbsfQuery {
+    /// Distribution-based score fusion parameters.
+    pub dbsf: DbsfParams,
 }
 
 /// Explicit `rrf` query wrapper.

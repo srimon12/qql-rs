@@ -423,6 +423,9 @@ pub(crate) fn to_match(mv: &MatchValue) -> Result<qdrant::Match, QqlError> {
         MatchValue::Phrase { phrase } => Ok(qdrant::Match {
             match_value: Some(Mv::Phrase(phrase.clone())),
         }),
+        MatchValue::Substring { substring } => Ok(qdrant::Match {
+            match_value: Some(Mv::Substring(substring.clone())),
+        }),
         MatchValue::Prefix { prefix } => Ok(qdrant::Match {
             match_value: Some(Mv::Prefix(prefix.clone())),
         }),

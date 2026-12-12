@@ -60,6 +60,8 @@ pub struct CreateCollectionRestBody<'a> {
     on_disk_payload: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     payload: Option<&'a PayloadStorageParams>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id_tracker: Option<&'a IdTrackerParams>,
 }
 
 /// Build the OpenAPI PUT `/collections/{c}` body view from plan IR.
@@ -82,6 +84,7 @@ pub fn create_collection_rest_body(req: &CreateCollectionRequest) -> CreateColle
         write_consistency_factor: params.and_then(|p| p.write_consistency_factor),
         on_disk_payload: params.and_then(|p| p.on_disk_payload),
         payload: params.and_then(|p| p.payload.as_ref()),
+        id_tracker: params.and_then(|p| p.id_tracker.as_ref()),
         // read_fan_out_* only exist on UpdateCollection params (CollectionParamsDiff);
         // callers apply them with a follow-up PATCH (REST) or update (gRPC).
     }

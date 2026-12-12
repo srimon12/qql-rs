@@ -18,6 +18,8 @@ fn partial_hnsw(m: Option<u64>) -> HnswConfig {
         payload_m: None,
         inline_storage: None,
         memory: None,
+        indexing_algorithm: None,
+        indexing_effort: None,
     }
 }
 
@@ -90,6 +92,8 @@ fn hnsw(m: Option<u64>, ef_construct: Option<u64>, memory: Option<MemoryPlacemen
         payload_m: None,
         inline_storage: None,
         memory,
+        indexing_algorithm: None,
+        indexing_effort: None,
     }
 }
 

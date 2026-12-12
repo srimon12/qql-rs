@@ -1,0 +1,47 @@
+-- qdrant-1-20-3.qql — Qdrant v1.20.0–v1.20.3 surface on QQL 1.9 (no new keywords
+-- except MATCH SUBSTRING; everything else rides existing WITH / PARAMS bags)
+
+-- PiPNN graph build controls (global HNSW)
+CREATE COLLECTION docs (
+  dense VECTOR(128, COSINE)
+)
+WITH HNSW (m = 16, indexing_algorithm = 'auto', indexing_effort = 'xhigh');
+
+-- Turbo8 / Turbo16 vector storage, TurboQuant bits = 8, id tracker placement,
+-- strict-mode tenant enforcement
+CREATE COLLECTION products (
+  small VECTOR(64, DOT) WITH VECTOR (datatype = 'turbo8'),
+  large VECTOR(256, COSINE) WITH VECTOR (datatype = 'turbo16')
+)
+WITH PARAMS (id_tracker_memory = 'cached')
+WITH QUANTIZATION (type = 'turbo', bits = 8.0)
+WITH STRICT_MODE (enabled = true, require_tenant_filter = true);
+
+-- ALTER: PiPNN effort and id tracker placement
+ALTER COLLECTION docs WITH HNSW (indexing_algorithm = 'hnsw', indexing_effort = 'low');
+ALTER COLLECTION docs WITH PARAMS (id_tracker_memory = 'pinned');
+
+-- Nested payload index over array elements
+CREATE INDEX ON COLLECTION products FOR price TYPE float WITH (nested = 'offers');
+
+-- Substring match on a keyword field
+SCROLL FROM products WHERE sku MATCH SUBSTRING 'XL-' LIMIT 10;
+
+-- Weighted DBSF and unified weights on RRF
+WITH
+  dense AS (QUERY 'shoes' FROM products USING semantic AS DENSE LIMIT 100),
+  sparse AS (QUERY 'shoes' FROM products USING lexical AS SPARSE LIMIT 100)
+QUERY FUSION DBSF
+FROM products
+PREFETCH (dense, sparse)
+PARAMS (weights = [0.75, 0.25])
+LIMIT 10;
+
+WITH
+  dense AS (QUERY 'shoes' FROM products USING semantic AS DENSE LIMIT 100),
+  sparse AS (QUERY 'shoes' FROM products USING lexical AS SPARSE LIMIT 100)
+QUERY FUSION RRF
+FROM products
+PREFETCH (dense, sparse)
+PARAMS (rrf_k = 60, weights = [2.0, 1.0])
+LIMIT 10;

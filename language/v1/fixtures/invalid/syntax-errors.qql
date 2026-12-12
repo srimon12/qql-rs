@@ -82,8 +82,8 @@ CREATE SHARD 'tenant' ON COLLECTION docs;
 -- @error QQL-VALIDATION-SEARCH-PARAM
 QUERY TEXT 'x' FROM docs PARAMS (k = 30);
 
--- @case legacy-short-rrf-weights
--- @error QQL-VALIDATION-SEARCH-PARAM
+-- @case weights-without-fusion
+-- @error QQL-PLAN-RRF-PARAMS
 QUERY TEXT 'x' FROM docs PARAMS (weights = [1.0]);
 
 -- @case legacy-quoted-index-type

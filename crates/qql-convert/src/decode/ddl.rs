@@ -37,6 +37,7 @@ pub(crate) fn create_collection(
             "write_consistency_factor",
             "on_disk_payload",
             "payload",
+            "id_tracker",
             "hnsw_config",
             "optimizers_config",
             "quantization_config",
@@ -145,6 +146,7 @@ fn params_used(params: &qql_core::ast::CollectionParamsConfig) -> bool {
         || params.read_fan_out_delay_ms.is_some()
         || params.on_disk_payload.is_some()
         || params.payload_memory.is_some()
+        || params.id_tracker_memory.is_some()
         || params.shard_number.is_some()
         || params.sharding_method.is_some()
 }

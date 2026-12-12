@@ -32,6 +32,8 @@ fn hnsw_is_empty(config: &HnswRuntimeConfig) -> bool {
         && config.payload_m.is_none()
         && config.inline_storage.is_none()
         && config.memory.is_none()
+        && config.indexing_algorithm.is_none()
+        && config.indexing_effort.is_none()
 }
 
 /// True when a VECTOR block sets no field at all (`VECTOR ()`).

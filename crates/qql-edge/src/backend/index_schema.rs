@@ -193,6 +193,11 @@ fn reject_incompatible_index_options(
     if options.is_tenant.is_some() && !allow_tenant {
         unknown.push("is_tenant");
     }
+    // Nested (array-element) payload indexes are a Qdrant 1.20 server
+    // feature; qql-edge does not wire them yet, so fail closed.
+    if options.nested.is_some() {
+        unknown.push("nested");
+    }
     if options.prefix.is_some() && !allow_prefix {
         unknown.push("prefix");
     }
