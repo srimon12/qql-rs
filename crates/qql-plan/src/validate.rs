@@ -23,6 +23,17 @@ pub(crate) fn validate_query_stmt(query: &qql_core::ast::QueryStmt) -> Result<()
             ..
         }
     );
+    let has_bm25_params = query
+        .params
+        .as_ref()
+        .is_some_and(|params| params.bm25_k.is_some() || params.bm25_b.is_some());
+    if has_bm25_params && !is_text_query(&query.expression) {
+        return Err(QqlError::validation(
+            "QQL-VALIDATION-SEARCH-PARAM",
+            "bm25_k and bm25_b are valid only with a native text query (USING <field> AS TEXT)",
+            None,
+        ));
+    }
     if has_rrf_params && !accepts_rrf_params {
         return Err(QqlError::validation(
             "QQL-PLAN-RRF-PARAMS",
@@ -109,7 +120,68 @@ pub(crate) fn validate_query_expr(expression: &QueryExpr) -> Result<(), QqlError
     Ok(())
 }
 
+/// `QUERY TEXT '…' USING <field> AS TEXT`: native Qdrant TextQuery.
+pub(crate) fn is_text_query(expression: &QueryExpr) -> bool {
+    matches!(
+        expression,
+        QueryExpr::Nearest { using: Some(target), .. } if target.kind == Some(VectorKind::Text)
+    )
+}
+
+/// The only shape `AS TEXT` accepts: `QUERY TEXT '…'` on a nearest query,
+/// without MODEL / embedding options / MMR / AS MULTI (nothing is embedded).
+fn validate_text_target(expression: &QueryExpr) -> Result<(), QqlError> {
+    match expression {
+        QueryExpr::Nearest {
+            input, using, mmr, ..
+        } => {
+            let Some(target) = using.as_ref().filter(|t| t.kind == Some(VectorKind::Text)) else {
+                return Ok(());
+            };
+            if target.name.is_empty() {
+                return Err(query_kind_error(
+                    "USING <field> AS TEXT requires a payload field name",
+                ));
+            }
+            if target.multi {
+                return Err(query_kind_error("AS TEXT cannot be combined with AS MULTI"));
+            }
+            if mmr.is_some() {
+                return Err(query_kind_error(
+                    "MMR is not supported with a native text query (AS TEXT)",
+                ));
+            }
+            match input {
+                QueryInput::Text { model, options, .. } => {
+                    if model.is_some() || !options.is_empty() {
+                        return Err(query_kind_error(
+                            "AS TEXT runs a native text query: MODEL and embedding options do not apply",
+                        ));
+                    }
+                    Ok(())
+                }
+                _ => Err(query_kind_error(
+                    "USING <field> AS TEXT accepts only a TEXT '…' query input",
+                )),
+            }
+        }
+        QueryExpr::Recommend { using, .. }
+        | QueryExpr::Context { using, .. }
+        | QueryExpr::Discover { using, .. }
+        | QueryExpr::RelevanceFeedback { using, .. }
+        | QueryExpr::Rerank { using, .. }
+            if using.as_ref().and_then(|t| t.kind) == Some(VectorKind::Text) =>
+        {
+            Err(query_kind_error(
+                "AS TEXT is valid only on QUERY TEXT '…' (native text query)",
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn validate_query_target_kinds(expression: &QueryExpr) -> Result<(), QqlError> {
+    validate_text_target(expression)?;
     let (target, inputs): (Option<&VectorTarget>, Vec<&QueryInput>) = match expression {
         QueryExpr::Nearest { input, using, .. } => (using.as_ref(), vec![input]),
         QueryExpr::Recommend {

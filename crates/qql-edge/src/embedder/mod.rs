@@ -1,5 +1,5 @@
 //! Local fastembed embedder: dense ONNX model plus optional sparse, multi
-//! (ColBERT), image, and cross-encoder slots, with wire-compatible BM25 fallback.
+//! (ColBERT), image, and cross-encoder slots, with qdrant-edge `EdgeBm25` as the default sparse encoder.
 //!
 //! Split by size hygiene: `construct` (option resolution + cached init),
 //! `accessors` (introspection + acceptance), `catalog` (model list/resolve),
@@ -119,15 +119,15 @@ pub(crate) struct SparseSlot {
 }
 
 /// Local fastembed embedder: dense ONNX model plus optional sparse, multi
-/// (ColBERT), image, and cross-encoder slots, with wire-compatible BM25 fallback.
+/// (ColBERT), image, and cross-encoder slots, with qdrant-edge `EdgeBm25` as the
+/// default sparse encoder.
 pub struct FastEmbedder {
     dense: DenseSlot,
     sparse: Option<SparseSlot>,
     multi: Option<MultiSlot>,
     image: Option<ImageSlot>,
     reranker: Option<RerankSlot>,
-    /// Wire-compatible BM25 (Qdrant Edge pipeline) used when no fastembed
-    /// sparse model is configured. Query/document roles produce the same
-    /// token IDs and weights as the Qdrant server's `qdrant/bm25`.
+    /// qdrant-edge `EdgeBm25` (`qdrant/bm25`), used when no fastembed sparse
+    /// model is configured.
     bm25: EdgeBm25,
 }

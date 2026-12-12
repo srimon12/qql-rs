@@ -80,8 +80,8 @@ pub struct LocalExecutorOptions {
     pub model: Option<String>,
     /// Offline sparse model (SPLADE or BGE-M3 via `SparseTextEmbedding`).
     /// e.g. `"splade"`, `"bge-m3"`. When set, sparse embedding uses real ONNX
-    /// inference. `None` → local wire-compatible BM25 (Qdrant
-    /// `qdrant/bm25`-identical token IDs) for sparse requests. `"bm25"` names
+    /// inference. `None` → qdrant-edge `EdgeBm25`
+    /// (`qdrant/bm25`) for sparse requests. `"bm25"` names
     /// the built-in encoder, not an ONNX model: leave this unset to use it.
     #[cfg(feature = "fastembed-local")]
     pub sparse_model: Option<String>,

@@ -622,3 +622,15 @@ the language. They may not change how a valid QQL program parses or normalizes.
 
 A host may add runtime-only options. Grammar additions require a spec version
 change and conformance fixtures under the versioning policy.
+
+## Native text query (QQL 1.9)
+
+`QUERY TEXT 'q' FROM c USING <field> AS TEXT` lowers to Qdrant's `TextQuery`
+(REST `{"text": …}` with `using` = the payload field, gRPC `Query.text`,
+Qdrant Edge `ScoringQuery::Text`). Nothing is embedded: `MODEL`, embedding
+options, `MMR` and non-text inputs are rejected (`QQL-PLAN-VECTOR-KIND`).
+`PARAMS (bm25_k, bm25_b)` are valid only on such a query and map to
+`scoring.bm25.{k,b}`; omitted values use the index defaults (1.2 / 0.75). The
+field's text index must be created with `scoring = 'bm25'`. Text index
+options also accept `tokenizer = 'code'`. The AST records the target as
+`VectorKind::Text`; `bm25_k` / `bm25_b` appear in the snapshot only when set.

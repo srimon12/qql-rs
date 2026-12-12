@@ -1,0 +1,24 @@
+-- query-text-bm25.qql — native Qdrant TextQuery (BM25 over a payload text index), QQL 1.9
+
+-- Text index ranked by BM25
+CREATE INDEX ON COLLECTION docs FOR body TYPE text WITH (tokenizer = 'word', scoring = 'bm25');
+
+-- Code tokenizer (camelCase / snake_case identifiers) with BM25
+CREATE INDEX ON COLLECTION repo FOR source TYPE text WITH (tokenizer = 'code', scoring = 'bm25', lowercase = true);
+
+-- Native text query with index-default BM25 parameters
+QUERY TEXT 'vector database' FROM docs USING body AS TEXT LIMIT 10;
+
+-- BM25 k / b overrides
+QUERY TEXT 'vector database' FROM docs USING body AS TEXT WHERE lang = 'en' PARAMS (bm25_k = 1.5, bm25_b = 0.5) LIMIT 10;
+
+-- Hybrid: dense leg fused with a native BM25 leg
+QUERY FUSION RRF FROM docs
+PREFETCH (
+  QUERY TEXT 'vector database' USING dense AS DENSE LIMIT 50,
+  QUERY TEXT 'vector database' USING body AS TEXT PARAMS (bm25_k = 1.2) LIMIT 50
+)
+LIMIT 10;
+
+-- Server-side sparse BM25 inference (Document with model qdrant/bm25)
+QUERY TEXT 'vector database' MODEL 'qdrant/bm25' FROM docs USING bm25 AS SPARSE LIMIT 10;

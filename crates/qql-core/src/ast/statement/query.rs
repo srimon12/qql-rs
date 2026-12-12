@@ -397,6 +397,19 @@ pub struct SearchParams {
     pub rrf_k: Option<u64>,
     /// Per-prefetch RRF weights.
     pub rrf_weights: Option<Vec<f64>>,
+    /// BM25 term-frequency saturation `k` for a native text query
+    /// (`USING <field> AS TEXT`). Server default when `None`.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub bm25_k: Option<f64>,
+    /// BM25 length normalization `b` in [0, 1] for a native text query.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub bm25_b: Option<f64>,
     /// Per-query IDF corpus for sparse vectors. `None` = collection-wide (global).
     pub idf: Option<IdfParams>,
     /// Request-level timeout in **seconds** (OpenAPI query param / proto field).

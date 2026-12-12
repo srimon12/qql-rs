@@ -141,6 +141,21 @@ pub(crate) fn core_query(
 
     let using = json::opt_string(obj, "using", path)?;
     let mut expression = attach_using(interface.expression, using.as_deref(), path)?;
+    if interface.text.is_some() {
+        // Native TextQuery: `using` names the payload text field.
+        match &mut expression {
+            qql_core::ast::QueryExpr::Nearest {
+                using: Some(target),
+                ..
+            } => target.kind = Some(qql_core::ast::VectorKind::Text),
+            _ => {
+                return Err(crate::json::invalid(
+                    child(path, "using"),
+                    "a text query requires `using` (the payload text field)",
+                ));
+            }
+        }
+    }
     expression = attach_prefetch(expression, prefetches, path)?;
 
     let mut params = match obj.get("params").filter(|v| !v.is_null()) {
@@ -151,6 +166,13 @@ pub(crate) fn core_query(
         let params = params.get_or_insert_with(SearchParams::default);
         params.rrf_k = rrf.k;
         params.rrf_weights = rrf.weights;
+    }
+    if let Some(text) = interface.text
+        && (text.k.is_some() || text.b.is_some())
+    {
+        let params = params.get_or_insert_with(SearchParams::default);
+        params.bm25_k = text.k;
+        params.bm25_b = text.b;
     }
 
     Ok(CoreQuery {

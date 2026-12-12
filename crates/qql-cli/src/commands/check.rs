@@ -566,6 +566,10 @@ fn check_expr_using(
     let check_target =
         |target: &Option<qql_core::ast::VectorTarget>| -> Result<(), (String, String)> {
             if let Some(t) = target {
+                // AS TEXT names a payload text field, not a vector.
+                if t.kind == Some(VectorKind::Text) {
+                    return Ok(());
+                }
                 let in_dense = topo.dense.iter().any(|n| n == &t.name);
                 let in_sparse = topo.sparse.iter().any(|n| n == &t.name);
                 if !in_dense && !in_sparse {

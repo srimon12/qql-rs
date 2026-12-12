@@ -438,7 +438,7 @@ pub struct LocalExecutorOptions {
     /// Default: `BGESmallENV15` (384-d).
     pub model: Option<String>,
     /// Offline sparse model (SPLADE or BGE-M3 via SparseTextEmbedding), e.g. `"splade"`.
-    /// `None` → local wire-compatible BM25 (Qdrant `qdrant/bm25`-identical
+    /// `None` → qdrant-edge EdgeBm25 (Qdrant `qdrant/bm25`-identical
     /// token IDs) for sparse requests.
     pub sparse_model: Option<String>,
     /// Offline multivector model (BGE-M3 ColBERT), e.g. `"bge-m3"`.

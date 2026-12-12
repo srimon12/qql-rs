@@ -83,7 +83,9 @@ hybrid_using = {
 vector_target = { vector_name ~ (^"AS" ~ vector_kind)? }
 // MULTI / MULTIVECTOR mark a dense multivector target (ColBERT-style).
 // Role is still dense; multi is a shape flag, not a third sparse/dense kind.
-vector_kind = { ^"DENSE" | ^"SPARSE" | ^"MULTIVECTOR" | ^"MULTI" }
+// TEXT targets a payload field's full-text index (native Qdrant TextQuery /
+// BM25 when the index has scoring = 'bm25'); nothing is embedded.
+vector_kind = { ^"DENSE" | ^"SPARSE" | ^"MULTIVECTOR" | ^"MULTI" | ^"TEXT" }
 
 group_clause = {
     ^"GROUP" ~ ^"BY" ~ field
@@ -678,6 +680,9 @@ search_param = _{
     | ^"indexed_only" ~ "=" ~ boolean
     | ^"rrf_k" ~ "=" ~ positive_integer
     | ^"rrf_weights" ~ "=" ~ number_list
+    // Native text-query BM25 overrides (USING <field> AS TEXT): k >= 0, b in [0, 1]
+    | ^"bm25_k" ~ "=" ~ number
+    | ^"bm25_b" ~ "=" ~ number
     | ^"quantization" ~ "=" ~ quantization_search
     // Per-query IDF corpus for sparse vectors: global scope or a QQL filter.
     | ^"idf" ~ "=" ~ idf_param

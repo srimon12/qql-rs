@@ -54,6 +54,8 @@ impl<'a> AstLowerer<'a> {
                             params.indexed_only = Some(boolean(value, &key, key_span)?)
                         }
                         "rrf_k" => params.rrf_k = Some(positive_integer(value, &key, key_span)?),
+                        "bm25_k" => params.bm25_k = Some(bm25_k(value, &key, key_span)?),
+                        "bm25_b" => params.bm25_b = Some(bm25_b(value, &key, key_span)?),
                         "rrf_weights" => {
                             params.rrf_weights = Some(float_list(value, &key, key_span)?)
                         }
@@ -300,6 +302,54 @@ fn float_list(value: Value, key: &str, span: Span) -> Result<Vec<f64>, QqlError>
         }
     }
     Ok(res)
+}
+
+/// BM25 `k`: finite and `>= 0` (Qdrant `Bm25Params.k`).
+fn bm25_k(value: Value, key: &str, span: Span) -> Result<f64, QqlError> {
+    let value = finite_number(value, key, span)?;
+    if value < 0.0 {
+        return Err(QqlError::validation(
+            "QQL-VALIDATION-SEARCH-PARAM",
+            alloc::format!("{key} must be a finite number >= 0"),
+            Some(span),
+        ));
+    }
+    Ok(value)
+}
+
+/// BM25 `b`: finite and within `[0, 1]` (Qdrant `Bm25Params.b`).
+fn bm25_b(value: Value, key: &str, span: Span) -> Result<f64, QqlError> {
+    let value = finite_number(value, key, span)?;
+    if !(0.0..=1.0).contains(&value) {
+        return Err(QqlError::validation(
+            "QQL-VALIDATION-SEARCH-PARAM",
+            alloc::format!("{key} must be a finite number in [0, 1]"),
+            Some(span),
+        ));
+    }
+    Ok(value)
+}
+
+fn finite_number(value: Value, key: &str, span: Span) -> Result<f64, QqlError> {
+    let value = match value {
+        Value::Int(v) => v as f64,
+        Value::Float(v) => v,
+        _ => {
+            return Err(QqlError::validation(
+                "QQL-VALIDATION-SEARCH-PARAM",
+                alloc::format!("{key} must be a number"),
+                Some(span),
+            ));
+        }
+    };
+    if !value.is_finite() {
+        return Err(QqlError::validation(
+            "QQL-VALIDATION-SEARCH-PARAM",
+            alloc::format!("{key} must be a finite number"),
+            Some(span),
+        ));
+    }
+    Ok(value)
 }
 
 /// Number in (0, 1] for ACORN max_selectivity.

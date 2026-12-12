@@ -14,7 +14,7 @@ use qdrant_edge::{
 };
 
 use qql_core::error::QqlError;
-use qql_plan::{CreateIndexRequest, IndexFieldType, IndexOptions, TextTokenizer};
+use qql_plan::{CreateIndexRequest, IndexFieldType, IndexOptions, TextScoring, TextTokenizer};
 
 use super::config_builder::edge_memory;
 
@@ -133,6 +133,11 @@ fn index_params(
             on_disk: options.on_disk,
             memory,
             enable_hnsw: options.enable_hnsw,
+            scoring: options.scoring.map(|scoring| match scoring {
+                TextScoring::Bm25 => qdrant_edge::TextScoringParams {
+                    r#type: qdrant_edge::TextScoringType::Bm25,
+                },
+            }),
             ..Default::default()
         }),
     })
@@ -168,6 +173,7 @@ fn edge_tokenizer(tokenizer: TextTokenizer) -> TokenizerType {
         TextTokenizer::Whitespace => TokenizerType::Whitespace,
         TextTokenizer::Word => TokenizerType::Word,
         TextTokenizer::Multilingual => TokenizerType::Multilingual,
+        TextTokenizer::Code => TokenizerType::Code,
     }
 }
 
@@ -203,6 +209,7 @@ fn reject_incompatible_index_options(
             || options.min_token_len.is_some()
             || options.max_token_len.is_some()
             || options.tokenizer.is_some()
+            || options.scoring.is_some()
             || options.stemmer.is_some()
             || options.stopwords.is_some())
     {

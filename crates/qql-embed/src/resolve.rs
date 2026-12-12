@@ -14,9 +14,9 @@ pub use super::resolve_query::{DENSE_VECTOR_NAME, SPARSE_VECTOR_NAME};
 /// Every modality batches alike: dense, query-side sparse, multi, and image
 /// jobs are each collected in walk order and sent through the matching
 /// `*_batch` entry point grouped by model (one RPC per model). Sparse stays
-/// role-split via the embedder: queries embed with unit weights, documents
-/// with BM25 tf saturation (both wire-compatible with Qdrant's
-/// `qdrant/bm25`).
+/// role-split via the embedder (query vs document); `qdrant/bm25` legs are
+/// delegated to server-side inference when the embedder reports
+/// [`Embedder::server_side_sparse_model`].
 pub async fn resolve_embeddings(stmt: &mut Stmt, embedder: &dyn Embedder) -> Result<(), QqlError> {
     match stmt {
         Stmt::Query(query) => resolve_query_embeddings(query, embedder).await?,

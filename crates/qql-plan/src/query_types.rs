@@ -310,11 +310,62 @@ pub enum QueryVariant {
     Rrf(RrfQuery),
     /// Arithmetic formula scoring (`{"formula": …}`).
     Formula(FormulaQuery),
+    /// Native full-text query over a payload text index (`{"text": …}`,
+    /// Qdrant v1.20 `TextQuery`); `using` names the payload field.
+    Text(TextQuery),
     /// Rocchio-style relevance feedback (`{"relevance_feedback": …}`).
     RelevanceFeedback {
         /// Positive/negative feedback inputs with weights.
         relevance_feedback: RelevanceFeedbackInput,
     },
+}
+
+/// OpenAPI `TextQuery`: `{"text": "q"}` or
+/// `{"text": {"query": "q", "scoring": {"bm25": {"k": …, "b": …}}}}`.
+#[derive(Debug, Clone)]
+pub struct TextQuery {
+    /// Query text, tokenized by the field's text index.
+    pub query: String,
+    /// BM25 overrides (`PARAMS (bm25_k, bm25_b)`); `None` = index defaults.
+    pub bm25: Option<Bm25Params>,
+}
+
+/// OpenAPI / proto `Bm25Params` (`k >= 0`, `b` in `[0, 1]`).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
+pub struct Bm25Params {
+    /// Term-frequency saturation (server default 1.2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub k: Option<f64>,
+    /// Length normalization (server default 0.75).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub b: Option<f64>,
+}
+
+impl Serialize for TextQuery {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        #[derive(Serialize)]
+        struct Scoring<'a> {
+            bm25: &'a Bm25Params,
+        }
+        #[derive(Serialize)]
+        struct Input<'a> {
+            query: &'a str,
+            scoring: Scoring<'a>,
+        }
+        let mut map = serializer.serialize_map(Some(1))?;
+        match &self.bm25 {
+            None => map.serialize_entry("text", &self.query)?,
+            Some(bm25) => map.serialize_entry(
+                "text",
+                &Input {
+                    query: &self.query,
+                    scoring: Scoring { bm25 },
+                },
+            )?,
+        }
+        map.end()
+    }
 }
 
 /// Reciprocal-rank-fusion parameters.
