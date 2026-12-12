@@ -295,9 +295,25 @@ LIMIT 10;
 
 ## Search parameters: sparse IDF corpus
 
-Query-level `PARAMS` accept search controls such as `hnsw_ef`, `exact`,
-`acorn`, `quantization`, `timeout`, and `consistency`. For sparse retrieval
-on Qdrant 1.19+, set a per-query IDF corpus:
+Query-level `PARAMS` is a generic `key = value` list in the grammar. The key
+set and value shapes are a closed list checked by the parser and planner, so an
+unknown key fails `QQL-VALIDATION-SEARCH-PARAM` instead of reaching Qdrant.
+Only `idf = WHERE <filter>` has dedicated syntax.
+
+| Key | Value | Applies to |
+|---|---|---|
+| `hnsw_ef` | positive integer | Search stages |
+| `exact`, `acorn`, `indexed_only` | boolean | Search stages (`acorn` pairs with `max_selectivity`) |
+| `quantization` | object with `ignore` / `rescore` booleans and positive `oversampling` | Search stages |
+| `idf` | `'global'` or `WHERE <filter>` | Sparse scoring |
+| `bm25_k`, `bm25_b` | number (`k >= 0`, `b` in `[0, 1]`) | `USING <field> AS TEXT` only |
+| `rrf_k` | positive integer | `FUSION RRF` only |
+| `weights` | non-empty list of finite, non-negative numbers | `FUSION RRF` and `FUSION DBSF` ([Fusion weights](#fusion-weights)) |
+| `rrf_weights` | same as `weights` | Backward-compatible RRF alias of `weights` |
+| `timeout`, `consistency` | positive integer seconds; `majority` / `quorum` / `all` / factor | Request level |
+| `on_error` | `'fail_batch'` or `'fail_query'` | `BATCH { ... }` query-batch header only ([Batches](/docs/language/scripts-errors/#batch-independent-operations)) |
+
+For sparse retrieval on Qdrant 1.19+, set a per-query IDF corpus:
 
 | Form | Meaning |
 |---|---|
@@ -342,6 +358,44 @@ LIMIT 10;
 Shard keys bind like any other placeholder: `SHARD :tenant` takes its value
 from SDK `params`, with strings routed as keywords and non-negative integers
 as numbers.
+
+## Fusion weights
+
+`PARAMS (weights = [...])` assigns one weight per `PREFETCH` stage, in order, for
+both `FUSION RRF` and `FUSION DBSF`. The list must be non-empty, finite, and
+non-negative, and its length must equal the prefetch count. `rrf_weights` still
+works as an alias on RRF; setting `weights` and `rrf_weights` together fails
+`QQL-VALIDATION-SEARCH-PARAM`, and `weights` on a non-fusion query fails
+`QQL-PLAN-RRF-PARAMS`. `rrf_k` stays RRF-only.
+
+{% qqlExample title="Weighted DBSF and weighted RRF" %}
+```sql
+WITH
+  dense AS (QUERY 'shoes' FROM products USING semantic AS DENSE LIMIT 100),
+  sparse AS (QUERY 'shoes' FROM products USING lexical AS SPARSE LIMIT 100)
+QUERY FUSION DBSF
+FROM products
+PREFETCH (dense, sparse)
+PARAMS (weights = [0.75, 0.25])
+LIMIT 10;
+
+WITH
+  dense AS (QUERY 'shoes' FROM products USING semantic AS DENSE LIMIT 100),
+  sparse AS (QUERY 'shoes' FROM products USING lexical AS SPARSE LIMIT 100)
+QUERY FUSION RRF
+FROM products
+PREFETCH (dense, sparse)
+PARAMS (rrf_k = 60, weights = [2, 1])
+LIMIT 10;
+```
+{% /qqlExample %}
+
+Weighted DBSF (`{"dbsf": {"weights": [...]}}` on REST, `Query.dbsf` on gRPC)
+needs Qdrant Server `1.20.3`+. `qdrant-edge` `0.9.0` DBSF is unweighted, so
+`weights` on `FUSION DBSF` fails closed with
+`QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS`; weighted RRF works on Edge. The
+formatter always emits `weights`, never `rrf_weights`. See
+[Hybrid retrieval](/docs/guides/hybrid-retrieval/) for choosing weights.
 
 ## Parameter binding & prepared queries
 

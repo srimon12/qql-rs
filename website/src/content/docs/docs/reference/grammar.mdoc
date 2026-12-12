@@ -56,7 +56,7 @@ Every statement family, including the three `SHOW` forms:
 | `DROP SHARD KEY 'name' ON COLLECTION ...` | `drop-shard-key` |
 | `SHOW COLLECTIONS;` / `SHOW COLLECTION name;` / `SHOW SHARD KEYS ON COLLECTION name;` | `show-collections` / `show-collection` / `show-shard-keys` |
 | `SHOW QUOTAS;` / `SET QUOTA (...);` | `show-quotas` / `set-quota` |
-| `BATCH { <stmt>; ... } [WAIT ...] [PARAMS ...]` | `batch` |
+| `BATCH { <stmt>; ... } [WAIT ...] [PARAMS ...]` (`PARAMS (on_error = ...)` on query batches) | `batch` |
 
 ## Query tail clause order
 
@@ -109,6 +109,8 @@ QQL 1.7 also adds trailing `WAIT true | false` on UPSERT, DELETE, CLEAR/DELETE P
 QQL 1.8 adds a point-level `WITH PAYLOAD { … }` suffix on `UPSERT … VALUES` so payload keys named `id` or `vector` no longer collide with the point envelope. Flat point sugar is unchanged. See [Data operations](/docs/language/data-operations/).
 
 QQL 1.9 adds native full-text BM25: `USING <field> AS TEXT` (a new `AS` kind that targets a payload field with a text index), the `bm25_k` / `bm25_b` query `PARAMS`, and `scoring = 'bm25'` on `CREATE INDEX … TYPE text`. Client-side BM25 inference and its `bm25*` options were removed. See [Queries](/docs/language/queries/#native-full-text-bm25-as-text).
+
+QQL 1.9 also covers the Qdrant `1.20.0`–`1.20.3` surface. The only new keyword is `SUBSTRING` (`field MATCH SUBSTRING 'text'`, see [Filters](/docs/language/filters/#match-a-substring)). Everything else rides existing bags: `PARAMS (...)` is now a generic `key = value` list (the `search_param` production mirrors the DDL `config_block`) whose closed key set is enforced by the parser and planner, so new Qdrant search params need no grammar change; only `idf = WHERE <filter>` keeps dedicated syntax. New keys: `weights` (unified RRF/DBSF fusion weights; `rrf_weights` stays an alias) and `on_error` on query `BATCH` headers. New `WITH` keys: HNSW `indexing_algorithm` / `indexing_effort`, vector `datatype` `turbo8` / `turbo16`, TurboQuant `bits = 8`, `PARAMS (id_tracker_memory)`, `STRICT_MODE (require_tenant_filter)`, and `CREATE INDEX ... WITH (nested = '...')`. See [Collections and indexes](/docs/language/collections-indexes/#qdrant-120-collection-options), [Queries](/docs/language/queries/#fusion-weights), and [Scripts](/docs/language/scripts-errors/#per-query-error-isolation-on_error).
 
 - Within one major version, every program valid in an earlier minor release
   must stay valid with the same meaning and canonical AST. A minor release may

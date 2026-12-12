@@ -8,8 +8,8 @@ sidebar:
 Most QQL statements are transport-neutral. Differences come from backend
 capability, not a separate language dialect.
 
-The REST and gRPC transports target **Qdrant 1.19.x** (the bundled OpenAPI
-schema and public protobuf definitions are pinned to `v1.19.0`). Older servers
+The REST and gRPC transports target **Qdrant 1.20.x** (the bundled OpenAPI
+schema and public protobuf definitions are pinned to `v1.20.3`). Older servers
 may reject plan fields introduced in that generation; the edge backend is an
 in-process engine and does not depend on a server version.
 
@@ -18,7 +18,7 @@ in-process engine and does not depend on a server version.
 | Parse, validate, inject, explain | yes | yes | yes |
 | Dense nearest search | yes | yes | yes |
 | Sparse and hybrid retrieval | yes | yes | yes |
-| Payload filters (including `MATCH PREFIX`, `SLICE`) | yes | yes | yes |
+| Payload filters (including `MATCH PREFIX`, `MATCH SUBSTRING`, `SLICE`) | yes | yes | yes |
 | Per-query sparse IDF (`PARAMS idf = …`) | yes | yes | yes |
 | Memory placement / `payload_memory` / dense `datatype` | yes | yes | partial |
 | Keyword index `prefix = true` | yes | yes | yes |
@@ -29,6 +29,12 @@ in-process engine and does not depend on a server version.
 | Exact count (`COUNT ... WITH (exact = true)`) | yes | yes | yes |
 | UPSERT with auto-embedding | yes | yes | yes (local embedder) |
 | Query/update batching | yes (`BATCH { ... }`) | yes (`BATCH { ... }`) | fan-out |
+| Batch `PARAMS (on_error = 'fail_query')` + typed `QueryBatchError` (1.20.3) | yes | yes | no (`fail_batch` only) |
+| PiPNN `HNSW (indexing_algorithm, indexing_effort)` (1.20) | yes | yes | no |
+| `turbo8` / `turbo16` datatype, TurboQuant `bits = 8` (1.20) | yes | yes | datatypes yes |
+| `PARAMS (id_tracker_memory)`, `STRICT_MODE (require_tenant_filter)` (1.20) | yes | yes | no |
+| Nested payload index `WITH (nested = ...)` (1.20) | yes | yes | yes |
+| Weighted fusion `PARAMS (weights)` | RRF + DBSF (DBSF 1.20.3) | RRF + DBSF (DBSF 1.20.3) | RRF only |
 | `SHOW QUOTAS` / `SET QUOTA` | yes | no | no |
 | Route affinity (`X-Qdrant-Route-Affinity`) | yes | yes | n/a |
 | Grouped search | yes | yes | yes (no `LOOKUP FROM`) |
