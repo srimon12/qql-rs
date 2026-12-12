@@ -78,7 +78,7 @@ Quotas and custom sharding require remote Qdrant; `GROUP BY` runs offline
 IDF works: `PARAMS (idf = 'global')` or `PARAMS (idf = WHERE tenant_id = 'acme')`.
 
 There is deliberately no `HttpEmbedder` class here: the edge SDK configures its
-embedder at construction through `localExecutor` (on-device ONNX / BM25) or
+embedder at construction through `localExecutor` (on-device ONNX; sparse BM25 via `qdrant_edge::EdgeBm25`) or
 `httpExecutor` (OpenAI-compatible endpoint), not per `Client`. Server-only
 options — `url`, `apiKey`/`api_key`, `useGrpc`/`use_grpc`,
 `routeAffinity`/`route_affinity`, `embedder` — are rejected with a `TypeError`

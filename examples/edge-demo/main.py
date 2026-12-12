@@ -128,7 +128,7 @@ def main():
     section("3. Search Modes")
     Q = "vector similarity search"
     step("Dense (semantic)",  f"QUERY '{Q}' FROM {COL} USING dense LIMIT 3")
-    step("Sparse BM25",       f"QUERY '{Q}' FROM {COL} USING sparse LIMIT 3")
+    step("Sparse BM25 (EdgeBm25)", f"QUERY '{Q}' FROM {COL} USING sparse LIMIT 3")
     step("Hybrid RRF",        f"QUERY HYBRID TEXT '{Q}' DENSE dense SPARSE sparse FUSION RRF FROM {COL} LIMIT 3")
     step("Hybrid shorthand",  f"QUERY TEXT '{Q}' FROM {COL} USING HYBRID DENSE dense SPARSE sparse FUSION RRF LIMIT 3")
     step("Hybrid DBSF",       f"QUERY HYBRID TEXT '{Q}' DENSE dense SPARSE sparse FUSION DBSF FROM {COL} LIMIT 3")

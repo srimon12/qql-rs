@@ -1,7 +1,7 @@
 //! Remote transport construction for `pyqql`.
 //!
-//! The `HttpEmbedder` class, dict/class config extraction, and BM25
-//! validation live in `pyqql-common`; this module only owns REST/gRPC
+//! The `HttpEmbedder` class and dict/class config extraction live in
+//! `pyqql-common`; this module only owns REST/gRPC
 //! transport construction over the shared runtime.
 
 use pyo3::prelude::*;
