@@ -55,6 +55,18 @@ Notable QQL 1.8 additions: a point-level `WITH PAYLOAD { … }` suffix on
 `UPSERT … VALUES`, so a payload field named `id` or `vector` is stored as
 payload instead of colliding with the point envelope.
 
+Notable QQL 1.9 / Qdrant 1.20 additions: native full-text BM25
+(`USING <field> AS TEXT`), `MATCH SUBSTRING`, PiPNN `indexing_algorithm` /
+`indexing_effort`, `turbo8` / `turbo16` datatypes and TurboQuant `bits = 8`,
+`id_tracker_memory`, `STRICT_MODE (require_tenant_filter)`, nested payload
+indexes, unified `weights` for RRF and DBSF fusion, and per-query batch error
+isolation (`BATCH ... PARAMS (on_error = 'fail_query')`). `PARAMS (...)` is a
+generic `key = value` list, so future Qdrant search params need no grammar
+change. See [Collections and indexes](/docs/language/collections-indexes/#qdrant-120-collection-options),
+[Filters](/docs/language/filters/#match-a-substring),
+[Queries](/docs/language/queries/#fusion-weights), and
+[Scripts](/docs/language/scripts-errors/#per-query-error-isolation-on_error).
+
 ## Lexical rules
 
 The script surface is strict: one statement per semicolon-separated element, at

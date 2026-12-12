@@ -334,10 +334,59 @@ QUERY TEXT :q
     label: "CREATE COLLECTION MEMORY",
     insertText: `CREATE COLLECTION \${1:collection} (
   \${2:dense} VECTOR(\${3:384}, \${4|COSINE,DOT,EUCLID,MANHATTAN|})
-    WITH VECTOR (memory = '\${5|cached,cold,pinned|}', datatype = '\${6|float32,float16,uint8,turbo4|}')
+    WITH VECTOR (memory = '\${5|cached,cold|}', datatype = '\${6|float32,float16,uint8,turbo4,turbo8,turbo16|}')
 ) WITH HNSW (memory = '\${7|cold,cached,pinned|}')
   WITH PARAMS (payload_memory = '\${8|cold,cached|}');`,
     detail: "Create collection with memory placement + datatype",
+  },
+  {
+    label: "MATCH SUBSTRING FILTER",
+    insertText: `SCROLL FROM \${1:collection}
+  WHERE \${2:sku} MATCH SUBSTRING '\${3:XL-}'
+  LIMIT \${4:10};`,
+    detail: "Keyword MATCH SUBSTRING filter (Qdrant 1.20)",
+  },
+  {
+    label: "CREATE COLLECTION PIPNN",
+    insertText: `CREATE COLLECTION \${1:collection} (\${2:dense} VECTOR(\${3:128}, \${4|COSINE,DOT,EUCLID,MANHATTAN|}))
+WITH HNSW (m = \${5:16}, indexing_algorithm = '\${6|auto,hnsw|}', indexing_effort = '\${7|low,medium,high,xhigh|}')
+WITH PARAMS (id_tracker_memory = '\${8|cached,cold,pinned|}');`,
+    detail: "PiPNN HNSW build controls + id_tracker_memory (Qdrant 1.20)",
+  },
+  {
+    label: "CREATE COLLECTION TURBO",
+    insertText: `CREATE COLLECTION \${1:collection} (
+  \${2:dense} VECTOR(\${3:256}, \${4|COSINE,DOT,EUCLID,MANHATTAN|}) WITH VECTOR (datatype = '\${5|turbo8,turbo16,turbo4|}')
+)
+WITH QUANTIZATION (type = 'turbo', bits = \${6|8,4,2,1.5,1|})
+WITH STRICT_MODE (enabled = true, require_tenant_filter = \${7|true,false|});`,
+    detail: "Turbo datatype + TurboQuant bits + strict-mode tenant filter",
+  },
+  {
+    label: "CREATE INDEX NESTED",
+    insertText: `CREATE INDEX ON COLLECTION \${1:collection} FOR \${2:price} TYPE \${3|float,integer,keyword,text,bool,datetime,uuid,geo|}
+  WITH (nested = '\${4:offers}');`,
+    detail: "Nested (array-element) payload index (Qdrant 1.20)",
+  },
+  {
+    label: "WEIGHTED FUSION",
+    insertText: `WITH
+  \${1:dense} AS (QUERY TEXT '\${2:search}' USING \${3:dense} LIMIT 100),
+  \${4:sparse} AS (QUERY TEXT '\${2:search}' USING \${5:sparse} LIMIT 100)
+QUERY FUSION \${6|RRF,DBSF|}
+  FROM \${7:collection}
+  PREFETCH (\${1:dense}, \${4:sparse})
+  PARAMS (weights = [\${8:0.7}, \${9:0.3}])
+  LIMIT \${10:10};`,
+    detail: "Weighted RRF/DBSF fusion (PARAMS weights)",
+  },
+  {
+    label: "BATCH ON_ERROR",
+    insertText: `BATCH {
+  QUERY [\${1:0.1, 0.2}] FROM \${2:collection} USING \${3:dense} LIMIT \${4:5};
+  QUERY [\${5:0.3, 0.4}] FROM \${2:collection} USING \${3:dense} LIMIT \${4:5};
+} PARAMS (on_error = '\${6|fail_query,fail_batch|}');`,
+    detail: "Query batch with per-query error isolation",
   },
   {
     label: "CREATE INDEX PREFIX",
@@ -434,6 +483,7 @@ const AFTER: Record<
     { label: "QUANTIZATION", detail: "DDL quantization config" },
     { label: "OPTIMIZERS", detail: "DDL optimizer config" },
     { label: "PARAMS", detail: "DDL / request params" },
+    { label: "STRICT_MODE", detail: "DDL strict-mode limits (require_tenant_filter)" },
     { label: "MULTIVECTOR", detail: "ColBERT shape" },
   ],
   SCORE: [{ label: "THRESHOLD" }],
@@ -442,7 +492,14 @@ const AFTER: Record<
   VECTOR: [{ label: "COSINE" }, { label: "DOT" }, { label: "EUCLID" }, { label: "MANHATTAN" }],
   CONSISTENCY: [{ label: "majority" }, { label: "quorum" }, { label: "all" }],
   IS: [{ label: "NULL" }, { label: "NOT" }, { label: "EMPTY" }],
-  MATCH: [{ label: "ANY" }],
+  MATCH: [
+    { label: "ANY" },
+    { label: "PHRASE" },
+    { label: "PREFIX", detail: "Keyword prefix (1.19+)" },
+    { label: "SUBSTRING", detail: "Keyword contains (1.20+)" },
+    { label: "TOKENS" },
+    { label: "EXCEPT" },
+  ],
   ASC: [],
   DESC: [],
 };

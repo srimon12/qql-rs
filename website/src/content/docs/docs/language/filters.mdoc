@@ -30,7 +30,7 @@ LIMIT 10;
 | `=`, `!=`, `>`, `>=`, `<`, `<=` | Scalar equality and range comparison |
 | `BETWEEN`, `IN`, `NOT IN` | Inclusive ranges and membership sets |
 | `IS NULL`, `IS EMPTY` | Missing or empty payload values |
-| `MATCH`, `MATCH ANY`, `MATCH PHRASE`, `MATCH PREFIX`, `MATCH TOKENS`, `MATCH EXCEPT` | Text and keyword-prefix payload matching |
+| `MATCH`, `MATCH ANY`, `MATCH PHRASE`, `MATCH PREFIX`, `MATCH SUBSTRING`, `MATCH TOKENS`, `MATCH EXCEPT` | Text, keyword-prefix, and keyword-substring payload matching |
 | `MIN SHOULD n (...)` | At-least-N disjunction over full filters |
 | `SLICE (total, index)` | Deterministic point-ID slice (parallelism / sampling) |
 | `HAS_VECTOR`, `VALUES_COUNT` | Vector presence and array cardinality |
@@ -44,9 +44,10 @@ string).
 
 ## Text, cardinality, and presence predicates
 
-`MATCH` covers six text forms: a plain string match, `MATCH ANY` over a
+`MATCH` covers seven text forms: a plain string match, `MATCH ANY` over a
 non-empty list, `MATCH PHRASE` for ordered multi-token phrases,
-`MATCH PREFIX` for keyword-prefix matching (Qdrant 1.19+), `MATCH TOKENS` when
+`MATCH PREFIX` for keyword-prefix matching (Qdrant 1.19+), `MATCH SUBSTRING`
+for keyword-substring matching (Qdrant 1.20+), `MATCH TOKENS` when
 any token of the text may match, and `MATCH EXCEPT` when none of the listed
 values may match. Field and
 text-index compatibility is enforced by the backend at execution time —
@@ -62,6 +63,37 @@ WHERE content MATCH 'hello world' AND tags MATCH ANY ('hello', 'world') AND desc
 LIMIT 10;
 ```
 {% /qqlExample %}
+
+## Match a substring
+
+`field MATCH SUBSTRING 'text'` keeps points whose keyword value *contains* the
+string anywhere (Qdrant 1.20 `MatchSubstring`, wire form
+`{"match": {"substring": ...}}`). Matching is byte-wise and case-sensitive. It
+is served by a keyword index created with `prefix = true` and otherwise falls
+back to a payload scan, so index fields you filter on frequently. `SUBSTRING`
+is the only keyword QQL 1.9 added for the Qdrant 1.20 surface.
+
+| Form | Matches | Index |
+|---|---|---|
+| `MATCH PREFIX 'Comp'` | value *starts with* `Comp` | keyword index, `prefix = true` |
+| `MATCH SUBSTRING 'XL-'` | value *contains* `XL-` anywhere | keyword index, `prefix = true`, or payload scan |
+| `MATCH PHRASE 'machine washable'` | ordered tokens | text index, `phrase_matching = true` |
+| `MATCH TOKENS 'red shoes'` | any token | text index |
+
+{% qqlExample title="Substring match on a keyword field" %}
+```sql
+SCROLL FROM products WHERE sku MATCH SUBSTRING 'XL-' LIMIT 10;
+
+CREATE INDEX ON COLLECTION products FOR sku TYPE keyword WITH (prefix = true);
+
+QUERY 'jacket' FROM products
+WHERE sku MATCH SUBSTRING 'XL-' AND status = 'active'
+LIMIT 10;
+```
+{% /qqlExample %}
+
+`MATCH SUBSTRING` works on REST, gRPC, and the in-process edge backend
+(`qdrant-edge` `0.9.0` `MatchSubstring`).
 
 ## Require at least N conditions
 
@@ -105,7 +137,9 @@ QUERY 'search' FROM docs WHERE SLICE (4, 1) AND status = 'active' LIMIT 10;
 
 Use `NESTED` when predicates must apply within the same object of a nested
 payload array. This avoids accidentally matching `rating` from one review and
-`verified` from another.
+`verified` from another. On Qdrant 1.20+, index the array with
+`CREATE INDEX ... WITH (nested = '<array_path>')` (see [Nested payload
+indexes](/docs/language/collections-indexes/#nested-payload-indexes-qdrant-120)).
 
 {% qqlExample title="Phrase and nested-payload matching" %}
 ```sql

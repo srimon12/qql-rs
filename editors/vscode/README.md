@@ -14,9 +14,9 @@
 
 ## Features
 
-### Language support (QQL 1.8 / Qdrant 1.19)
+### Language support (QQL 1.9 / Qdrant 1.20)
 
-Highlights and completions cover the full QQL 1.8 surface, including:
+Highlights and completions cover the full QQL 1.9 surface, including:
 
 | Feature | Example |
 |---------|---------|
@@ -32,7 +32,15 @@ Highlights and completions cover the full QQL 1.8 surface, including:
 | MATCH PREFIX | `WHERE title MATCH PREFIX 'Comp'` |
 | SLICE sampling | `WHERE SLICE (4, 1)` |
 | Per-query IDF | `PARAMS (idf = 'global')` or `PARAMS (idf = WHERE tenant_id = 'acme')` |
-| TurboQuant datatype | `datatype = 'turbo4'` (aliases `t4`, `f32`, `f16`, `u8`) |
+| Turbo datatypes | `datatype = 'turbo8'` (also `turbo4`, `turbo16`; aliases `t4`, `t8`, `t16`, `f32`, `f16`, `u8`); dense `memory = 'pinned'` is rejected |
+| TurboQuant 8-bit | `WITH QUANTIZATION (type = 'turbo', bits = 8)` |
+| PiPNN HNSW build | `WITH HNSW (indexing_algorithm = 'auto', indexing_effort = 'high')` |
+| ID tracker placement | `WITH PARAMS (id_tracker_memory = 'cached')` |
+| Strict-mode tenant filter | `WITH STRICT_MODE (require_tenant_filter = true)` |
+| Nested payload index | `CREATE INDEX … FOR price TYPE float WITH (nested = 'offers')` |
+| MATCH SUBSTRING | `WHERE sku MATCH SUBSTRING 'XL-'` |
+| Weighted fusion | `QUERY FUSION DBSF … PARAMS (weights = [0.75, 0.25])` (`rrf_weights` alias on RRF) |
+| Batch error isolation | `BATCH { … } PARAMS (on_error = 'fail_query')` |
 | Keyword prefix index | `CREATE INDEX … TYPE keyword WITH (prefix = true)` |
 | Payload envelope suffix | `UPSERT INTO docs VALUES {id: 1, vector: [0.1]} WITH PAYLOAD {id: 'legacy', vector: 'v1'}` |
 
@@ -125,10 +133,10 @@ Jump from a CTE reference in `PREFETCH (…)` back to its `name AS (` definition
 - **Contextual follow-ups** — after `QUERY` suggest modes; after `FUSION` suggest `RRF`/`DBSF`; after `TYPE` suggest index types; …
 - **Collection names** harvested from the current file
 - **CTE names** suggested inside `PREFETCH`
-- **Snippets** for hybrid, CTE fusion, rerank, recommend, DDL, shards (keyword + numeric), quotas, ALTER vector/sparse diffs, WAIT durability, `:name` params, MATCH PREFIX, SLICE, memory placement, native BM25 (`AS TEXT` + `scoring = 'bm25'`), …
+- **Snippets** for hybrid, CTE fusion, rerank, recommend, DDL, shards (keyword + numeric), quotas, ALTER vector/sparse diffs, WAIT durability, `:name` params, MATCH PREFIX / MATCH SUBSTRING, SLICE, memory placement, native BM25 (`AS TEXT` + `scoring = 'bm25'`), PiPNN HNSW controls, Turbo datatypes + TurboQuant `bits = 8`, nested payload indexes, weighted RRF/DBSF fusion, batch `on_error`, …
 - Full keyword list still available for filter-as-you-type
 
-Snippet prefixes (Insert Snippet): `qnearest`, `qhybrid`, `qcte`, `qcreate`, `qcreatemem`, `qupsert`, `qcross`, `qcount`, `qrecommend`, `qquota`, `qsetquota`, `qprefix`, `qslice`, `qalter`, `qaltersparse`, `qalterhnsw`, `qbm25`, `qbm25index`, `qshardnum`, `qshardkeynum`, `qparams`.
+Snippet prefixes (Insert Snippet): `qnearest`, `qhybrid`, `qcte`, `qcreate`, `qcreatemem`, `qupsert`, `qcross`, `qcount`, `qrecommend`, `qquota`, `qsetquota`, `qprefix`, `qslice`, `qalter`, `qaltersparse`, `qalterhnsw`, `qbm25`, `qbm25index`, `qshardnum`, `qshardkeynum`, `qparams`, `qsubstring`, `qpipnn`, `qturbo`, `qnestedindex`, `qweights`, `qonerror`.
 
 ### Query parameters (`:name` / `?`)
 

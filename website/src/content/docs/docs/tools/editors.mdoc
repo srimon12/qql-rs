@@ -110,13 +110,15 @@ Completions cover 130+ keywords and 28 statement snippet templates, including:
 - `QUERY POINTS`, `QUERY ORDER BY`, `QUERY SAMPLE`
 - `UPSERT INTO`, `CREATE COLLECTION`, `CREATE INDEX`
 - `SCROLL`, `COUNT`, `COUNT EXACT`, `DELETE`, `DELETE PAYLOAD`
+- Qdrant 1.20: `MATCH SUBSTRING`, PiPNN `HNSW` controls, `turbo8` / `turbo16` + TurboQuant `bits = 8`, nested payload indexes, weighted RRF / DBSF fusion, and batch `on_error`
 
 Suggestions are contextual: modes after `QUERY`, fusion methods after
 `FUSION`, index types after `TYPE`. Collection names are harvested from the
 open file, and CTE names are suggested inside `PREFETCH`. Snippet prefixes
 include `qnearest`, `qhybrid`, `qcte`, `qcreate`, `qcreatemem`, `qupsert`,
-`qcross`, `qcount`, `qrecommend`, `qquota`, `qsetquota`, `qprefix`, and
-`qslice`.
+`qcross`, `qcount`, `qrecommend`, `qquota`, `qsetquota`, `qprefix`,
+`qslice`, `qsubstring`, `qpipnn`, `qturbo`, `qnestedindex`, `qweights`, and
+`qonerror`.
 
 ### Settings
 

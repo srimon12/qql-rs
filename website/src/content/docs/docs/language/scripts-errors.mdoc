@@ -48,6 +48,47 @@ Empty blocks, nested blocks, mixed families, mixed collections, DDL, `SHOW`,
 sends `?wait=false` explicitly. Edge fans out per member instead of sending a
 native batch RPC.
 
+### Per-query error isolation (`on_error`)
+
+On Qdrant 1.20.3+, a **query** batch header accepts
+`PARAMS (on_error = 'fail_batch' | 'fail_query')`:
+
+| Mode | Behavior |
+|---|---|
+| `'fail_batch'` | One failing member fails the whole batch (the default when `on_error` is omitted) |
+| `'fail_query'` | A member that fails on its own returns an error result while the other members still return hits |
+
+{% qqlExample title="Isolate failing queries inside a batch" %}
+```sql
+BATCH {
+  QUERY [0.1, 0.2] FROM docs USING dense LIMIT 5;
+  QUERY [0.3, 0.4] FROM docs USING dense LIMIT 5;
+} PARAMS (on_error = 'fail_query');
+
+BATCH {
+  QUERY [0.1, 0.2] FROM docs USING dense LIMIT 5;
+} PARAMS (timeout = 10, on_error = 'fail_batch');
+```
+{% /qqlExample %}
+
+With `fail_query`, a failing member (for example a `RECOMMEND` example point
+that does not exist) yields a result with `ok = false`, no `data`, the message
+`QQL-BATCH-QUERY-ERROR [<code>]: <message>`, and a typed
+`batch_error = {code, message, point_id?}` (`QueryBatchError`). `code` is one
+of `point_not_found`, `not_found`, `bad_request`, or `other`; unknown server
+codes map to `other`. A failed member is never reported as empty hits, and a
+malformed server `error` object is an envelope error. Failures that affect the
+whole request (timeout, strict-mode rejection) still fail the entire batch.
+
+`on_error` is valid only on a query `BATCH { ... }` header. On a single
+`QUERY`, a batch member, a `PREFETCH` source, or a mutation batch it fails
+closed with `QQL-VALIDATION-BATCH-ON-ERROR` (`QQL-PLAN-PREFETCH-PARAMS` inside a
+prefetch), and so does any mode other than `fail_batch` / `fail_query`. The
+mode lowers to REST `QueryRequestBatch.on_error` and gRPC
+`QueryBatchPoints.on_error`. On `qdrant-edge` `0.9.0`, `fail_batch` runs
+natively and `fail_query` fails closed with
+`QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR`.
+
 ## Use the right host API
 
 | API | Contract |

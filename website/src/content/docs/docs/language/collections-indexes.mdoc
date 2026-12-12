@@ -16,8 +16,9 @@ useful conventions, but vector configuration determines the actual role. A dense
 definition is `name VECTOR(size, distance)` with distance `COSINE`, `DOT`,
 `EUCLID`, or `MANHATTAN`; a sparse definition is `name SPARSE` with optional
 `WITH SPARSE (...)` / `WITH INDEX (...)` config. Dense vectors may also set a
-storage `datatype` (`float32`, `float16`, `uint8`, or `turbo4` for TurboQuant
-4-bit) and a `memory` placement.
+storage `datatype` (`float32`, `float16`, `uint8`, or `turbo4` / `turbo8` /
+`turbo16` for TurboQuant storage) and a `memory` placement (`cold` or `cached`;
+see [Memory placement](#memory-placement-qdrant-119)).
 
 {% qqlExample title="Dense, sparse, and multivector topology" %}
 ```sql
@@ -61,16 +62,16 @@ individual dense vectors (`WITH HNSW`, `WITH VECTOR`, `WITH QUANTIZATION`,
 
 | Block | Accepted keys |
 |---|---|
-| `HNSW` | `m`, `ef_construct`, `full_scan_threshold`, `max_indexing_threads`, `on_disk`, `payload_m`, `inline_storage`, `memory` (`cold`/`cached`/`pinned`) |
-| `VECTOR` | `on_disk`, `memory` (`cold`/`cached`/`pinned`), `datatype` (`float32`/`float16`/`uint8`/`turbo4`) |
+| `HNSW` | `m`, `ef_construct`, `full_scan_threshold`, `max_indexing_threads`, `on_disk`, `payload_m`, `inline_storage`, `memory` (`cold`/`cached`/`pinned`), `indexing_algorithm` (`auto`/`hnsw`), `indexing_effort` (`low`/`medium`/`high`/`xhigh`) |
+| `VECTOR` | `on_disk`, `memory` (`cold`/`cached` only, dense `pinned` is rejected), `datatype` (`float32`/`float16`/`uint8`/`turbo4`/`turbo8`/`turbo16`) |
 | `OPTIMIZERS` | `deleted_threshold`, `vacuum_min_vector_number`, `default_segment_number`, `max_segment_size`, `memmap_threshold`, `indexing_threshold`, `flush_interval_sec`, `max_optimization_threads`, `prevent_unoptimized` |
-| `PARAMS` | `replication_factor`, `write_consistency_factor`, `on_disk_payload`, `payload_memory` (`cold`/`cached` only), `shard_number`, `sharding_method`, `shard_keys`, `read_fan_out_factor`, `read_fan_out_delay_ms` |
-| `QUANTIZATION` | `type` (`scalar`/`binary`/`product`/`turbo`), `disabled`, `always_ram`, `quantile`, `bits`, `compression`, `encoding`, `query_encoding`, `memory` |
+| `PARAMS` | `replication_factor`, `write_consistency_factor`, `on_disk_payload`, `payload_memory` (`cold`/`cached` only), `id_tracker_memory` (`cold`/`cached`/`pinned`), `shard_number`, `sharding_method`, `shard_keys`, `read_fan_out_factor`, `read_fan_out_delay_ms` |
+| `QUANTIZATION` | `type` (`scalar`/`binary`/`product`/`turbo`), `disabled`, `always_ram`, `quantile`, `bits` (turbo: `1`/`1.5`/`2`/`4`/`8`), `compression`, `encoding`, `query_encoding`, `memory` |
 | `WAL` | `wal_capacity_mb`, `wal_segments_ahead`, `wal_retain_closed` (create only) |
-| `STRICT_MODE` | `enabled`, `max_query_limit`, `max_timeout`, `search_allow_exact`, `search_max_oversampling`, and the remaining `StrictModeConfig` keys |
+| `STRICT_MODE` | `enabled`, `max_query_limit`, `max_timeout`, `search_allow_exact`, `search_max_oversampling`, `require_tenant_filter` (boolean, Qdrant 1.20+), and the remaining `StrictModeConfig` keys |
 | `METADATA` | Free-form string keys with any JSON value |
 | `MULTIVECTOR` | `comparator` (`max_sim`) |
-| sparse `INDEX`/`SPARSE` | `modifier`, `full_scan_threshold`, `on_disk`, `datatype` (`float32`/`float16`/`uint8`; not `turbo4`), `memory` |
+| sparse `INDEX`/`SPARSE` | `modifier`, `full_scan_threshold`, `on_disk`, `datatype` (`float32`/`float16`/`uint8`; no Turbo datatypes), `memory` |
 
 `read_fan_out_factor` and `read_fan_out_delay_ms` parse on `CREATE` and
 `ALTER`: create-time values apply with a follow-up `PATCH`, since the create
@@ -126,6 +127,20 @@ and every sparse diff with `QQL-EDGE-UNSUPPORTED-VECTOR-DIFF` /
 `payload_memory` for new scripts; legacy `on_disk` / `on_disk_payload` /
 `always_ram` still parse and dual-write through 1.19.
 
+| Setting | `cold` | `cached` | `pinned` |
+|---|:---:|:---:|:---:|
+| `HNSW (memory)` | yes | yes | yes |
+| `QUANTIZATION (memory)` | yes | yes | yes |
+| sparse `SPARSE` / `INDEX (memory)` | yes | yes | yes |
+| dense `VECTOR (memory)` | yes | yes | **rejected** |
+| `PARAMS (payload_memory)` | yes | yes | **rejected** |
+| `PARAMS (id_tracker_memory)` (1.20+) | yes | yes | yes |
+
+Dense `WITH VECTOR (memory = 'pinned')` fails with `QQL-VALIDATION-CONFIG`:
+Qdrant 1.20.3 does not support `pinned` for dense vector storage. Use
+`HNSW (memory = 'pinned')` or `id_tracker_memory = 'pinned'` to keep those
+structures resident instead.
+
 {% qqlExample title="Memory placement and turbo4 datatype" %}
 ```sql
 CREATE COLLECTION docs (
@@ -168,6 +183,121 @@ CREATE COLLECTION docs (v VECTOR(8, COSINE)) WITH METADATA (owner = 'team', vers
 ALTER COLLECTION docs WITH STRICT_MODE (enabled = false);
 
 ALTER COLLECTION docs WITH METADATA (owner = 'team');
+```
+{% /qqlExample %}
+
+## Qdrant 1.20 collection options
+
+These options need Qdrant Server `1.20.0`+ (some `1.20.3`+) on REST or gRPC.
+They are plain `key = value` entries in existing `WITH` blocks, so there is no
+new DDL syntax; unknown keys and out-of-range values fail closed with
+`QQL-VALIDATION-CONFIG` before any request is sent.
+
+### PiPNN graph builds
+
+`indexing_algorithm` and `indexing_effort` control how Qdrant builds the HNSW
+graph. They are accepted in `WITH HNSW (...)` on `CREATE COLLECTION` and
+`ALTER COLLECTION`, globally and per vector.
+
+| Key | Values | Meaning |
+|---|---|---|
+| `indexing_algorithm` | `'auto'`, `'hnsw'` | `'auto'` lets Qdrant pick the graph builder (PiPNN or classic HNSW); `'hnsw'` pins the classic incremental build |
+| `indexing_effort` | `'low'`, `'medium'`, `'high'`, `'xhigh'` | Build-time effort versus index quality |
+
+Both values are strings; anything else (for example `'max'` or `'pipnn'`)
+fails `QQL-VALIDATION-CONFIG`. An `ALTER` that sets only one of the two keys
+leaves the other unchanged.
+
+{% qqlExample title="PiPNN indexing controls on CREATE and ALTER" %}
+```sql
+CREATE COLLECTION docs (dense VECTOR(128, COSINE))
+WITH HNSW (m = 16, indexing_algorithm = 'auto', indexing_effort = 'xhigh');
+
+CREATE COLLECTION articles (
+  dense VECTOR(128, COSINE) WITH HNSW (indexing_algorithm = 'auto', indexing_effort = 'medium')
+);
+
+ALTER COLLECTION docs WITH HNSW (indexing_algorithm = 'hnsw', indexing_effort = 'low');
+
+ALTER COLLECTION docs WITH VECTOR dense (HNSW (indexing_effort = 'high'));
+```
+{% /qqlExample %}
+
+{% aside type="caution" title="Not available on Edge" %}
+`qdrant-edge` `0.9.0` has no PiPNN builder. Setting `indexing_algorithm` or
+`indexing_effort` on the in-process backend fails closed with
+`QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM` instead of silently building a
+different graph.
+{% /aside %}
+
+### Turbo datatypes and TurboQuant 8-bit
+
+Dense `WITH VECTOR (datatype = ...)` accepts `'float32'`, `'float16'`,
+`'uint8'`, and the TurboQuant storage types `'turbo4'`, `'turbo8'`, and
+`'turbo16'` (short aliases `f32`, `f16`, `u8`, `t4`, `t8`, `t16`). Sparse
+vectors accept only `float32`, `float16`, and `uint8`; a Turbo datatype on a
+sparse vector fails closed. `datatype` is create-only, with no per-vector
+`ALTER` form.
+
+TurboQuant *quantization* is separate from the Turbo *datatype*. With
+`WITH QUANTIZATION (type = 'turbo', ...)`, `bits` accepts `1`, `1.5`, `2`, `4`,
+or `8` (Qdrant 1.20 adds `8`); any other number, such as `16`, fails
+`QQL-VALIDATION-CONFIG`.
+
+{% qqlExample title="Turbo8 / Turbo16 vectors and 8-bit TurboQuant" %}
+```sql
+CREATE COLLECTION products (
+  small VECTOR(64, DOT) WITH VECTOR (datatype = 'turbo8'),
+  large VECTOR(256, COSINE) WITH VECTOR (datatype = 'turbo16')
+)
+WITH QUANTIZATION (type = 'turbo', bits = 8);
+
+ALTER COLLECTION products WITH QUANTIZATION (type = 'turbo', bits = 4, always_ram = true);
+```
+{% /qqlExample %}
+
+`turbo8` and `turbo16` map to `qdrant-edge` `0.9.0` storage datatypes, so
+they also work on the in-process backend. Whole-collection `ALTER ... WITH
+QUANTIZATION` is a remote-only operation (see the capability note below).
+
+### Memory placement for the ID tracker
+
+`id_tracker_memory` in `WITH PARAMS (...)` sets how the point-ID tracker is
+held in RAM: `'cold'`, `'cached'`, or `'pinned'`. It is accepted on
+`CREATE COLLECTION` (top-level `id_tracker`) and `ALTER COLLECTION` (the
+collection-params diff). Dense vector storage has its own `memory` key, which
+does **not** accept `'pinned'`; see [Memory placement](#memory-placement-qdrant-119).
+
+{% qqlExample title="ID tracker placement and the rejected dense pinned form" %}
+```sql
+CREATE COLLECTION catalog (dense VECTOR(128, COSINE))
+WITH PARAMS (id_tracker_memory = 'cached');
+
+ALTER COLLECTION catalog WITH PARAMS (id_tracker_memory = 'pinned');
+```
+{% /qqlExample %}
+
+```text
+-- rejected: QQL-VALIDATION-CONFIG (dense VECTOR memory does not accept 'pinned')
+CREATE COLLECTION docs (dense VECTOR(4, COSINE)) WITH VECTOR (memory = 'pinned');
+```
+
+### Strict mode tenant filter requirement
+
+`WITH STRICT_MODE (require_tenant_filter = true | false)` asks Qdrant to
+enforce a tenant filter server-side (pair it with an `is_tenant` keyword index;
+see [Multitenancy](/docs/guides/multitenancy/)). QQL forwards the flag over REST
+and gRPC; enforcement belongs to Qdrant, so the host should still inject the
+tenant predicate. It combines with the other strict-mode keys, works on
+`CREATE` and `ALTER`, and is unavailable on the edge backend
+(`QQL-EDGE-UNSUPPORTED-STRICT-MODE`).
+
+{% qqlExample title="Require a tenant filter" %}
+```sql
+CREATE COLLECTION tenants (v VECTOR(8, COSINE))
+WITH STRICT_MODE (enabled = true, require_tenant_filter = true);
+
+ALTER COLLECTION tenants WITH STRICT_MODE (require_tenant_filter = false);
 ```
 {% /qqlExample %}
 
@@ -224,12 +354,38 @@ them per query with `PARAMS (bm25_k, bm25_b)`.
 | `stemmer` | string |
 | `stopwords` | string list, bare language name, or `{languages, custom}` set |
 | `memory` | `'cold'`, `'cached'`, or `'pinned'` |
+| `nested` | non-empty string: array path to index per element (Qdrant 1.20+) |
 
 A bare language (`stopwords = 'english'`) plans to the `languages` set.
 Unknown languages fail at plan; unknown set keys fail at parse.
 
 `prefix = true` enables keyword prefix matching for `WHERE field MATCH PREFIX`
-(Qdrant 1.19+). `DROP INDEX ON COLLECTION research FOR field` removes an index.
+(Qdrant 1.19+) and serves `MATCH SUBSTRING` from an index instead of a payload
+scan (Qdrant 1.20+). `DROP INDEX ON COLLECTION research FOR field` removes an index.
+
+### Nested payload indexes (Qdrant 1.20+)
+
+`nested = '<array_path>'` indexes the elements of an array of objects
+separately, so predicates inside one element stay correlated. It is accepted on
+every payload index `TYPE`. The value must be a non-empty string naming the
+array; an empty or blank string fails `QQL-VALIDATION-CONFIG`. Qdrant resolves
+the pairing between the `FOR` field and the nested array. Query the indexed data with
+[`NESTED(...)`](/docs/language/filters/#match-nested-document-data).
+
+{% qqlExample title="Index and query nested array elements" %}
+```sql
+CREATE INDEX ON COLLECTION products FOR price TYPE float WITH (nested = 'offers');
+
+CREATE INDEX ON COLLECTION products FOR seller TYPE keyword WITH (nested = 'offers');
+
+QUERY 'sneakers' FROM products
+WHERE NESTED('offers', price < 100 AND seller = 'acme')
+LIMIT 10;
+```
+{% /qqlExample %}
+
+On `qdrant-edge` `0.9.0` the path is wired to the payload index JSON path; an
+unparsable path fails `QQL-EDGE-CONFIG`.
 
 ## Inspect resources with SHOW
 
@@ -290,9 +446,11 @@ DROP SHARD KEY 'acme' ON COLLECTION research;
 {% aside type="note" title="Remote-backend capability" %}
 Shard-key DDL and cluster quotas are Qdrant remote capabilities. The in-process
 edge backend supports grouped queries and `ALTER COLLECTION` for global HNSW /
-optimizers and per-vector `HNSW` diffs, but not shard keys,
-`ALTER COLLECTION … WITH PARAMS` / `QUANTIZATION`, other per-vector fields, or
-`SHOW QUOTAS` / `SET QUOTA`. Quotas are also unavailable over gRPC.
+optimizers and per-vector `HNSW` diffs, but not PiPNN keys (`indexing_algorithm` /
+`indexing_effort`), `STRICT_MODE`, shard keys,
+`ALTER COLLECTION … WITH PARAMS` / `QUANTIZATION` (including `id_tracker_memory`),
+other per-vector fields, or `SHOW QUOTAS` / `SET QUOTA`. Quotas are also
+unavailable over gRPC.
 {% /aside %}
 
 Next: [Data operations](/docs/language/data-operations/) and

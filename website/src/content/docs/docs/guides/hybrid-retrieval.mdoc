@@ -37,13 +37,16 @@ WITH
 QUERY FUSION RRF
 FROM runbooks
 PREFETCH (semantic, lexical)
-PARAMS (rrf_k = 40, rrf_weights = [0.7, 0.3])
+PARAMS (rrf_k = 40, weights = [0.7, 0.3])
 LIMIT 10;
 ```
 {% /qqlExample %}
 
 Use the explicit form when candidate limits, filters, or weights differ by
-stage. `rrf_weights` length must equal the prefetch count.
+stage. `weights` length must equal the prefetch count, and values must be
+finite and non-negative. `weights` is the unified key for both RRF and DBSF;
+`rrf_weights` remains a backward-compatible alias on RRF (setting both fails
+`QQL-VALIDATION-SEARCH-PARAM`).
 
 `USING bm25` without an explicit model resolves to the server-side
 `Qdrant/bm25` model. On remote Qdrant (1.15+) the server runs the inference; on
@@ -84,7 +87,7 @@ LIMIT 10;
 
 A native text query is a normal candidate stage, so it fuses with dense
 retrieval in a `PREFETCH`. Put `bm25_k` / `bm25_b` on the text stage and
-`rrf_k` / `rrf_weights` on the fusion query:
+`rrf_k` / `weights` on the fusion query:
 
 {% qqlExample title="Dense + native BM25 with RRF" %}
 ```sql
@@ -94,7 +97,7 @@ WITH
 QUERY FUSION RRF
 FROM runbooks
 PREFETCH (semantic, lexical)
-PARAMS (rrf_k = 40, rrf_weights = [0.6, 0.4])
+PARAMS (rrf_k = 40, weights = [0.6, 0.4])
 LIMIT 10;
 ```
 {% /qqlExample %}
@@ -128,6 +131,30 @@ servers use the sparse `Qdrant/bm25` path above.
 | Needs | Qdrant Server `1.20+` / Edge `0.9.0+` | Qdrant Server `1.15+` / Edge `EdgeBm25` |
 
 Both are server-side or engine-side: QQL ships no BM25 tokenizer or scorer.
+
+## Weighted DBSF (Qdrant 1.20.3)
+
+DBSF accepts the same `weights` list as RRF, so you can bias a
+distribution-normalized fusion toward the stage you trust more:
+
+{% qqlExample title="Weighted DBSF over dense and native BM25 stages" %}
+```sql
+WITH
+  semantic AS (QUERY 'zero downtime deployment' USING dense LIMIT 100),
+  lexical AS (QUERY TEXT 'zero downtime deployment' USING body AS TEXT LIMIT 100)
+QUERY FUSION DBSF
+FROM runbooks
+PREFETCH (semantic, lexical)
+PARAMS (weights = [0.75, 0.25])
+LIMIT 10;
+```
+{% /qqlExample %}
+
+Weighted DBSF lowers to `{"dbsf": {"weights": [...]}}` on REST and
+`Query.dbsf` on gRPC and requires Qdrant Server `1.20.3`+. `qdrant-edge`
+`0.9.0` DBSF is unweighted, so the same statement fails closed with
+`QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS`; use RRF weights offline. `rrf_k` applies
+to RRF only. See [Fusion weights](/docs/language/queries/#fusion-weights).
 
 ## RRF or DBSF?
 
