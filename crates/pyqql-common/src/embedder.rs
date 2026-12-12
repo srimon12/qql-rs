@@ -5,18 +5,15 @@
 //! camelCase or snake_case keys. The class, its validation, and the dict
 //! extraction live here so `pyqql` and a future edge HTTP transport cannot
 //! drift; the SDKs only own transport construction.
-//!
-//! Note: lines carrying the `bm25_min_token_len` / `bm25_max_token_len`
-//! identifiers are marked `// ggignore` — GitGuardian's entropy heuristic
-//! reports those parameter names as false-positive secrets.
 
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict};
 
 /// Remote (HTTP) embedder configuration as a Python class.
 ///
-/// Sparse document encoding is always local (the HTTP endpoint only serves
-/// dense/multi/image/rerank), so the BM25 knobs ride the same constructor.
+/// The HTTP endpoint serves dense/multi/image/rerank embeddings; sparse BM25 is
+/// delegated to Qdrant's native `qdrant/bm25` (server-side `Document`
+/// inference), not computed client-side.
 #[pyclass(name = "HttpEmbedder", frozen, from_py_object, get_all)]
 #[derive(Clone)]
 pub struct PyHttpEmbedder {
@@ -57,8 +54,7 @@ impl PyHttpEmbedder {
     /// Validate and construct an embedder configuration.
     ///
     /// `endpoint`, `model`, and a positive `dimension` are required; a
-    /// non-object (`str`/`int`/…) fails closed. All BM25 knobs are validated
-    /// with `QQL-VALIDATION-CONFIG` before any network call.
+    /// non-object (`str`/`int`/…) fails closed.
     #[new]
     #[pyo3(signature = (endpoint, model, dimension, api_key=None, multi_endpoint=None, multi_api_key=None, multi_model=None, multi_dimension=None, image_endpoint=None, image_api_key=None, image_model=None, image_dimension=None, rerank_endpoint=None, rerank_api_key=None, rerank_model=None))] // ggignore
     #[allow(clippy::too_many_arguments)]
@@ -176,7 +172,7 @@ fn opt_usize_key(dict: &Bound<'_, PyDict>, key: &str) -> PyResult<usize> {
 /// Extract an embedder config from an `HttpEmbedder` instance or a dict.
 ///
 /// Dict keys accept camelCase or snake_case (`apiKey`/`api_key`,
-/// `multiEndpoint`/`multi_endpoint`, `bm25K1`/`bm25_k1`, …) with camelCase
+/// `multiEndpoint`/`multi_endpoint`, `rerankModel`/`rerank_model`, …) with camelCase
 /// winning on conflicts — the same convention as `nqql`'s `HttpEmbedder`,
 /// so embedder configs port between the Python and Node SDKs unchanged.
 /// `None` values fall through to the other spelling; single-word keys

@@ -10,7 +10,7 @@ No custom district shards — filter with `WHERE district = 'Mitte'` instead.
 | Piece | Choice |
 |-------|--------|
 | Dense | Ollama `all-minilm:l6-v2` (384-d) |
-| Sparse | Local hashed BM25-style vectors |
+| Sparse | Demo-local hashed bag-of-words vectors (explicit sparse vectors) |
 | Quant | `turbo` bits=2 (or 4 via `QUANT_BITS`) `always_ram` |
 | Query | `PARAMS (quantization = {rescore: true, oversampling: 2.0})` |
 

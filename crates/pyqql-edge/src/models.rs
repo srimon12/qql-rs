@@ -204,11 +204,7 @@ pub fn execute_async<'py>(
     })
 }
 
-/// Build the `HttpEmbedderOptions` for `http_executor`, forwarding every
-/// BM25 knob — including `bm25_stopwords_languages`, the one that used to be
-/// validated and then swallowed by `..Default::default()`.
-///
-/// Exposed for the forwarding test; production callers use `http_executor`.
+/// Build the `HttpEmbedderOptions` for `http_executor`.
 #[cfg(feature = "http-embedding")]
 #[allow(clippy::too_many_arguments)]
 fn http_embedder_options(
