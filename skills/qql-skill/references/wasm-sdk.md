@@ -1,14 +1,9 @@
-# WebAssembly SDK (`qql-wasm`) Reference & Examples
+# WebAssembly SDK (`qql-wasm`) Quick Reference
 
-WASM bindings for browser and edge (Cloudflare Workers, Vercel Edge, Deno, Bun). Self-contained. Shared language rules live in `qql-query.md`, `qql-filters.md`, `qql-params.md`, `qql-embeddings.md`. This guide repeats the minimum needed to run alone.
-
-Language surface includes **Qdrant 1.19 / QQL 1.5** features expressible in QQL
-(`SHOW QUOTAS`, memory/`turbo4`, `MATCH PREFIX`, `SLICE`, `PARAMS (idf = …)`).
-Parse/compile/execute those strings against a backend that supports them
-(quotas: **REST only**).
-
-**Route affinity** (`X-Qdrant-Route-Affinity`) is exposed on the WASM `Client`
-via `setRouteAffinity(key)` / the `routeAffinity` getter. See §2b below.
+WASM bindings for browsers and edge runtimes (Cloudflare Workers, Vercel Edge,
+Deno, Bun), executing against Qdrant over `fetch`. Targets **Qdrant 1.20.3 / QQL 1.9**.
+This file covers the WASM host surface only. Language rules live in the
+`qql-*.md` references and the website docs linked at the bottom.
 
 ## Install
 
@@ -16,445 +11,128 @@ via `setRouteAffinity(key)` / the `routeAffinity` getter. See §2b below.
 npm install qql-wasm
 ```
 
-## Wasm Initialization
-
-All functions require calling `init()` first. The WASM binary must be served alongside your application.
+Every export needs `init()` first, and the `.wasm` binary must be served with the app.
 
 ```js
-import init from 'qql-wasm';
+import init, { Client } from "qql-wasm";
 await init();
 ```
 
----
+## Client constructor
 
-## 1. Client Constructor
-
-The `Client` constructor takes separate `url` and `api_key` arguments (not an options object):
+`new Client(url?: string | null, api_key?: string | null)` takes positional
+arguments, not an options object. Defaults to `http://localhost:6333`.
 
 ```js
-import init, { Client } from 'qql-wasm';
-await init();
-
-// Minimal -- defaults to http://localhost:6333
-const client = new Client();
-
-// With URL
-const client = new Client("http://localhost:6333");
-
-// With URL and API key
 const client = new Client("https://qdrant.example.com:6333", "sk-...");
+
+client.setRouteAffinity("session-acme-42"); // Qdrant 1.19+ read affinity; null / "" clears
+client.routeAffinity;                       // "session-acme-42"
+
+// Embedders must be set before any query that embeds text
+client.setHttpEmbedder("http://localhost:11434/v1/embeddings", "all-minilm:l6-v2", 384, null);
+client.setEmbedder(async (texts) => myModel.embed(texts)); // number[][]
+client.hasEmbedder();
 ```
 
-### 1b. Route affinity (Qdrant 1.19+)
+The HTTP embedder serves one dense model per client. Sparse `qdrant/bm25` text
+goes to Qdrant as a server-side inference `Document`; WASM has no client-side BM25.
 
-Set after construction; applies the `X-Qdrant-Route-Affinity` header to every
-REST request. Pass `null`/`""` to clear.
+## API
+
+| Call | Notes |
+|---|---|
+| `await client.execute(query, { params, onError })` | `string`, `Stmt`, script, or array; `params` object (`:name`) or array (`?`); `onError`: `"stop"` (default) or `"continue"` |
+| `await client.executeStmt(stmt, options?)` | run a pre-parsed `Stmt` |
+| `new Stmt(qql)`, `parse(qql)`, `parseJson(qql)` | `parse` always returns an array; `parseJson` returns raw AST JSON |
+| `stmt.bind(params?) -> Stmt` | prepared statement; returns a new bound `Stmt` |
+| `bind(query, params?, { truncateVectors })` | standalone binding |
+| `stmt.compileRoute(params?)`, `compile(qql, params?)` | offline route `{ stmt_type, method, path, payload }` |
+| `stmt.injectFilter(field, op, value)`, `injectFilter(qql, field, op, value)` | tenant isolation; see `qql-multitenancy.md` |
+| `stmt.shardKey` | same field as QQL `SHARD`; numeric keys read back as `BigInt` |
+| `await client.upsertMany(collection, rows, { batchSize: 100 })` | bulk ingest of point objects |
+| `explain(qql) -> string`, `stmt.explain()` | plan tree; throws on invalid QQL |
+| `await client.explainAnalyze(query, options?)` | plan + phase timings + server telemetry |
+| `analyze(qql)` | `{ valid, tokens, ast, route, explain, error }` in one call (WASM-only) |
+| `formatQuery(qql)` | canonical formatter (WASM-only) |
+| `isValid`, `tokenize`, `stmt.toJson()`, `stmt.toObject()`, `stmt.toString()` | offline helpers |
+
+Raw `execute` returns a plain `ExecutionReport`: `ok`, `results`
+(`ExecResponse[]`), `succeeded`, `failed`, `telemetry`. For typed accessors
+import the DX layer:
 
 ```js
-client.setRouteAffinity("session-acme-42");
-console.log(client.routeAffinity); // "session-acme-42"
-client.setRouteAffinity(null);
-console.log(client.routeAffinity); // null
+import { ExecutionReport, executeHits, scrollCursor, scrollStream, buildError } from "qql-wasm/dx";
+
+const report = new ExecutionReport(await client.execute("QUERY TEXT 'health' FROM docs LIMIT 5"));
+report.hits(0);          // ScoredPoint[]
+const hits = await executeHits(client, "QUERY TEXT 'health' FROM docs LIMIT 5");
 ```
 
----
+Integers a JS `Number` holds exactly arrive as numbers; larger ones (snowflake
+point IDs) arrive as `BigInt`. A missing or mistyped backend field fails the
+statement with `QQL-BACKEND-ENVELOPE` rather than returning empty results.
 
-## 2. Embedder Configuration
+### Batch `on_error` and `batch_error`
 
-The WASM client supports two embedder modes. Embedders must be configured before executing any query that needs text-to-vector resolution.
+`BATCH { ... } PARAMS (on_error = 'fail_query')` isolates a failing member
+(Qdrant 1.20.3). That entry of `report.results` has `ok: false`, `data: null`,
+`message: "QQL-BATCH-QUERY-ERROR [<code>]: <message>"` and `batch_error`:
 
-### HTTP Embedder (OpenAI-compatible)
-
-Works with any provider that accepts `{"model", "input": [...]}` and returns `{"data":[{"embedding":[...],"index":0},...]}`:
-
-```js
-// OpenAI
-client.setHttpEmbedder(
-    "https://api.openai.com/v1/embeddings",
-    "text-embedding-3-small",
-    1536,
-    "sk-..."  // Optional API key for the embedding endpoint
-);
-
-// Ollama local
-client.setHttpEmbedder(
-    "http://localhost:11434/v1/embeddings",
-    "all-minilm:l6-v2",
-    384
-);
+```ts
+interface QueryBatchError {
+  code: "point_not_found" | "not_found" | "bad_request" | "other";
+  message: string;
+  point_id?: number | string;
+}
+// ExecResponse.batch_error?: QueryBatchError | null  (absent on success)
 ```
 
-Endpoint is required -- no default URL. Always sends the full text batch in one request.
+This is separate from the client option `onError: "stop" | "continue"`.
 
-Single dense model per client: a `MODEL 'name'` clause other than empty or
-`'default'` is rejected with `QQL-EMBEDDING` — the client serves its one
-configured model (same rule on the sparse leg: non-default sparse models are
-rejected with `QQL-EMBEDDING-SPARSE`).
-
-### Sparse BM25
-
-WASM has no client-side BM25 engine. Sparse `TEXT` inputs (and the sparse leg of
-`HYBRID`) with `qdrant/bm25` (or the default) are sent to Qdrant as a server-side
-inference `Document` (Qdrant 1.15+). BM25 options such as language or `k`/`b`/`avg_len`
-belong to Qdrant's inference `OPTIONS`, not to the client. Explicit sparse vectors
-always work.
-
-### JS Function Embedder
-
-For Transformers.js, custom providers, or in-browser models:
+## Modern snippet (Qdrant 1.20.3)
 
 ```js
-client.setEmbedder(async (texts) => {
-    // Called with the full batch -- batch inside the callback
-    // Return number[][] of single dense vectors (one row per text).
-    const embeddings = await myModel.embed(texts);
-    return embeddings;  // number[][]
-});
-```
+import init, { Client } from "qql-wasm";
+await init();
+const client = new Client("http://localhost:6333", null);
 
-Check whether an embedder is configured: `client.hasEmbedder()`
-
-**Prepare order:** on `execute`, WASM fetches collection topology (dense /
-sparse / multivector names), fills `USING` kinds, then embeds. So
-`USING sparse` and multivector `USING colbert` work without `AS` when Qdrant
-is reachable. ColBERT multi-vector TEXT embedding requires a host that
-implements multi-vector embed (default HTTP embedder is single dense only);
-pass precomputed `VECTOR [[...], ...]` or use `AS MULTI` with a multi-capable
-embedder when available.
-
----
-
-## 3. Execute
-
-`execute()` accepts a string, a semicolon-delimited script, or an array of
-strings. Pass `{ onError: "continue" }` to collect per-statement failures; the
-default is `"stop"`. Pass `{ params }` as an object for `:name` or an array for
-`?` — same shape as `bind(query, params)`, no `JSON.stringify`. Adjacent
-compatible operations use Qdrant batch endpoints.
-
-```js
-// Single query
-const result = await client.execute(
-    "QUERY 'vector databases' FROM docs USING dense LIMIT 10"
-);
-
-// Named / positional params (object or array — not a JSON string)
-await client.execute("QUERY TEXT :q FROM docs LIMIT :lim", {
-    params: { q: "vector databases", lim: 10 },
-});
-
-// Statement-scoped params: array with one entry per statement —
-// the length must match the statement count exactly
+// Native BM25 over a full-text payload index (nothing is embedded)
 await client.execute(
-    [
-        "QUERY TEXT :q FROM docs LIMIT 5",
-        "QUERY TEXT :q FROM articles LIMIT 10",
-    ],
-    { params: [{ q: "quantum" }, { q: "relativity" }] }
+  "CREATE INDEX ON COLLECTION docs FOR body TYPE text WITH (tokenizer = 'word', scoring = 'bm25')",
+);
+const bm25 = await client.execute(
+  "QUERY TEXT :q FROM docs USING body AS TEXT PARAMS (bm25_k = 1.2, bm25_b = 0.75) LIMIT 10",
+  { params: { q: "vector databases" } },
 );
 
-// Multi-statement (semicolons auto-detected)
-const schemaResult = await client.execute(`
-    CREATE COLLECTION docs HYBRID (dense VECTOR(768, COSINE), sparse SPARSE)
-      WITH HNSW (m = 16);
+// Hybrid weighted DBSF: one weight per PREFETCH leg, in PREFETCH order
+const fused = await client.execute(`
+  WITH
+    dense   AS (QUERY TEXT :q FROM docs USING dense  LIMIT 100),
+    lexical AS (QUERY TEXT :q FROM docs USING body AS TEXT LIMIT 100)
+  QUERY FUSION DBSF FROM docs PREFETCH (dense, lexical)
+  PARAMS (weights = [0.75, 0.25]) LIMIT 10
+`, { params: { q: "vector databases" } });
 
-    CREATE INDEX ON COLLECTION docs FOR title TYPE text;
+// turbo8 storage + PiPNN graph-build controls
+await client.execute(`
+  CREATE COLLECTION vecs (dense VECTOR(384, COSINE) WITH VECTOR (datatype = 'turbo8'))
+  WITH HNSW (indexing_algorithm = 'auto', indexing_effort = 'medium')
 `);
-
-// Batch -- array of strings
-const results = await client.execute([
-    "QUERY 'a' FROM docs USING dense LIMIT 10",
-    "QUERY 'b' FROM docs USING dense LIMIT 10",
-]);
-
-// Execute a pre-parsed Stmt (skips the parse step)
-const stmt = new Stmt("QUERY 'search' FROM docs USING dense LIMIT 10");
-stmt.shardKey = "acme";
-const stmtResult = await client.executeStmt(stmt);
 ```
 
-Every execution path returns a plain `ExecutionReport` object with `ok`,
-`results`, `succeeded`, and `failed` fields. For typed accessors, wrap it
-with the [`dx.js` helpers](#10-typed-dx-layer-dxjs) (`hits()` / `facet()` /
-`count()` / `ScoredPoint`, plus the `executeHits(client, query, options)`
-one-shot).
-
-## 3a. Strict, canonical responses
-
-Response shaping matches the native SDKs' typed `ExecData` report: each
-operation reads exactly its Qdrant OpenAPI response field — `result.points`
-for `QUERY` / `SCROLL`, the bare `result` array for `QUERY POINTS`,
-`result.groups` for `GROUP BY`, `result.count`, facet `result.hits`,
-`result.collections`, `result.shard_keys`, `result.config`, and the
-`CollectionInfo` object — and emits the same JSON shapes
-(`[{id, score, payload, vector?}]` with no separate `text`, `{"groups": [...]}`,
-`{"count": n}`, `{"collections": [...]}`, `{"shard_keys": [...]}`, quota
-config). A missing or mistyped field fails the statement with
-`QQL-BACKEND-ENVELOPE` (JSON error string with `.code` / `.kind`, readable via
-`buildError`) instead of silently returning an empty result. There are no
-fallback shapes. Server telemetry (`time`, `usage`) remains optional and
-lenient: absent or misshapen telemetry never fails a successful response.
-
-Integers cross losslessly: values a JS `Number` holds exactly (counts,
-spans, limits, small IDs and payloads) arrive as numbers, exactly as before;
-anything larger arrives as a `BigInt`, never a rounded `Number`. Qdrant
-snowflake point IDs exceed `MAX_SAFE_INTEGER`, so this is exactness, not
-pedantry:
-
-```js
-const hits = report.hits(0);
-typeof hits[0].id; // 'bigint' for snowflakes — e.g. 1479834607549681654n
-typeof hits[0].id; // 'number' for small sequential IDs — e.g. 691
-report.count(0);   // dx.js narrows counts to Number (exact in practice)
-// Pass BigInts straight back: params and cursor round-trip exactly.
-await client.execute("SCROLL FROM docs AFTER :cursor LIMIT 100", {
-    params: { cursor: hits.at(-1).id },
-});
-```
-
----
-
-## 3b. Bulk ingest
-
-Pass point objects — payload as data, never SQL text. One `:rows` template
-is prepared once, then each `batchSize` chunk splices through the
-point-splice path with no re-parse. Prefer this over hand-rolled batch loops:
-
-```js
-const rows = [
-  { id: 1, vector: { dense: new Float32Array([0.1, 0.2, 0.3]) }, tag: "a" },
-  { id: 2, vector: { dense: [0.4, 0.5, 0.6] }, tag: "b" },
-];
-const report = await client.upsertMany("docs", rows, { batchSize: 100 });
-```
-
-Row vectors accept plain arrays, `Float32Array` / `Float64Array` (packed,
-one copy — unlike the Node async boundary, WASM converts `JsValue`
-directly), integer typed arrays (sparse `indices`), and the flat
-`{ data: [...], dim: N }` multivector form. A plain `number[]` of 32+
-elements also binds as a packed `F32Array` with one copy; shorter lists and
-nested shapes keep exact list semantics, and payload values are never
-repacked. Raw `ArrayBuffer` without a
-float view fails closed — wrap it first (`new Float64Array(buffer)`).
-
----
-
-## 4. Stmt Class -- Parse Once, Reuse
-
-The `Stmt` class wraps a parsed AST. Manipulate it before execution.
-
-```js
-import init, { Stmt } from 'qql-wasm';
-await init();
-
-// Parse into a Stmt object
-const stmt = new Stmt("QUERY 'search' FROM docs USING dense LIMIT 10");
-
-// Isolation (always on untrusted QQL)
-stmt.injectFilter("tenant_id", "=", "acme");
-
-// Routing: prefer SHARD 'acme' in the QQL string; or set after parse:
-stmt.shardKey = "acme";  // same field as SHARD — no injectShardKey API
-console.log(stmt.shardKey);  // -> "acme"
-// Numeric partitions stay numeric (read back as BigInt):
-// stmt.shardKey = 101;
-
-// Serialise: exact-text string for transport, object for inspection.
-// (`toJSON` is the JSON.stringify hook — same BigInt-safe object as
-// `toObject()`; stringify throws on snowflake BigInts by design.)
-const json = stmt.toJson();
-const obj = stmt.toObject();
-```
-
-Prepared-statement helpers (QQL 1.7):
-
-```js
-// Bind :name (object) or ? (array) params; params is optional.
-// Returns a NEW bound Stmt (the original is not mutated).
-const bound = stmt.bind({ q: "search", lim: 10 });
-
-// Compile to a route object; params binds first when provided.
-const route = stmt.compileRoute({ q: "search", lim: 10 });
-
-// Canonical, re-parseable QQL (mirrors Python str(stmt))
-console.log(stmt.toString());
-
-// Readable preview (mirrors Python repr(stmt); long vectors truncated)
-console.log(stmt.toReadableString());
-
-// Execution plan for this statement (mirrors the free explain)
-console.log(stmt.explain());
-```
-
-Sparse IDF is QQL (`PARAMS (idf = 'global' | WHERE <filter>)`). There is no
-`injectIdfCorpus` and no host JSON corpus. `compile` / `analyze` emit Qdrant’s
-`params.idf` object from the filter AST.
-
-```js
-import init, { bind, compile } from 'qql-wasm';
-await init();
-
-const bound = bind(`
-  QUERY TEXT :q FROM sec10k USING sparse
-  WHERE tenant_id = :tenant
-  SHARD :tenant
-  PARAMS (idf = WHERE tenant_id = :tenant)
-  LIMIT 10
-`, { q: "supply chain", tenant: "acme" });
-
-const route = compile(bound);
-// route.payload.params.idf.corpus.must[0].key === "tenant_id"
-```
-
----
-
-## 5. Client-Side Validation & Filter Injection
-
-Validate and inject filters in the browser -- no server round-trip needed.
-
-```js
-import init, { parse, isValid, injectFilter } from 'qql-wasm';
-await init();
-
-// Validate user input instantly
-if (!isValid("QUERY 'machine learning' FROM papers LIMIT 20")) {
-    throw new Error("Invalid QQL");
-}
-
-// Inject tenant filter into a raw query string
-const safe = injectFilter("QUERY 'search' FROM docs LIMIT 10", "tenant_id", "=", "acme");
-```
-
-Note: `injectFilter` does not support `!=`. Use equality and wrap with `NOT`, or rewrite the query.
-
----
-
-## 6. Offline Route Compilation
-
-Lower QQL to a typed REST route object without a Qdrant connection.
-
-```js
-import init, { compile, parse } from 'qql-wasm';
-await init();
-
-const route = compile("QUERY 'search' FROM docs USING dense LIMIT 10");
-// -> { stmt_type, method, path, payload }
-
-for (const stmt of parse(`
-  CREATE COLLECTION docs HYBRID (dense VECTOR(768, COSINE), sparse SPARSE)
-    WITH PARAMS (replication_factor = 3);
-  CREATE SHARD KEY 'acme' ON COLLECTION docs WITH (shards_number = 2);
-`)) {
-    console.log(stmt);
-}
-```
-
----
-
-## 7. Analysis
-
-The `analyze()` function returns a comprehensive result with tokens, AST, route, and explanation in one call:
-
-```js
-import init, { analyze } from 'qql-wasm';
-await init();
-
-const result = analyze("QUERY 'search' FROM docs USING dense LIMIT 10");
-// { valid: true, tokens: [...], ast: ..., route: ..., explain: "...", error: null }
-```
-
----
-
-## 8. Parameter Binding & Formatting
-
-```js
-import init, { bind, formatQuery, explain } from 'qql-wasm';
-await init();
-
-// Substitute named parameters (:name) — params is OPTIONAL; without it the
-// query is returned unchanged (mirrors pyqql bind)
-const boundNamed = bind(
-    "QUERY TEXT :q FROM docs WHERE category = :cat LIMIT :lim",
-    { q: "chest pain", cat: "medical", lim: 10 }
-);
-console.log(boundNamed);
-
-// Substitute positional parameters (?)
-const boundPos = bind(
-    "QUERY TEXT ? FROM docs WHERE category = ? LIMIT ?",
-    ["chest pain", "medical", 10]
-);
-console.log(boundPos);
-
-// truncateVectors renders long vector literals as readable previews
-const preview = bind("QUERY :vec FROM docs LIMIT 5", { vec: Array(384).fill(0.1) }, { truncateVectors: true });
-console.log(preview); // QUERY [0.10, 0.10, ... (384 dims)] FROM docs LIMIT 5
-
-// Typed arrays bind as packed f32 (one copy); integer arrays as int lists
-bind("QUERY VECTOR :v FROM docs USING dense", { v: new Float32Array([0.1, 0.2]) });
-bind("QUERY VECTOR :s FROM docs USING sparse", { s: { indices: new Uint32Array([1, 5]), values: [0.5, 0.8] } });
-
-// Canonical query formatting
-const formatted = formatQuery("query text 'hello' from docs limit 5");
-console.log(formatted); // "QUERY TEXT 'hello' FROM docs LIMIT 5;"
-
-// Hierarchical ASCII plan tree
-const planTree = explain(boundNamed);
-console.log(planTree);
-```
-
----
-
-## 9. Free Functions
-
-```js
-import init, { parse, parseJson, isValid, injectFilter,
-              tokenize, compile, explain, bind, formatQuery } from 'qql-wasm';
-await init();
-
-parse("QUERY 'x' FROM docs LIMIT 5");                  // Always returns an array
-parseJson("QUERY 'x' FROM docs LIMIT 5");              // Raw JSON string, no object allocation
-parse("QUERY 'x' FROM docs; COUNT FROM docs");           // Parse multi-statement
-isValid("QUERY 'x' FROM docs LIMIT 5");                  // Validate
-injectFilter("QUERY 'x'", "tenant_id", "=", "acme");   // Inject filter (string -> object)
-tokenize("QUERY 'x'");                                   // Lex to tokens array
-compile("QUERY 'x' FROM docs LIMIT 5");             // Compile to a route object
-explain("QUERY 'x' FROM docs LIMIT 5");                  // Hierarchical ASCII plan tree
-bind("QUERY :q FROM docs", { q: "test" }); // Parameter substitution
-formatQuery("query 'x' from docs");                      // Canonical formatter
-```
-
----
-
-## 10. Typed DX Layer (`dx.js`)
-
-For rich client responses and error handling matching `nqql` / `pyqql`, import from `qql-wasm/dx`:
-
-```js
-import init, { Client } from 'qql-wasm';
-import { ExecutionReport, ScoredPoint, buildError, executeHits,
-         scrollCursor, scrollStream } from 'qql-wasm/dx';
-await init();
-
-const client = new Client('http://localhost:6333');
-const raw = await client.execute("QUERY 'health' FROM docs LIMIT 5");
-const report = new ExecutionReport(raw);
-
-if (report.ok) {
-    const hits = report.hits(0); // ScoredPoint[] (id, score, payload, text derived from payload.text, collection, vector; shard_key is a legacy passthrough, always null on the typed path)
-    for (const hit of hits) {
-        console.log(hit.id, hit.score, hit.payload);
-    }
-}
-
-// One-shot reads without manual wrapping:
-const hits = await executeHits(client, "QUERY 'health' FROM docs LIMIT 5");
-
-// Lazy SCROLL paging / streaming (module functions taking the client first —
-// the wasm-bindgen Client class cannot grow JS-side methods like nqql's wrapper):
-for await (const point of scrollCursor(client, "docs", { batchSize: 500 })) {
-    await processPoint(point);
-}
-const stream = scrollStream(client, "docs", { batchSize: 500 }); // WHATWG ReadableStream
-```
-
+Use `PARAMS (weights = [...])` for fusion weights. The old AST JSON key
+`rrf_weights` still deserializes, but the formatter emits `weights`.
+
+## More detail
+
+- Query forms, fusion, rerank, `AS TEXT`: [qql-query.md](qql-query.md)
+- Collections, indexes, `turbo8`, PiPNN: [qql-ddl.md](qql-ddl.md)
+- Filters: [qql-filters.md](qql-filters.md)
+- Tenant isolation and shard routing: [qql-multitenancy.md](qql-multitenancy.md) (includes `inject_filter`)
+- Placeholders and prepared statements: [qql-params.md](qql-params.md)
+- `BATCH` syntax: [qql-read.md](qql-read.md)
+- WASM SDK docs: https://qql.veristamp.in/docs/sdks/wasm/
+- Error codes: https://qql.veristamp.in/docs/reference/error-codes/
+- Runnable examples: `examples/wasm/`
