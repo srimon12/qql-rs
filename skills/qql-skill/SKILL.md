@@ -107,7 +107,7 @@ FROM <collection>
 |---|---|
 | `USING name` | Runtime resolves `name` from collection schema. Names are never special-cased by spelling |
 | `USING name AS DENSE` | One dense vector. MiniLM, CLIP text, precomputed `VECTOR [...]` |
-| `USING name AS SPARSE` | Sparse vector. Wire-compatible BM25. Unit-weight queries, tf-saturated documents |
+| `USING name AS SPARSE` | Sparse vector. BM25 comes from Qdrant: server-side `qdrant/bm25` inference (remote, 1.15+) or `qdrant-edge` `EdgeBm25`; explicit sparse vectors also work |
 | `USING name AS MULTI` | Multivector bag `[[f32]]` via `embed_multi`. BGE-M3 ColBERT, not CLIP |
 | `USING HYBRID ...` | Text expands to dense plus sparse fusion. Same AST as `QUERY HYBRID` |
 | No `USING` | Schema must hold exactly one compatible vector |

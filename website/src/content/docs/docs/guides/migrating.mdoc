@@ -450,5 +450,7 @@ No migration needed. These additions replace common workarounds.
   round-trips `CREATE SHARD KEY` plus per-shard `SHARD`-routed upserts.
 - **Embedder parity**: Python `HttpEmbedder` gains the multi, image, and rerank
   endpoint groups; WASM gains `setHttpMultiEmbedder`, `setHttpImageEmbedder`,
-  and `setHttpReranker` with core fallback semantics. Sparse stays local BM25
-  on every host.
+  and `setHttpReranker` with core fallback semantics. In 0.4.0, sparse encoding ran client-side on every host; that client-side
+  BM25 engine and its `bm25*` options were later removed, and sparse BM25 is
+  now delegated to Qdrant server inference or `qdrant-edge` (Qdrant 1.20.3 /
+  Edge 0.9.0 cleanup).

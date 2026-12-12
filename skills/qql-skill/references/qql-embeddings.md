@@ -8,7 +8,7 @@ How text becomes vectors. Schema topology fills `USING` kinds, then hosts embed.
 |---|---|
 | `USING name` | Runtime looks up `name` on collection schema. Dense, sparse, or multivector. Names never special-case by spelling |
 | `USING name AS DENSE` | One dense vector. MiniLM, CLIP text, precomputed literal |
-| `USING name AS SPARSE` | Sparse vector. Wire-compatible BM25. Unit-weight queries, tf-saturated documents |
+| `USING name AS SPARSE` | Sparse vector. BM25 comes from Qdrant: server-side `qdrant/bm25` inference (remote, 1.15+) or `qdrant-edge` `EdgeBm25`; explicit sparse vectors also work |
 | `USING name AS MULTI` | Multivector bag `[[f32]]` via `embed_multi`. BGE-M3 ColBERT, not CLIP |
 | `USING HYBRID ...` | Text expands to dense plus sparse fusion. Same AST as `QUERY HYBRID` |
 | No `USING` | Schema must hold exactly one compatible vector |
@@ -22,7 +22,7 @@ parse into Stmt
   -> fetch collection topology: dense names, sparse names, multivector flags
   -> fill USING kinds from topology
   -> batch dense texts by model through embedder
-  -> encode sparse legs locally with BM25
+  -> delegate sparse BM25 legs to Qdrant (server inference Document, or qdrant-edge EdgeBm25)
   -> encode multi legs through embed_multi or reject with actionable error
   -> plan into PlannedOperation
 ```
@@ -56,20 +56,14 @@ QUERY TEXT 'kubernetes deployment' FROM incidents USING sparse AS SPARSE LIMIT 1
 
 Key decisions:
 
-- Wire-compatible with Qdrant `qdrant/bm25`. Murmur3-32 token IDs, Qdrant's fold → lowercase → stopwords → stem → length pipeline. Defaults are the server defaults (word tokenizer, English, lowercase on). Queries embed unit weights. Documents use tf saturation.
-- Sparse document encoding is always local. HTTP embedders serve dense, multi, image, and rerank only. Document-side BM25 params tune the write path: `k1`, `b`, `avg_len`. Defaults are `1.2`, `0.75`, `256` (`k1 = 0` is valid: binary weighting, like Qdrant). Invalid values raise `QQL-VALIDATION-CONFIG`. Re-ingest to apply.
-- Text processing is configurable per Qdrant's `Bm25Config`: 30 languages (name or alias, e.g. `spanish`/`es`) driving stopwords/stemmer (Armenian/Tamil are explicit-stemmer-only, like Qdrant), tokenizers (`word`/`whitespace`/`prefix`), ASCII folding, custom stopwords (replace the default; `[]` disables) plus extra language lists to merge, stemmer override (`none` disables), token length limits. Unknown names fail closed. `multilingual` fails closed in the lean core (no charabia dep); the edge engine supports it.
-- `avg_len` is user-supplied everywhere (even server-side) and the `256` default assumes document-length text. Measure a corpus-true value: Rust `Executor::estimate_bm25_avg_len(collection, field, sample)` scrolls a field sample with the executor's own pipeline. Empty samples yield `None` — keep the default.
+- QQL ships no client-side BM25 engine: no tokenizer, stemmer, stopword tables, `k1`/`b`/`avg_len` knobs, or `bm25*` host options. Qdrant owns BM25.
+- Remote Qdrant (1.15+): sparse `TEXT` queries, the sparse leg of `HYBRID`, and sparse `UPSERT` embeds are sent as an inference `Document { text, model: "qdrant/bm25" }`. Server-side inference options (language, tokenizer, stemmer, `k`/`b`/`avg_len`, …) are Qdrant's `OPTIONS`, not QQL host settings.
+- Edge (`qdrant-edge` 0.9.0+): `qdrant/bm25` runs through `EdgeBm25` with Qdrant defaults. Set `sparse_model` (`splade`, `bge-m3`) only for real ONNX sparse inference.
+- WASM and HTTP embedders serve dense, multi, image, and rerank only. A non-default sparse `MODEL` they cannot serve fails with `QQL-EMBEDDING-SPARSE`.
 - `USING bm25` defaults model to `Qdrant/bm25` when unspecified.
+- Explicit sparse vectors (`USING name AS SPARSE` with precomputed `{index: weight}` values) always work on any Qdrant version.
+- Native full-text BM25 (`TextQuery` over a `TYPE text` payload index with BM25 scoring, Qdrant 1.20+ / `qdrant-edge` 0.9.0+) is a Qdrant feature, separate from sparse vectors; QQL grammar for it is landing separately.
 - Tenant IDF scoping is a search param, not embedding config. `PARAMS (idf = 'global')` or `PARAMS (idf = WHERE tenant_id = 'acme')`. See `qql-params.md`.
-
-Host knobs:
-
-- Rust: `Bm25Params` / `Bm25TextConfig`, `Embedder::bm25_params` / `bm25_text_config`, `HttpEmbedderOptions { bm25_* }`, `QqlConfig.bm25_*`, `qql_edge::{LocalExecutorOptions, FastEmbedderOptions}` (overrides forward into the real engine via its serde form).
-- Python: `Client(embedder={..., bm25_k1, …, bm25_language, bm25_tokenizer, …})`, `local_executor(..., bm25_k1=, …, bm25_language=, …)`, `http_executor` (also `bm25_stopwords=`, `bm25_stemmer=`, `bm25_stopwords_languages=`).
-- Node: `{ bm25K1, …, bm25Language, bm25Tokenizer, …, bm25StopwordsLanguages }` on embedder and local executor (snake_case aliases accepted).
-- WASM: `client.setBm25Params(k1, b, avgLen)` + `client.setBm25Text(…)` (see `wasm-sdk.md`).
-- CLI: `qql config edge --bm25-*` and `QQL_EDGE_BM25_*`.
 
 ## Multivector ColBERT
 

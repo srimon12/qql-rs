@@ -52,7 +52,7 @@ QQL. `compile` / execute lower `WHERE tenant_id = '…'` to Qdrant’s
 ```python
 from pyqql import bind, compile
 
-# Isolation + routing + tenant-local BM25 stats (three different layers)
+# Isolation + routing + tenant-local sparse IDF stats (three different layers)
 qql = """
 QUERY TEXT :q FROM sec10k USING sparse
 WHERE tenant_id = :tenant
@@ -83,7 +83,7 @@ Client(
 - `url`: Qdrant REST (or gRPC) endpoint
 - `api_key`: Optional API key for authenticated Qdrant instances (sent as `api-key` header)
 - `use_grpc`: Set `True` to use gRPC transport (requires `--features grpc` build)
-- `embedder`: A `pyqql.HttpEmbedder` instance or a dict with `endpoint`, `api_key`, `model`, `dimension` keys. Sparse document encoding is always local (HTTP serves dense/multi/image/rerank only), so the dict/class also accepts `bm25_k1`, `bm25_b`, `bm25_avg_len` plus text processing (`bm25_language`, `bm25_tokenizer`, `bm25_lowercase`, `bm25_ascii_folding`, `bm25_stopwords`, `bm25_stemmer`, `bm25_stopwords_languages`, `bm25_min_token_len`, `bm25_max_token_len`) for the local BM25 encoder (write-path only; defaults 1.2 / 0.75 / 256, English, word tokenizer; invalid values raise `QQL-VALIDATION-CONFIG`).
+- `embedder`: A `pyqql.HttpEmbedder` instance or a dict with `endpoint`, `api_key`, `model`, `dimension` keys. Sparse BM25 is never computed client-side: on remote Qdrant, `qdrant/bm25` sparse text is sent to the server as an inference `Document` (Qdrant 1.15+), so HTTP embedders only configure dense/multi/image/rerank.
 - `route_affinity`: Optional Qdrant 1.19 read-affinity key, pinning reads to a
   stable replica. Sent as `X-Qdrant-Route-Affinity` (REST) / gRPC metadata
   `x-qdrant-route-affinity`. Empty string is treated as unset. Readable via
@@ -102,22 +102,6 @@ client = Client("http://localhost:6333", embedder={
     "api_key": "",
     "model": "all-minilm:l6-v2",
     "dimension": 384,
-})
-
-# Local sparse BM25 tuning (document side only; re-ingest to apply)
-client = Client("http://localhost:6333", embedder={
-    "endpoint": "http://localhost:11434/v1/embeddings",
-    "api_key": "",
-    "model": "all-minilm:l6-v2",
-    "dimension": 384,
-    "bm25_k1": 2.0,       # tf saturation (default 1.2; 0 = binary weighting)
-    "bm25_b": 0.5,        # length normalization, [0, 1] (default 0.75)
-    "bm25_avg_len": 8.0,  # expected avg doc length in tokens (default 256)
-    "bm25_language": "es",      # text language: stopwords/stemmer (default "english")
-    "bm25_tokenizer": "whitespace",  # word (default) | whitespace | prefix
-    "bm25_ascii_folding": True, # ignore accents (default False)
-    "bm25_stemmer": "none",     # disable stemming (default: language stemmer)
-    "bm25_stopwords_languages": ["fr"],  # extra stopword lists (replaces default set)
 })
 
 # With read affinity (Qdrant 1.19+)
