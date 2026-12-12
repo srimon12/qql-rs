@@ -15,10 +15,8 @@ use serde::{Deserialize, Serialize};
 #[cfg(feature = "rest")]
 use qql_core::error::QqlError;
 #[cfg(feature = "rest")]
-use qql_embed::bm25_text::{Bm25Pipeline, Bm25TextConfig};
 #[cfg(feature = "rest")]
 use qql_embed::embedder::Embedder;
-use qql_embed::sparse::{Bm25Params, SparseVector};
 
 #[cfg(feature = "rest")]
 use super::embedder::HttpEmbedderOptions;
@@ -85,8 +83,6 @@ pub struct HttpEmbedder {
     rerank_endpoint: Option<String>,
     rerank_api_key: Option<String>,
     rerank_model: Option<String>,
-    bm25_text: Bm25TextConfig,
-    bm25_pipeline: Bm25Pipeline,
     client: Client,
 }
 
@@ -134,9 +130,6 @@ impl HttpEmbedder {
             ));
         }
 
-        let bm25_text = opts.bm25_text_config()?;
-        let bm25_pipeline = bm25_text.pipeline();
-
         let client = Client::builder()
             .timeout(EMBED_HTTP_TIMEOUT)
             .connect_timeout(EMBED_HTTP_CONNECT_TIMEOUT)
@@ -165,8 +158,6 @@ impl HttpEmbedder {
             rerank_endpoint: opts.rerank_endpoint.filter(|s| !s.trim().is_empty()),
             rerank_api_key: opts.rerank_api_key,
             rerank_model: opts.rerank_model.filter(|s| !s.trim().is_empty()),
-            bm25_text,
-            bm25_pipeline,
             client,
         })
     }
@@ -643,62 +634,6 @@ impl Embedder for HttpEmbedder {
         model: &str,
     ) -> Result<Vec<Vec<f32>>, QqlError> {
         self.embed_batch_with_model(texts, model).await
-    }
-
-    async fn embed_sparse_query(&self, text: &str, model: &str) -> Result<SparseVector, QqlError> {
-        if !qql_embed::is_local_bm25_model(model) {
-            return Err(qql_embed::sparse_model_unsupported_error(model));
-        }
-        self.bm25_pipeline.embed_query(text)
-    }
-
-    async fn embed_sparse_query_batch(
-        &self,
-        texts: &[String],
-        model: &str,
-    ) -> Result<Vec<SparseVector>, QqlError> {
-        if !qql_embed::is_local_bm25_model(model) {
-            return Err(qql_embed::sparse_model_unsupported_error(model));
-        }
-        let mut results = Vec::with_capacity(texts.len());
-        for text in texts {
-            results.push(self.bm25_pipeline.embed_query(text)?);
-        }
-        Ok(results)
-    }
-
-    fn bm25_params(&self) -> Bm25Params {
-        self.bm25_text.params
-    }
-
-    fn bm25_text_config(&self) -> qql_embed::Bm25TextConfig {
-        self.bm25_text.clone()
-    }
-
-    async fn embed_sparse_document(
-        &self,
-        text: &str,
-        model: &str,
-    ) -> Result<SparseVector, QqlError> {
-        if !qql_embed::is_local_bm25_model(model) {
-            return Err(qql_embed::sparse_model_unsupported_error(model));
-        }
-        self.bm25_pipeline.embed_document(text)
-    }
-
-    async fn embed_sparse_document_batch(
-        &self,
-        texts: &[String],
-        model: &str,
-    ) -> Result<Vec<SparseVector>, QqlError> {
-        if !qql_embed::is_local_bm25_model(model) {
-            return Err(qql_embed::sparse_model_unsupported_error(model));
-        }
-        let mut results = Vec::with_capacity(texts.len());
-        for text in texts {
-            results.push(self.bm25_pipeline.embed_document(text)?);
-        }
-        Ok(results)
     }
 
     async fn embed_multi(&self, text: &str, model: &str) -> Result<Vec<Vec<f32>>, QqlError> {

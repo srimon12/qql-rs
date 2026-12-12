@@ -308,6 +308,15 @@ pub(crate) fn build_query_with_prefetch(
                     },
                 });
             }
+            if let Some(params) = &query.params
+                && (params.bm25_k.is_some() || params.bm25_b.is_some())
+                && let QueryVariant::Text(text) = &mut variant
+            {
+                text.bm25 = Some(Bm25Params {
+                    k: params.bm25_k,
+                    b: params.bm25_b,
+                });
+            }
             let using = expression_using(&query.expression).map(str::to_owned);
             if let QueryVariant::Nearest(nearest) = &mut variant
                 && let PlanQueryInput::Document { model, .. } = &mut nearest.nearest
@@ -326,8 +335,8 @@ pub(crate) fn build_query_with_prefetch(
 }
 
 /// Single definition of the `USING bm25` model default: an unspecified
-/// `USING bm25` target resolves to Qdrant's server-side BM25 model — the same
-/// model `qql-embed`'s sparse pipeline is wire-compatible with. All lowering
+/// `USING bm25` target resolves to Qdrant's server-side BM25 model (`qql-embed`
+/// delegates `qdrant/bm25` legs to it). All lowering
 /// sites must go through this helper so the default cannot drift.
 pub(crate) fn default_model_for_using(using: Option<&str>) -> Option<String> {
     using

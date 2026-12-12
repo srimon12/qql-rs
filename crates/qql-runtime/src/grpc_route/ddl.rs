@@ -34,6 +34,8 @@ pub(crate) fn u32_param(value: u64, field: &str) -> Result<u32, QqlError> {
 
 pub(crate) fn hnsw_config_from_plan(cfg: &qql_plan::HnswConfig) -> qdrant::HnswConfigDiff {
     qdrant::HnswConfigDiff {
+        indexing_algorithm: None,
+        indexing_effort: None,
         m: cfg.m,
         ef_construct: cfg.ef_construct,
         full_scan_threshold: cfg.full_scan_threshold,
@@ -125,6 +127,7 @@ pub(crate) fn strict_mode_config_from_plan(
         });
 
     Ok(qdrant::StrictModeConfig {
+        require_tenant_filter: None,
         enabled: cfg.enabled,
         max_query_limit: cfg
             .max_query_limit
@@ -402,6 +405,7 @@ pub(crate) fn collection_params_diff(
     params: &qql_plan::CollectionParams,
 ) -> Result<qdrant::CollectionParamsDiff, QqlError> {
     Ok(qdrant::CollectionParamsDiff {
+        id_tracker: None,
         replication_factor: params
             .replication_factor
             .map(|n| u32_param(n, "replication_factor"))
@@ -432,6 +436,7 @@ pub(crate) fn payload_index_params(request: &CreateIndexRequest) -> qdrant::Payl
     let options = &request.options;
     let index_params = match request.field_schema {
         IndexFieldType::Keyword => IndexParams::KeywordIndexParams(qdrant::KeywordIndexParams {
+            nested: None,
             is_tenant: options.is_tenant,
             on_disk: options.on_disk,
             enable_hnsw: options.enable_hnsw,
@@ -439,6 +444,7 @@ pub(crate) fn payload_index_params(request: &CreateIndexRequest) -> qdrant::Payl
             memory: options.memory.map(memory_to_proto),
         }),
         IndexFieldType::Integer => IndexParams::IntegerIndexParams(qdrant::IntegerIndexParams {
+            nested: None,
             lookup: options.lookup,
             range: options.range,
             is_principal: options.is_principal,
@@ -447,28 +453,33 @@ pub(crate) fn payload_index_params(request: &CreateIndexRequest) -> qdrant::Payl
             memory: options.memory.map(memory_to_proto),
         }),
         IndexFieldType::Float => IndexParams::FloatIndexParams(qdrant::FloatIndexParams {
+            nested: None,
             on_disk: options.on_disk,
             is_principal: options.is_principal,
             enable_hnsw: options.enable_hnsw,
             memory: options.memory.map(memory_to_proto),
         }),
         IndexFieldType::Geo => IndexParams::GeoIndexParams(qdrant::GeoIndexParams {
+            nested: None,
             on_disk: options.on_disk,
             enable_hnsw: options.enable_hnsw,
             memory: options.memory.map(memory_to_proto),
         }),
         IndexFieldType::Bool => IndexParams::BoolIndexParams(qdrant::BoolIndexParams {
+            nested: None,
             on_disk: options.on_disk,
             enable_hnsw: options.enable_hnsw,
             memory: options.memory.map(memory_to_proto),
         }),
         IndexFieldType::Datetime => IndexParams::DatetimeIndexParams(qdrant::DatetimeIndexParams {
+            nested: None,
             on_disk: options.on_disk,
             is_principal: options.is_principal,
             enable_hnsw: options.enable_hnsw,
             memory: options.memory.map(memory_to_proto),
         }),
         IndexFieldType::Uuid => IndexParams::UuidIndexParams(qdrant::UuidIndexParams {
+            nested: None,
             is_tenant: options.is_tenant,
             on_disk: options.on_disk,
             enable_hnsw: options.enable_hnsw,
@@ -488,6 +499,7 @@ pub(crate) fn text_index_params(options: &IndexOptions) -> qdrant::TextIndexPara
         qql_plan::TextTokenizer::Whitespace => qdrant::TokenizerType::Whitespace,
         qql_plan::TextTokenizer::Multilingual => qdrant::TokenizerType::Multilingual,
         qql_plan::TextTokenizer::Word => qdrant::TokenizerType::Word,
+        qql_plan::TextTokenizer::Code => qdrant::TokenizerType::Code,
     };
     let stopwords = options.stopwords.as_ref().map(|set| qdrant::StopwordsSet {
         languages: set.languages.clone(),
@@ -510,6 +522,12 @@ pub(crate) fn text_index_params(options: &IndexOptions) -> qdrant::TextIndexPara
         }
     });
     qdrant::TextIndexParams {
+        nested: None,
+        scoring: options.scoring.map(|scoring| match scoring {
+            qql_plan::TextScoring::Bm25 => qdrant::TextScoringParams {
+                r#type: qdrant::TextScoringType::Bm25 as i32,
+            },
+        }),
         tokenizer: tokenizer as i32,
         lowercase: options.lowercase,
         min_token_len: options.min_token_len,
@@ -568,6 +586,26 @@ mod tests {
                 "query_encoding = {raw}"
             );
         }
+    }
+
+    #[test]
+    fn text_bm25_scoring_and_code_tokenizer_convert_to_proto() {
+        let options = IndexOptions {
+            tokenizer: Some(qql_plan::TextTokenizer::Code),
+            scoring: Some(qql_plan::TextScoring::Bm25),
+            ..Default::default()
+        };
+        let proto = text_index_params(&options);
+        assert_eq!(proto.tokenizer, qdrant::TokenizerType::Code as i32);
+        assert_eq!(
+            proto.scoring.expect("scoring").r#type,
+            qdrant::TextScoringType::Bm25 as i32
+        );
+        assert!(
+            text_index_params(&IndexOptions::default())
+                .scoring
+                .is_none()
+        );
     }
 
     #[test]

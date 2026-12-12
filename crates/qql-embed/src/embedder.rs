@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use qql_core::error::QqlError;
 
-use crate::sparse::{Bm25Params, SparseVector};
+use crate::sparse::{QDRANT_BM25_MODEL, SparseVector, is_qdrant_bm25_model};
 
 #[cfg(not(target_arch = "wasm32"))]
 /// Send/Sync bound helper for `Embedder` implementations on native targets.
@@ -28,9 +28,10 @@ impl<T> EmbedderBound for T {}
 /// jobs alike (grouped by model, one `*_batch` call per model), so remote
 /// backends must override the batch variants for real batching instead of
 /// relying on the sequential single-call defaults. Sparse is role-split:
-/// [`Self::embed_sparse_query`] (unit weights) for search text and
-/// [`Self::embed_sparse_document`] (BM25 tf saturation) for ingestion text,
-/// both defaulting to local wire-compatible BM25. Multivector (ColBERT-style)
+/// [`Self::embed_sparse_query`] for search text and
+/// [`Self::embed_sparse_document`] for ingestion text; Qdrant's
+/// `qdrant/bm25` is delegated to the backend via
+/// [`Self::server_side_sparse_model`] rather than computed client-side. Multivector (ColBERT-style)
 /// uses [`Self::embed_multi`] → `Vec<Vec<f32>>`.
 #[cfg_attr(target_arch = "wasm32", async_trait(?Send))]
 #[cfg_attr(not(target_arch = "wasm32"), async_trait)]
@@ -38,51 +39,38 @@ pub trait Embedder: EmbedderBound {
     /// Embed one text into a dense vector; `model` may be empty or `"default"`.
     async fn embed_dense(&self, text: &str, model: &str) -> Result<Vec<f32>, QqlError>;
 
-    /// Sparse embedding for **query** text: unique terms with unit weights,
-    /// matching Qdrant's `qdrant/bm25` query embedding.
+    /// Sparse embedding for **query** text.
     ///
-    /// Default implementation uses the local pipeline from
-    /// [`Self::bm25_text_config`] when `model` is empty, `"default"`, or
-    /// `"qdrant/bm25"` (the local pipeline *is* that model — see
-    /// [`is_local_bm25_model`]). Non-default sparse models are rejected —
-    /// override this method to provide model-aware sparse inference.
+    /// Default rejects: QQL ships no client-side sparse model. Hosts with a
+    /// real sparse backend (edge `EdgeBm25`, SPLADE / BGE-M3) override this.
+    /// Qdrant's `qdrant/bm25` on a remote server needs no override — see
+    /// [`Self::server_side_sparse_model`].
     async fn embed_sparse_query(&self, text: &str, model: &str) -> Result<SparseVector, QqlError> {
-        if !is_local_bm25_model(model) {
-            return Err(sparse_model_unsupported_error(model));
-        }
-        let config = self.bm25_text_config();
-        if config == crate::Bm25TextConfig::default() {
-            // Default config: reuse the process-wide pipeline instead of
-            // rebuilding the stopword set + stemmer per text.
-            return crate::bm25_text::default_pipeline().embed_query(text);
-        }
-        config.pipeline().embed_query(text)
+        let _ = text;
+        Err(sparse_model_unsupported_error(model))
     }
 
-    /// Sparse embedding for **document** text at ingestion: BM25
-    /// term-frequency saturation, matching Qdrant's `qdrant/bm25` document
-    /// embedding.
-    ///
-    /// Default implementation uses the local pipeline from
-    /// [`Self::bm25_text_config`] when `model` is empty, `"default"`, or
-    /// `"qdrant/bm25"` (the local pipeline *is* that model), honoring its
-    /// [`Bm25Params`]. Non-default sparse models are rejected — override this
-    /// method to provide model-aware sparse inference.
+    /// Sparse embedding for **document** text at ingestion. Default rejects
+    /// (see [`Self::embed_sparse_query`]).
     async fn embed_sparse_document(
         &self,
         text: &str,
         model: &str,
     ) -> Result<SparseVector, QqlError> {
-        if !is_local_bm25_model(model) {
-            return Err(sparse_model_unsupported_error(model));
-        }
-        let config = self.bm25_text_config();
-        if config == crate::Bm25TextConfig::default() {
-            // Default config: reuse the process-wide pipeline (see the query
-            // method above).
-            return crate::bm25_text::default_pipeline().embed_document(text);
-        }
-        config.pipeline().embed_document(text)
+        let _ = text;
+        Err(sparse_model_unsupported_error(model))
+    }
+
+    /// Sparse model the **backend** should run server-side for `model`, if any.
+    ///
+    /// When this returns `Some(name)`, sparse text is not embedded locally:
+    /// it is sent to Qdrant as an inference `Document { text, model: name }`
+    /// (server-side `qdrant/bm25`, IDF via the sparse vector's
+    /// `modifier: idf`). The default passes Qdrant's built-in BM25 model
+    /// (empty, `default`, or `qdrant/bm25`) through; hosts without a
+    /// server-side inference path (edge) override this to return `None`.
+    fn server_side_sparse_model(&self, model: &str) -> Option<String> {
+        is_qdrant_bm25_model(model).then(|| QDRANT_BM25_MODEL.to_string())
     }
 
     /// Batch document-side sparse embedding. Default loops
@@ -118,36 +106,6 @@ pub trait Embedder: EmbedderBound {
     /// Custom and remote embedders may return `None`.
     fn dimension(&self) -> Option<usize> {
         None
-    }
-
-    /// Local BM25 hyperparameters used by the default
-    /// [`Self::embed_sparse_document`] / [`Self::embed_sparse_document_batch`]
-    /// implementations.
-    ///
-    /// Document-side only: it does not affect [`Self::embed_sparse_query`]
-    /// (always unit term weights) or model-backed sparse inference (SPLADE /
-    /// BGE-M3), and it is not a collection/wire setting. Defaults to
-    /// [`Bm25Params::default`], so hosts that never override it keep Qdrant's
-    /// `qdrant/bm25` defaults. Changing it affects documents embedded *after*
-    /// the change — re-ingest to apply.
-    fn bm25_params(&self) -> Bm25Params {
-        Bm25Params::default()
-    }
-
-    /// Full local BM25 text configuration (pipeline + hyperparameters) used
-    /// by the default [`Self::embed_sparse_document`] /
-    /// [`Self::embed_sparse_query`] implementations.
-    ///
-    /// Default wraps [`Self::bm25_params`] with Qdrant's text defaults (word
-    /// tokenizer, English, lowercase on, folding off, language
-    /// stopwords/stemmer), so overriding only `bm25_params` keeps working
-    /// unchanged. Override this instead to change tokenization, language,
-    /// folding, stopwords, stemming, or token length limits.
-    fn bm25_text_config(&self) -> crate::Bm25TextConfig {
-        crate::Bm25TextConfig {
-            params: self.bm25_params(),
-            ..crate::Bm25TextConfig::default()
-        }
     }
 
     /// Multivector (ColBERT) per-token dimension when known without inference.
@@ -291,27 +249,14 @@ pub fn cross_rerank_unsupported_error(model: &str) -> QqlError {
     )
 }
 
-/// Whether `model` names the local wire-compatible BM25 pipeline: empty,
-/// `"default"`, or Qdrant's `qdrant/bm25` (ASCII case-insensitive).
-///
-/// The local pipeline is byte-compatible with that model, so hosts can accept
-/// the server-side spelling instead of rejecting the name users copy from
-/// Qdrant docs.
-pub fn is_local_bm25_model(model: &str) -> bool {
-    model.is_empty()
-        || model.eq_ignore_ascii_case("default")
-        || model.eq_ignore_ascii_case("qdrant/bm25")
-}
-
 /// Error when a sparse model is requested that this embedder cannot satisfy.
 pub fn sparse_model_unsupported_error(model: &str) -> QqlError {
     QqlError::execution(
         "QQL-EMBEDDING-SPARSE",
         format!(
             "sparse model '{model}' is not available on this embedder. \
-             Omit the MODEL clause (or use MODEL 'default' / 'qdrant/bm25') \
-             for local wire-compatible BM25. To use model-aware sparse \
-             embedding (SPLADE / BGE-M3), configure a sparse embedding backend."
+             Use MODEL 'qdrant/bm25' (server-side / edge BM25) or \
+             configure a sparse embedding backend (SPLADE / BGE-M3)."
         ),
         None,
     )

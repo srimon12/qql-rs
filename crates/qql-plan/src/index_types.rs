@@ -74,6 +74,31 @@ pub enum TextTokenizer {
     Word,
     /// Language-aware tokenization.
     Multilingual,
+    /// Source-code identifiers (camelCase / snake_case split), Qdrant 1.20+.
+    Code,
+}
+
+/// OpenAPI `TextScoringParams`: ranking over a text index
+/// (`WITH (scoring = 'bm25')`). Serializes as `{"type": "bm25"}`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum TextScoring {
+    /// BM25; `k` / `b` are per-query (`PARAMS (bm25_k, bm25_b)`).
+    Bm25,
+}
+
+impl TextScoring {
+    /// Canonical lowercase wire name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Bm25 => "bm25",
+        }
+    }
+
+    /// Parse a scoring name (case-insensitive). Unknown → `None`.
+    pub fn parse(value: &str) -> Option<Self> {
+        value.eq_ignore_ascii_case("bm25").then_some(Self::Bm25)
+    }
 }
 
 impl TextTokenizer {
@@ -84,6 +109,7 @@ impl TextTokenizer {
             Self::Whitespace => "whitespace",
             Self::Word => "word",
             Self::Multilingual => "multilingual",
+            Self::Code => "code",
         }
     }
 
@@ -94,6 +120,7 @@ impl TextTokenizer {
             "whitespace" => Some(Self::Whitespace),
             "word" => Some(Self::Word),
             "multilingual" => Some(Self::Multilingual),
+            "code" => Some(Self::Code),
             _ => None,
         }
     }
@@ -192,6 +219,9 @@ pub struct IndexOptions {
     /// Tokenizer (text indexes); server default is `word`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tokenizer: Option<TextTokenizer>,
+    /// Ranking over the text index (`scoring = 'bm25'`); server default off.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scoring: Option<TextScoring>,
     /// Stemming algorithm (text indexes).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stemmer: Option<StemmingAlgorithm>,

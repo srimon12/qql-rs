@@ -42,6 +42,19 @@ pub fn generate_index_statements(collection: &str, indexes: &[PayloadIndexSpec])
 
 /// Format an individual index or config option into QQL syntax (`key = value`).
 pub fn format_index_option(key: &str, value: &Value) -> Option<String> {
+    // Text index BM25 scoring: the server reports `{"type": "bm25"}` (or
+    // `true`); QQL spells it `scoring = 'bm25'`. `false` is the default.
+    if key == "scoring" {
+        return match value {
+            Value::Bool(true) => Some("scoring = 'bm25'".to_string()),
+            Value::Object(obj) => obj
+                .get("type")
+                .and_then(Value::as_str)
+                .map(|kind| format!("scoring = '{}'", escape_string(kind))),
+            Value::String(kind) => Some(format!("scoring = '{}'", escape_string(kind))),
+            _ => None,
+        };
+    }
     match value {
         Value::Bool(b) => Some(format!("{} = {}", key, b)),
         Value::Number(n) => Some(format!("{} = {}", key, n)),
@@ -63,5 +76,28 @@ pub fn format_index_option(key: &str, value: &Value) -> Option<String> {
             Some(format!("{} = [{}]", key, items.join(", ")))
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod scoring_tests {
+    use super::format_index_option;
+    use serde_json::json;
+
+    #[test]
+    fn text_scoring_dumps_as_qql_option() {
+        assert_eq!(
+            format_index_option("scoring", &json!({"type": "bm25"})).as_deref(),
+            Some("scoring = 'bm25'")
+        );
+        assert_eq!(
+            format_index_option("scoring", &json!(true)).as_deref(),
+            Some("scoring = 'bm25'")
+        );
+        assert_eq!(format_index_option("scoring", &json!(false)), None);
+        assert_eq!(
+            format_index_option("tokenizer", &json!("code")).as_deref(),
+            Some("tokenizer = 'code'")
+        );
     }
 }

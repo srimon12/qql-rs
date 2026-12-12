@@ -5,7 +5,7 @@ use qql_core::error::QqlError;
 use std::sync::atomic::AtomicBool;
 
 use crate::PyClient;
-use pyqql_common::{qql_py_value_error, validate_bm25_text};
+use pyqql_common::qql_py_value_error;
 
 /// Parse ``wal_segment_mb`` (whole MiB) into the byte capacity
 /// [`qql_edge::LocalExecutorOptions::wal_segment_capacity`] expects.
@@ -59,7 +59,7 @@ pub fn list_embedding_models(py: Python<'_>) -> PyResult<Bound<'_, PyList>> {
 #[cfg(feature = "fastembed-local")]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (data_dir, on_disk_payload=true, *, model=None, sparse_model=None, multi_model=None, image_model=None, reranker_model=None, cache_dir=None, show_download_progress=false, wal_segment_mb=None, bm25_k1=None, bm25_b=None, bm25_avg_len=None, bm25_language=None, bm25_tokenizer=None, bm25_lowercase=None, bm25_ascii_folding=None, bm25_min_token_len=None, bm25_max_token_len=None, bm25_stopwords=None, bm25_stemmer=None, bm25_stopwords_languages=None))]
+#[pyo3(signature = (data_dir, on_disk_payload=true, *, model=None, sparse_model=None, multi_model=None, image_model=None, reranker_model=None, cache_dir=None, show_download_progress=false, wal_segment_mb=None))]
 pub fn local_executor(
     py: Python<'_>,
     data_dir: &str,
@@ -72,34 +72,8 @@ pub fn local_executor(
     cache_dir: Option<String>,
     show_download_progress: bool,
     wal_segment_mb: Option<f64>,
-    bm25_k1: Option<f64>,
-    bm25_b: Option<f64>,
-    bm25_avg_len: Option<f64>,
-    bm25_language: Option<String>,
-    bm25_tokenizer: Option<String>,
-    bm25_lowercase: Option<bool>,
-    bm25_ascii_folding: Option<bool>,
-    bm25_min_token_len: Option<usize>,
-    bm25_max_token_len: Option<usize>,
-    bm25_stopwords: Option<Vec<String>>,
-    bm25_stemmer: Option<String>,
-    bm25_stopwords_languages: Option<Vec<String>>,
 ) -> PyResult<PyClient> {
     let wal_segment_capacity = wal_segment_capacity(wal_segment_mb).map_err(qql_py_value_error)?;
-    validate_bm25_text(
-        bm25_k1,
-        bm25_b,
-        bm25_avg_len,
-        bm25_language.as_deref(),
-        bm25_tokenizer.as_deref(),
-        bm25_lowercase,
-        bm25_ascii_folding,
-        bm25_stopwords.clone(),
-        bm25_stemmer.as_deref(),
-        bm25_min_token_len,
-        bm25_max_token_len,
-        bm25_stopwords_languages.clone(),
-    )?;
     // A cold fastembed load downloads ONNX weights from HuggingFace; release
     // the GIL for the whole construction so no other Python thread freezes,
     // and make sure the process-wide runtime exists before returning.
@@ -117,18 +91,6 @@ pub fn local_executor(
                 reranker_model,
                 cache_dir: cache_dir.map(std::path::PathBuf::from),
                 show_download_progress,
-                bm25_k1,
-                bm25_b,
-                bm25_avg_len,
-                bm25_language,
-                bm25_tokenizer,
-                bm25_lowercase,
-                bm25_ascii_folding,
-                bm25_min_token_len,
-                bm25_max_token_len,
-                bm25_stopwords,
-                bm25_stemmer,
-                bm25_stopwords_languages,
             },
         )
         .map_err(|e| PyRuntimeError::new_err(e.to_string()))
@@ -145,7 +107,7 @@ pub fn local_executor(
 #[cfg(feature = "fastembed-local")]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (query, *, params=None, data_dir="./qdrant_data", on_disk_payload=true, model=None, sparse_model=None, multi_model=None, image_model=None, reranker_model=None, cache_dir=None, show_download_progress=false, bm25_k1=None, bm25_b=None, bm25_avg_len=None, bm25_language=None, bm25_tokenizer=None, bm25_lowercase=None, bm25_ascii_folding=None, bm25_min_token_len=None, bm25_max_token_len=None, bm25_stopwords=None, bm25_stemmer=None, bm25_stopwords_languages=None, on_error="stop"))]
+#[pyo3(signature = (query, *, params=None, data_dir="./qdrant_data", on_disk_payload=true, model=None, sparse_model=None, multi_model=None, image_model=None, reranker_model=None, cache_dir=None, show_download_progress=false, on_error="stop"))]
 pub fn execute<'py>(
     py: Python<'py>,
     query: &Bound<'py, PyAny>,
@@ -159,18 +121,6 @@ pub fn execute<'py>(
     reranker_model: Option<String>,
     cache_dir: Option<String>,
     show_download_progress: bool,
-    bm25_k1: Option<f64>,
-    bm25_b: Option<f64>,
-    bm25_avg_len: Option<f64>,
-    bm25_language: Option<String>,
-    bm25_tokenizer: Option<String>,
-    bm25_lowercase: Option<bool>,
-    bm25_ascii_folding: Option<bool>,
-    bm25_min_token_len: Option<usize>,
-    bm25_max_token_len: Option<usize>,
-    bm25_stopwords: Option<Vec<String>>,
-    bm25_stemmer: Option<String>,
-    bm25_stopwords_languages: Option<Vec<String>>,
     on_error: &str,
 ) -> PyResult<Bound<'py, PyAny>> {
     let client = local_executor(
@@ -185,18 +135,6 @@ pub fn execute<'py>(
         cache_dir,
         show_download_progress,
         None,
-        bm25_k1,
-        bm25_b,
-        bm25_avg_len,
-        bm25_language,
-        bm25_tokenizer,
-        bm25_lowercase,
-        bm25_ascii_folding,
-        bm25_min_token_len,
-        bm25_max_token_len,
-        bm25_stopwords,
-        bm25_stemmer,
-        bm25_stopwords_languages,
     )?;
     // Statement errors win over a secondary close error; a successful
     // statement still fails when the flush does (no silent data loss).
@@ -212,7 +150,7 @@ pub fn execute<'py>(
 #[cfg(feature = "fastembed-local")]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (query, *, params=None, data_dir="./qdrant_data", on_disk_payload=true, model=None, sparse_model=None, multi_model=None, image_model=None, reranker_model=None, cache_dir=None, show_download_progress=false, bm25_k1=None, bm25_b=None, bm25_avg_len=None, bm25_language=None, bm25_tokenizer=None, bm25_lowercase=None, bm25_ascii_folding=None, bm25_min_token_len=None, bm25_max_token_len=None, bm25_stopwords=None, bm25_stemmer=None, bm25_stopwords_languages=None, on_error="stop"))]
+#[pyo3(signature = (query, *, params=None, data_dir="./qdrant_data", on_disk_payload=true, model=None, sparse_model=None, multi_model=None, image_model=None, reranker_model=None, cache_dir=None, show_download_progress=false, on_error="stop"))]
 pub fn execute_async<'py>(
     py: Python<'py>,
     query: Bound<'py, PyAny>,
@@ -226,18 +164,6 @@ pub fn execute_async<'py>(
     reranker_model: Option<String>,
     cache_dir: Option<String>,
     show_download_progress: bool,
-    bm25_k1: Option<f64>,
-    bm25_b: Option<f64>,
-    bm25_avg_len: Option<f64>,
-    bm25_language: Option<String>,
-    bm25_tokenizer: Option<String>,
-    bm25_lowercase: Option<bool>,
-    bm25_ascii_folding: Option<bool>,
-    bm25_min_token_len: Option<usize>,
-    bm25_max_token_len: Option<usize>,
-    bm25_stopwords: Option<Vec<String>>,
-    bm25_stemmer: Option<String>,
-    bm25_stopwords_languages: Option<Vec<String>>,
     on_error: &str,
 ) -> PyResult<Bound<'py, PyAny>> {
     let client = local_executor(
@@ -252,18 +178,6 @@ pub fn execute_async<'py>(
         cache_dir,
         show_download_progress,
         None,
-        bm25_k1,
-        bm25_b,
-        bm25_avg_len,
-        bm25_language,
-        bm25_tokenizer,
-        bm25_lowercase,
-        bm25_ascii_folding,
-        bm25_min_token_len,
-        bm25_max_token_len,
-        bm25_stopwords,
-        bm25_stemmer,
-        bm25_stopwords_languages,
     )?;
     let input = pyqql_common::prepare_input(&query, params)?;
     let on_error = pyqql_common::parse_on_error(on_error)?;
@@ -290,11 +204,7 @@ pub fn execute_async<'py>(
     })
 }
 
-/// Build the `HttpEmbedderOptions` for `http_executor`, forwarding every
-/// BM25 knob — including `bm25_stopwords_languages`, the one that used to be
-/// validated and then swallowed by `..Default::default()`.
-///
-/// Exposed for the forwarding test; production callers use `http_executor`.
+/// Build the `HttpEmbedderOptions` for `http_executor`.
 #[cfg(feature = "http-embedding")]
 #[allow(clippy::too_many_arguments)]
 fn http_embedder_options(
@@ -302,36 +212,12 @@ fn http_embedder_options(
     embed_key: &str,
     embed_model: &str,
     embed_dim: usize,
-    bm25_k1: Option<f64>,
-    bm25_b: Option<f64>,
-    bm25_avg_len: Option<f64>,
-    bm25_language: Option<String>,
-    bm25_tokenizer: Option<String>,
-    bm25_lowercase: Option<bool>,
-    bm25_ascii_folding: Option<bool>,
-    bm25_stopwords: Option<Vec<String>>,
-    bm25_stemmer: Option<String>,
-    bm25_min_token_len: Option<usize>,
-    bm25_max_token_len: Option<usize>,
-    bm25_stopwords_languages: Option<Vec<String>>,
 ) -> qql::embedder::HttpEmbedderOptions {
     qql::embedder::HttpEmbedderOptions {
         endpoint: url.to_string(),
         api_key: embed_key.to_string(),
         model: embed_model.to_string(),
         dimension: embed_dim,
-        bm25_k1,
-        bm25_b,
-        bm25_avg_len,
-        bm25_language,
-        bm25_tokenizer,
-        bm25_lowercase,
-        bm25_ascii_folding,
-        bm25_stopwords,
-        bm25_stemmer,
-        bm25_min_token_len,
-        bm25_max_token_len,
-        bm25_stopwords_languages,
         ..Default::default()
     }
 }
@@ -339,7 +225,7 @@ fn http_embedder_options(
 #[cfg(feature = "http-embedding")]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
-#[pyo3(signature = (data_dir, url, embed_key, embed_model, embed_dim, on_disk_payload=true, *, bm25_k1=None, bm25_b=None, bm25_avg_len=None, bm25_language=None, bm25_tokenizer=None, bm25_lowercase=None, bm25_ascii_folding=None, bm25_stopwords=None, bm25_stemmer=None, bm25_min_token_len=None, bm25_max_token_len=None, bm25_stopwords_languages=None))]
+#[pyo3(signature = (data_dir, url, embed_key, embed_model, embed_dim, on_disk_payload=true, *))]
 pub fn http_executor(
     py: Python<'_>,
     data_dir: &str,
@@ -348,51 +234,8 @@ pub fn http_executor(
     embed_model: &str,
     embed_dim: usize,
     on_disk_payload: bool,
-    bm25_k1: Option<f64>,
-    bm25_b: Option<f64>,
-    bm25_avg_len: Option<f64>,
-    bm25_language: Option<String>,
-    bm25_tokenizer: Option<String>,
-    bm25_lowercase: Option<bool>,
-    bm25_ascii_folding: Option<bool>,
-    bm25_stopwords: Option<Vec<String>>,
-    bm25_stemmer: Option<String>,
-    bm25_min_token_len: Option<usize>,
-    bm25_max_token_len: Option<usize>,
-    bm25_stopwords_languages: Option<Vec<String>>,
 ) -> PyResult<PyClient> {
-    validate_bm25_text(
-        bm25_k1,
-        bm25_b,
-        bm25_avg_len,
-        bm25_language.as_deref(),
-        bm25_tokenizer.as_deref(),
-        bm25_lowercase,
-        bm25_ascii_folding,
-        bm25_stopwords.clone(),
-        bm25_stemmer.as_deref(),
-        bm25_min_token_len,
-        bm25_max_token_len,
-        bm25_stopwords_languages.clone(),
-    )?;
-    let options = http_embedder_options(
-        url,
-        embed_key,
-        embed_model,
-        embed_dim,
-        bm25_k1,
-        bm25_b,
-        bm25_avg_len,
-        bm25_language,
-        bm25_tokenizer,
-        bm25_lowercase,
-        bm25_ascii_folding,
-        bm25_stopwords,
-        bm25_stemmer,
-        bm25_min_token_len,
-        bm25_max_token_len,
-        bm25_stopwords_languages,
-    );
+    let options = http_embedder_options(url, embed_key, embed_model, embed_dim);
     let exec = py.detach(|| {
         pyqql_common::shared_runtime()?;
         qql_edge::http_executor_with_options_and_wal(data_dir, on_disk_payload, None, options)
@@ -423,47 +266,5 @@ mod tests {
                 .expect_err(&format!("wal_segment_mb={bad} must fail closed"));
             assert_eq!(err.code, "QQL-VALIDATION-CONFIG", "wal_segment_mb={bad}");
         }
-    }
-
-    #[cfg(feature = "http-embedding")]
-    #[test]
-    fn http_executor_forwards_every_bm25_knob() {
-        let options = http_embedder_options(
-            "http://localhost:9/v1/embeddings",
-            "key",
-            "model",
-            3,
-            Some(2.0),
-            Some(0.5),
-            Some(8.0),
-            Some("spanish".to_string()),
-            Some("whitespace".to_string()),
-            Some(false),
-            Some(true),
-            Some(vec!["el".to_string()]),
-            Some("none".to_string()),
-            Some(2),
-            Some(9),
-            Some(vec!["fr".to_string()]),
-        );
-        assert_eq!(options.bm25_k1, Some(2.0));
-        assert_eq!(options.bm25_b, Some(0.5));
-        assert_eq!(options.bm25_avg_len, Some(8.0));
-        assert_eq!(options.bm25_language.as_deref(), Some("spanish"));
-        assert_eq!(options.bm25_tokenizer.as_deref(), Some("whitespace"));
-        assert_eq!(options.bm25_lowercase, Some(false));
-        assert_eq!(options.bm25_ascii_folding, Some(true));
-        assert_eq!(
-            options.bm25_stopwords.as_deref(),
-            Some(&["el".to_string()][..])
-        );
-        assert_eq!(options.bm25_stemmer.as_deref(), Some("none"));
-        assert_eq!(options.bm25_min_token_len, Some(2));
-        assert_eq!(options.bm25_max_token_len, Some(9));
-        assert_eq!(
-            options.bm25_stopwords_languages.as_deref(),
-            Some(&["fr".to_string()][..]),
-            "bm25_stopwords_languages must reach the embedder options"
-        );
     }
 }

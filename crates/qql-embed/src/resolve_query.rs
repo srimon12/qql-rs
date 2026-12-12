@@ -121,9 +121,33 @@ enum JobModality {
 #[derive(Debug)]
 enum JobOutput {
     Dense(Vec<f32>),
-    Sparse(SparseVector),
+    Sparse(SparseLeg),
     Multi(Vec<Vec<f32>>),
     Image(Vec<f32>),
+}
+
+/// One sparse leg: a locally embedded vector, or text delegated to the
+/// backend's server-side sparse model (Qdrant `qdrant/bm25`) as a `Document`.
+#[derive(Debug)]
+enum SparseLeg {
+    Vector(SparseVector),
+    Document { text: String, model: String },
+}
+
+impl SparseLeg {
+    fn into_vector_value(self) -> VectorValue {
+        match self {
+            Self::Vector(v) => VectorValue::Sparse {
+                indices: v.indices,
+                values: v.values,
+            },
+            Self::Document { text, model } => VectorValue::Document {
+                text,
+                model: Some(model),
+                options: Vec::new(),
+            },
+        }
+    }
 }
 
 /// Error code + leg noun per modality, matching the legacy messages.
@@ -347,6 +371,13 @@ fn collect_input_jobs(
     default_model: &str,
     jobs: &mut Vec<QueryJob>,
 ) -> Result<(), QqlError> {
+    if target.kind == VectorKind::Text {
+        // Native TextQuery: the text goes to Qdrant as-is; nothing to embed.
+        return match input {
+            QueryInput::Text { .. } => Ok(()),
+            _ => Err(text_target_input_error()),
+        };
+    }
     match input {
         QueryInput::Text {
             text,
@@ -618,17 +649,31 @@ async fn batch_query_jobs(
             // Backends overriding only the batch entry point serve every
             // sparse leg (including Hybrid) through this single call site.
             JobModality::Sparse => {
-                let vecs = batch_by_model(
-                    embedder,
-                    &sub,
-                    "QQL-EMBEDDING-SPARSE",
-                    "sparse",
-                    sparse_len_error,
-                    SparseBatchCall,
-                )
-                .await?;
-                for (pos, vec) in positions.into_iter().zip(vecs) {
-                    out[pos] = Some(JobOutput::Sparse(vec));
+                // Server-side sparse models (Qdrant `qdrant/bm25`) are not
+                // embedded here: the text rides to the backend as a Document.
+                let (delegated, local): (Vec<_>, Vec<_>) =
+                    positions.into_iter().zip(sub).partition(|(_, (model, _))| {
+                        embedder.server_side_sparse_model(model).is_some()
+                    });
+                for (pos, (model, text)) in delegated {
+                    let model = embedder.server_side_sparse_model(&model).unwrap_or(model);
+                    out[pos] = Some(JobOutput::Sparse(SparseLeg::Document { text, model }));
+                }
+                if !local.is_empty() {
+                    let (local_pos, local_sub): (Vec<usize>, Vec<(String, String)>) =
+                        local.into_iter().unzip();
+                    let vecs = batch_by_model(
+                        embedder,
+                        &local_sub,
+                        "QQL-EMBEDDING-SPARSE",
+                        "sparse",
+                        sparse_len_error,
+                        SparseBatchCall,
+                    )
+                    .await?;
+                    for (pos, vec) in local_pos.into_iter().zip(vecs) {
+                        out[pos] = Some(JobOutput::Sparse(SparseLeg::Vector(vec)));
+                    }
                 }
             }
             JobModality::Multi => {
@@ -739,9 +784,9 @@ impl<'j> ApplyCursor<'j> {
         }
     }
 
-    fn next_sparse(&mut self, place: &'static str) -> Result<SparseVector, QqlError> {
+    fn next_sparse(&mut self, place: &'static str) -> Result<SparseLeg, QqlError> {
         match self.take(JobModality::Sparse, place)? {
-            JobOutput::Sparse(vec) => Ok(vec),
+            JobOutput::Sparse(leg) => Ok(leg),
             _ => Err(output_mismatch(JobModality::Sparse)),
         }
     }
@@ -925,10 +970,7 @@ fn apply_expr_embeddings<'a>(
                     collection: qql_core::ast::QueryCollection::Inherited,
                     collection_span: None,
                     expression: QueryExpr::Nearest {
-                        input: QueryInput::Vector(VectorValue::Sparse {
-                            indices: s_vec.indices,
-                            values: s_vec.values,
-                        }),
+                        input: QueryInput::Vector(s_vec.into_vector_value()),
                         using: Some(VectorTarget {
                             name: s_vec_name.to_string(),
                             kind: Some(VectorKind::Sparse),
@@ -1004,11 +1046,26 @@ fn check_image_target(target: EmbedTarget) -> Result<(), QqlError> {
     Ok(())
 }
 
+/// `USING <field> AS TEXT` only takes a `TEXT '…'` query input.
+fn text_target_input_error() -> QqlError {
+    QqlError::execution(
+        "QQL-VECTOR-KIND",
+        "USING <field> AS TEXT (native text query) accepts only a TEXT '…' input",
+        None,
+    )
+}
+
 fn apply_input(
     input: &mut QueryInput,
     target: EmbedTarget,
     cursor: &mut ApplyCursor<'_>,
 ) -> Result<(), QqlError> {
+    if target.kind == VectorKind::Text {
+        return match input {
+            QueryInput::Text { .. } => Ok(()),
+            _ => Err(text_target_input_error()),
+        };
+    }
     match input {
         QueryInput::Image { .. } => {
             check_image_target(target)?;
@@ -1026,10 +1083,7 @@ fn apply_input(
         QueryInput::Text { .. } => {
             if target.kind == VectorKind::Sparse {
                 let s_vec = cursor.next_sparse("")?;
-                *input = QueryInput::Vector(VectorValue::Sparse {
-                    indices: s_vec.indices,
-                    values: s_vec.values,
-                });
+                *input = QueryInput::Vector(s_vec.into_vector_value());
                 return Ok(());
             }
             if target.multi {
@@ -1087,6 +1141,11 @@ mod tests {
 
     #[async_trait::async_trait]
     impl Embedder for BatchCountingEmbedder {
+        // Host with its own sparse backend: no server-side delegation.
+        fn server_side_sparse_model(&self, _model: &str) -> Option<String> {
+            None
+        }
+
         async fn embed_dense(&self, _text: &str, _model: &str) -> Result<Vec<f32>, QqlError> {
             self.singles.lock().unwrap().push("dense");
             Ok(vec![0.0])

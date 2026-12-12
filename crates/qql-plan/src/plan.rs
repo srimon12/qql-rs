@@ -951,6 +951,8 @@ fn batch_shared_read_opts(
         ("quantization", params.quantization.is_some()),
         ("rrf_k", params.rrf_k.is_some()),
         ("rrf_weights", params.rrf_weights.is_some()),
+        ("bm25_k", params.bm25_k.is_some()),
+        ("bm25_b", params.bm25_b.is_some()),
         ("idf", params.idf.is_some()),
     ];
     if let Some((name, _)) = present.iter().find(|(_, is_some)| *is_some) {

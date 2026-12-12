@@ -129,6 +129,10 @@ fn edge_vector_params(
         size,
         distance,
         on_disk: resolve_on_disk(params.on_disk, params.memory),
+        // qdrant-edge 0.9 `memory`: left unset so the plan tier keeps mapping
+        // through `on_disk` exactly as on 0.8 (engine default: `cached`,
+        // `cold` when `on_disk = true`). Native tier mapping is a follow-up.
+        memory: None,
         multivector_config,
         datatype: params.datatype.map(edge_datatype),
         quantization_config,
@@ -173,6 +177,7 @@ fn edge_sparse_vector_params(
             index.and_then(|index| index.on_disk),
             index.and_then(|index| index.memory),
         ),
+        memory: None,
         modifier: Some(match params.modifier {
             qql_plan::SparseModifier::Idf => qdrant_edge::Modifier::Idf,
             qql_plan::SparseModifier::None => qdrant_edge::Modifier::None,

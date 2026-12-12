@@ -246,6 +246,15 @@ pub(crate) fn to_query_variant(
 
     let variant = match qv {
         QueryVariant::Nearest(nq) => Variant::Nearest(to_vector_input(&nq.nearest)?),
+        QueryVariant::Text(text) => Variant::Text(qdrant::TextQuery {
+            query: text.query.clone(),
+            scoring: text.bm25.map(|bm25| {
+                qdrant::text_query::Scoring::Bm25(qdrant::Bm25Params {
+                    k: bm25.k.map(|k| k as f32),
+                    b: bm25.b.map(|b| b as f32),
+                })
+            }),
+        }),
         QueryVariant::Recommend { recommend } => Variant::Recommend(qdrant::RecommendInput {
             positive: recommend
                 .positive
@@ -529,6 +538,7 @@ pub(crate) fn to_search_params(
 ) -> qdrant::SearchParams {
     use qql_plan::types::IdfSearchParams;
     qdrant::SearchParams {
+        max_sparse_dims: None,
         hnsw_ef: params.hnsw_ef,
         exact: params.exact,
         indexed_only: params.indexed_only,

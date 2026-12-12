@@ -26,6 +26,26 @@ pub fn lower_query_expr(expr: &QueryExpr) -> Result<QueryVariant, QqlError> {
     Ok(match expr {
         QueryExpr::Nearest {
             input, using, mmr, ..
+        } if using.as_ref().and_then(|t| t.kind) == Some(qql_core::ast::VectorKind::Text) => {
+            if mmr.is_some() {
+                return Err(crate::validate::query_kind_error(
+                    "MMR is not supported with a native text query (AS TEXT)",
+                ));
+            }
+            match input {
+                QueryInput::Text { text, .. } => QueryVariant::Text(TextQuery {
+                    query: text.clone(),
+                    bm25: None,
+                }),
+                _ => {
+                    return Err(crate::validate::query_kind_error(
+                        "USING <field> AS TEXT accepts only a TEXT '…' query input",
+                    ));
+                }
+            }
+        }
+        QueryExpr::Nearest {
+            input, using, mmr, ..
         } => {
             let mut nearest = lower_query_input(input);
             if let PlanQueryInput::Document { model, .. } = &mut nearest
@@ -1139,6 +1159,56 @@ mod tests {
         .unwrap())
         .unwrap_err();
         assert_eq!(err.code, "QQL-PLAN-PREFETCH-PARAMS", "{err:?}");
+    }
+
+    #[test]
+    fn native_text_query_lowers_to_rest_text_query() {
+        let json = parse_route("QUERY TEXT 'vector db' FROM docs USING body AS TEXT LIMIT 5;");
+        assert_eq!(json["query"], serde_json::json!({"text": "vector db"}));
+        assert_eq!(json["using"], "body");
+        assert!(json.get("params").is_none_or(|p| p.get("bm25_k").is_none()));
+
+        let json = parse_route(
+            "QUERY TEXT 'vector db' FROM docs USING body AS TEXT PARAMS (bm25_k = 1.5, bm25_b = 0.5) LIMIT 5;",
+        );
+        assert_eq!(
+            json["query"],
+            serde_json::json!({"text": {"query": "vector db", "scoring": {"bm25": {"k": 1.5, "b": 0.5}}}})
+        );
+
+        let json = parse_route(
+            "QUERY FUSION RRF FROM docs PREFETCH (QUERY TEXT 'q' USING body AS TEXT PARAMS (bm25_b = 0.25) LIMIT 20) LIMIT 5;",
+        );
+        assert_eq!(
+            json["prefetch"][0]["query"],
+            serde_json::json!({"text": {"query": "q", "scoring": {"bm25": {"b": 0.25}}}})
+        );
+        assert_eq!(json["prefetch"][0]["using"], "body");
+    }
+
+    #[test]
+    fn native_text_query_rejects_misuse() {
+        for (source, code) in [
+            (
+                "QUERY TEXT 'x' MODEL 'e5' FROM docs USING dense PARAMS (bm25_k = 1.2) LIMIT 5;",
+                "QQL-VALIDATION-SEARCH-PARAM",
+            ),
+            (
+                "QUERY TEXT 'x' MODEL 'e5' FROM docs USING body AS TEXT LIMIT 5;",
+                "QQL-PLAN-VECTOR-KIND",
+            ),
+            (
+                "QUERY [0.1, 0.2] FROM docs USING body AS TEXT LIMIT 5;",
+                "QQL-PLAN-VECTOR-KIND",
+            ),
+            (
+                "QUERY RECOMMEND POSITIVE (1, 2) FROM docs USING body AS TEXT LIMIT 5;",
+                "QQL-PLAN-VECTOR-KIND",
+            ),
+        ] {
+            let err = plan(&Parser::parse(source).unwrap()).unwrap_err();
+            assert_eq!(err.code, code, "{source}: {err:?}");
+        }
     }
 
     #[test]

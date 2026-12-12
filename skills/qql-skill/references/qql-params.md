@@ -153,6 +153,7 @@ Key decisions:
 - `hnsw_ef` sizes the HNSW candidate list. `exact = true` forces brute force. `indexed_only = true` restricts to indexed points.
 - `acorn = true` enables filter-aware search. `max_selectivity` in `(0, 1]` requires `acorn = true`. Supported on remote Qdrant and edge 0.8 plus.
 - `quantization` overrides per query with `ignore`, `rescore`, `oversampling`.
+- `bm25_k` (`>= 0`) and `bm25_b` (`0..1`) tune a native text query (`USING <field> AS TEXT`) and are rejected on any other query with `QQL-VALIDATION-SEARCH-PARAM`.
 - `rrf_k` and `rrf_weights` tune fusion. They live in `PARAMS`, never in `WITH (...)`.
 - `timeout` and `consistency` are request-level. REST lowers to query string. gRPC lowers to fields. Edge rejects both with `QQL-EDGE-UNSUPPORTED-TIMEOUT` and `QQL-EDGE-UNSUPPORTED-CONSISTENCY`. Client HTTP timeouts are a separate layer.
 - `consistency` accepts `majority`, `quorum`, `all`, or a replica count.

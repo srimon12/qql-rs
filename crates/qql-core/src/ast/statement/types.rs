@@ -387,8 +387,12 @@ pub enum PointVectors {
 pub enum VectorKind {
     /// Single dense embedding.
     Dense,
-    /// Sparse (e.g. BM25) embedding.
+    /// Sparse embedding (SPLADE, server-side / edge `qdrant/bm25`, …).
     Sparse,
+    /// Payload field with a full-text index (`USING <field> AS TEXT`):
+    /// native Qdrant `TextQuery` (BM25 when the index has
+    /// `scoring = 'bm25'`). Not a vector; nothing is embedded.
+    Text,
 }
 
 /// `USING <name> [AS <kind>]` resolution target.

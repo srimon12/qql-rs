@@ -314,8 +314,8 @@ fn grpc_usage_json_matches_rest_shape() {
     // A populated proto Usage converts to the REST shape the executor parses.
     let usage = crate::qdrant_grpc::qdrant::Usage {
         hardware: Some(crate::qdrant_grpc::qdrant::HardwareUsage {
-            cpu: 11,
-            vector_io_read: 2,
+            cpu: Some(11),
+            vector_io_read: Some(2),
             ..Default::default()
         }),
         inference: Some(crate::qdrant_grpc::qdrant::InferenceUsage {

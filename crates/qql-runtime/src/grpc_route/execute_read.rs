@@ -173,6 +173,7 @@ pub async fn execute_query_batch_grpc(
     let query_points = query_points?;
 
     let grpc_req = qdrant::QueryBatchPoints {
+        on_error: None,
         collection_name: collection.to_string(),
         query_points,
         read_consistency: consistency.as_ref().map(to_read_consistency),

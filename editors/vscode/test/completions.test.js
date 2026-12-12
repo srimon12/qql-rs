@@ -16,9 +16,9 @@ const root = path.join(__dirname, "..");
 const completions = fs.readFileSync(path.join(root, "src", "providers", "completions.ts"), "utf8");
 const keywords = fs.readFileSync(path.join(root, "src", "keywords.generated.ts"), "utf8");
 
-test("snippet count matches the documented claim (README: 44)", () => {
+test("snippet count matches the documented claim (README: 46)", () => {
   const labels = [...completions.matchAll(/^\s*label: "([^"]+)",$/gm)].map((m) => m[1]);
-  assert.strictEqual(labels.length, 44, "expected exactly 44 snippets");
+  assert.strictEqual(labels.length, 46, "expected exactly 46 snippets");
   assert.strictEqual(new Set(labels).size, labels.length, "snippet labels must be unique");
 });
 
@@ -57,8 +57,8 @@ test("snippet insertText values are well-formed", () => {
   const detailCount = (snippetBlock.match(/\bdetail:/g) || []).length;
   // One declaration belongs to the QqlSnippet interface; every concrete
   // snippet contributes exactly one additional property.
-  assert.strictEqual(insertTextCount, 45, "every snippet must have insertText");
-  assert.strictEqual(detailCount, 45, "every snippet must have a detail");
+  assert.strictEqual(insertTextCount, 47, "every snippet must have insertText");
+  assert.strictEqual(detailCount, 47, "every snippet must have a detail");
 });
 
 test("1.7 statement starters and follow-ups are registered", () => {
@@ -104,14 +104,14 @@ test("1.7 snippets exist in completions", () => {
 });
 
 test("every snippets/qql.json body matches a providers/completions.ts value", () => {
-  // snippets/qql.json is a curated subset of the 44 provider snippets (native
+  // snippets/qql.json is a curated subset of the 46 provider snippets (native
   // editor snippets vs. completion items). The bodies must still be exact
   // copies — never drifted edits. Evaluates the template-literal insertTexts
   // with a single-pass unescape so `\\` sequences can't double-convert.
   const values = new Set(
     [...completions.matchAll(/insertText: `([^`]*)`,/g)].map((m) => unescapeTemplate(m[1]))
   );
-  assert.ok(values.size >= 44, `expected 44 snippet values, got ${values.size}`);
+  assert.ok(values.size >= 46, `expected 46 snippet values, got ${values.size}`);
   const snippets = JSON.parse(fs.readFileSync(path.join(root, "snippets", "qql.json"), "utf8"));
   for (const [name, snippet] of Object.entries(snippets)) {
     const body = snippet.body.join("\n");
@@ -168,6 +168,20 @@ test("snippets/qql.json mirrors the 1.7 additions", () => {
   assert.match(allBodies, /SHARD \$\{6:101\}/, "numeric SHARD snippet missing");
   assert.match(allBodies, /qql-params/, "params-header snippet missing");
   assert.match(allBodies, /WAIT \$\{/, "WAIT snippet missing");
+});
+
+test("native BM25 snippets document the 1.9 syntax", () => {
+  const snippets = JSON.parse(fs.readFileSync(path.join(root, "snippets", "qql.json"), "utf8"));
+  const query = snippets["Native BM25 text query"].body.join("\n");
+  assert.match(query, /USING \$\{3:body\} AS TEXT/, "AS TEXT query snippet missing");
+  assert.match(
+    query,
+    /PARAMS \(bm25_k = \$\{4:1\.2\}, bm25_b = \$\{5:0\.75\}\)/,
+    "bm25 PARAMS missing"
+  );
+  const index = snippets["Text index with BM25 scoring"].body.join("\n");
+  assert.match(index, /TYPE text/, "text index snippet missing");
+  assert.match(index, /scoring = 'bm25'/, "bm25 scoring snippet missing");
 });
 
 test("qql.params setting is contributed", () => {

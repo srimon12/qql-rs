@@ -104,6 +104,8 @@ CREATE INDEX ON COLLECTION docs FOR body TYPE text WITH (stopwords = 'english');
 
 CREATE INDEX ON COLLECTION docs FOR body TYPE text WITH (stopwords = {languages: ['english'], custom: ['foo']});
 
+CREATE INDEX ON COLLECTION docs FOR body TYPE text WITH (tokenizer = 'code', scoring = 'bm25');
+
 DROP INDEX ON COLLECTION docs FOR title;
 ```
 
@@ -112,6 +114,7 @@ Key decisions:
 - Tenant fields use `is_tenant = true` for Qdrant-native tenant optimization.
 - Keyword prefix search needs `prefix = true` at index time plus `MATCH PREFIX` at query time.
 - Text stopwords accept a bare language string, a list, or a set with `languages` plus `custom`. Unknown languages fail at plan. Unknown set keys fail at parse.
+- `scoring = 'bm25'` on a `TYPE text` index enables native BM25 for `QUERY TEXT '…' USING <field> AS TEXT` (Qdrant 1.20+ / `qdrant-edge` 0.9.0+). `scoring` accepts only `'bm25'`; `tokenizer` accepts `'word'`, `'whitespace'`, `'prefix'`, `'multilingual'`, or `'code'`. Other values fail with `QQL-PLAN-INDEX-OPTION`. BM25 `k`/`b` are not index options; set them per query with `PARAMS (bm25_k, bm25_b)`.
 - Supported index types follow Qdrant payload indexing. Keyword, integer, float, bool, text, geo, datetime, and uuid cover the matrix.
 
 ## Shard key lifecycle

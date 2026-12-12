@@ -60,7 +60,7 @@ impl<'a> AstLowerer<'a> {
         };
 
         // USING HYBRID [DENSE n] [SPARSE n] [FUSION …]  — expands to QueryExpr::Hybrid
-        // USING <name> [AS DENSE|SPARSE|MULTI]         — single named-vector target
+        // USING <name> [AS DENSE|SPARSE|MULTI|TEXT]    — single named-vector / text-field target
         let using = if self.peek()?.kind == TokenKind::Using {
             self.advance()?;
             if self.peek()?.kind == TokenKind::Hybrid {
@@ -80,6 +80,11 @@ impl<'a> AstLowerer<'a> {
                             self.advance()?;
                             (Some(VectorKind::Sparse), false)
                         }
+                        // Payload full-text index target (native TextQuery).
+                        TokenKind::Text => {
+                            self.advance()?;
+                            (Some(VectorKind::Text), false)
+                        }
                         // Slight additive form: AS MULTI | AS MULTIVECTOR → dense multivector.
                         // Matched as bare words so we avoid a new reserved keyword.
                         _ if ascii_equal(self.peek()?.text, "MULTI")
@@ -91,7 +96,7 @@ impl<'a> AstLowerer<'a> {
                         _ => {
                             return Err(QqlError::parse(
                                 "QQL-PARSE-VECTOR-KIND",
-                                "USING <vector> AS requires DENSE, SPARSE, or MULTI",
+                                "USING <target> AS requires DENSE, SPARSE, MULTI, or TEXT",
                                 self.peek()?.span,
                             ));
                         }

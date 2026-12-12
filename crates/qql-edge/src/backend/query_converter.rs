@@ -212,6 +212,25 @@ fn convert_prefetch(request: &PrefetchRequest) -> Result<Prefetch, QqlError> {
 
 fn convert_query(query: &QueryVariant, using: Option<&str>) -> Result<ScoringQuery, QqlError> {
     match query {
+        // Native BM25 over a payload text index (`USING <field> AS TEXT`).
+        QueryVariant::Text(text) => {
+            let field_name = using
+                .filter(|name| !name.is_empty())
+                .ok_or_else(|| edge_error("text query requires USING <field> AS TEXT"))?;
+            let field: qdrant_edge::JsonPath = field_name
+                .parse()
+                .map_err(|_| edge_error(format!("invalid text field '{field_name}'")))?;
+            let mut builder = qdrant_edge::TextQueryBuilder::new(field, text.query.clone());
+            if let Some(bm25) = text.bm25 {
+                builder = builder.scoring(qdrant_edge::TextQueryScoring::Bm25(
+                    qdrant_edge::Bm25Params {
+                        k: bm25.k.map(|k| k as f32),
+                        b: bm25.b.map(|b| b as f32),
+                    },
+                ));
+            }
+            Ok(builder.build())
+        }
         QueryVariant::Nearest(nearest) => {
             let vector = plan_input_to_vector_internal(&nearest.nearest)?;
             if let Some(mmr) = &nearest.mmr {
@@ -402,6 +421,16 @@ fn plan_input_to_vector_internal(input: &PlanQueryInput) -> Result<VectorInterna
         PlanQueryInput::Point(_) => {
             Err(crate::backend::unsupported::EdgeUnsupported::PointReferenceQuery.error())
         }
+        // Sparse `qdrant/bm25` query legs delegated by hosts whose embedder
+        // leaves them as server-side Documents: evaluate with EdgeBm25 (query role).
+        PlanQueryInput::Document {
+            text,
+            model,
+            options,
+        } if super::bm25_document::is_edge_bm25_document(model.as_deref()) => {
+            let sparse = super::bm25_document::bm25_query_vector(text, options.as_ref())?;
+            plan_input_to_vector_internal(&PlanQueryInput::Vector(sparse))
+        }
         PlanQueryInput::Document { .. } => Err(edge_error(
             "text input reached edge execution without client-side embedding",
         )),
@@ -413,6 +442,14 @@ fn plan_input_to_vector_internal(input: &PlanQueryInput) -> Result<VectorInterna
         PlanQueryInput::Object { .. } => Err(edge_error(
             "object input reached edge execution without client-side embedding",
         )),
+        PlanQueryInput::Vector(PlanVectorValue::Document {
+            text,
+            model,
+            options,
+        }) if super::bm25_document::is_edge_bm25_document(model.as_deref()) => {
+            let sparse = super::bm25_document::bm25_query_vector(text, options.as_ref())?;
+            plan_input_to_vector_internal(&PlanQueryInput::Vector(sparse))
+        }
         PlanQueryInput::Vector(
             PlanVectorValue::Document { .. }
             | PlanVectorValue::Image { .. }

@@ -17,10 +17,19 @@ pub(crate) struct RrfParams {
     pub(crate) weights: Option<Vec<f64>>,
 }
 
+/// BM25 overrides carried by a `{"text": …}` query (`None` = index defaults).
+#[derive(Default)]
+pub(crate) struct TextScoring {
+    pub(crate) k: Option<f64>,
+    pub(crate) b: Option<f64>,
+}
+
 /// The decoded query interface union member plus carried RRF parameters.
 pub(crate) struct Interface {
     pub(crate) expression: QueryExpr,
     pub(crate) rrf: Option<RrfParams>,
+    /// `Some` for a native `{"text": …}` query: `using` is a text field.
+    pub(crate) text: Option<TextScoring>,
 }
 
 /// Decode a `QueryInterface` value (`Query` union or bare `VectorInput`).
@@ -39,6 +48,7 @@ pub(crate) fn query_interface(
                 mmr: None,
             },
             rrf: None,
+            text: None,
         });
     };
 
@@ -51,11 +61,15 @@ pub(crate) fn query_interface(
         "sample",
         "fusion",
         "rrf",
+        "text",
         "formula",
         "relevance_feedback",
     ]
     .into_iter()
     .filter(|key| obj.contains_key(*key))
+    // `{"text": …, "model": …}` is a Document VectorInput, not a TextQuery
+    // (Document requires `model`; TextQuery is exactly `{"text": …}`).
+    .filter(|key| *key != "text" || !obj.contains_key("model"))
     .collect();
     if known.len() > 1 {
         return Err(invalid(
@@ -73,6 +87,7 @@ pub(crate) fn query_interface(
                 mmr: None,
             },
             rrf: None,
+            text: None,
         });
     };
 
@@ -86,6 +101,19 @@ pub(crate) fn query_interface(
         "fusion" => fusion(obj, path)?,
         "formula" => formula_query(obj, path)?,
         "relevance_feedback" => relevance_feedback(obj, path)?,
+        "text" => {
+            let (input, scoring) = text_query(obj, path)?;
+            return Ok(Interface {
+                expression: QueryExpr::Nearest {
+                    input,
+                    using: None,
+                    prefetch: Vec::new(),
+                    mmr: None,
+                },
+                rrf: None,
+                text: Some(scoring),
+            });
+        }
         "rrf" => {
             let rrf = rrf_params(obj, path)?;
             return Ok(Interface {
@@ -94,6 +122,7 @@ pub(crate) fn query_interface(
                     prefetch: Vec::new(),
                 },
                 rrf: Some(rrf),
+                text: None,
             });
         }
         // Drift guard: `kind` comes from the fixed `known` key table above,
@@ -109,7 +138,46 @@ pub(crate) fn query_interface(
     Ok(Interface {
         expression,
         rrf: None,
+        text: None,
     })
+}
+
+/// Decode `{"text": "q"}` or
+/// `{"text": {"query": "q", "scoring": {"bm25": {"k", "b"}}}}` (Qdrant 1.20 TextQuery).
+fn text_query(obj: &json::Obj, path: &str) -> Result<(QueryInput, TextScoring), ConvertError> {
+    json::reject_unknown(obj, path, &["text"])?;
+    let text_path = child(path, "text");
+    let value = json::required(obj, "text", path)?;
+    let text_input = |query: &str| QueryInput::Text {
+        text: query.to_string(),
+        model: None,
+        text_param: None,
+        options: Vec::new(),
+    };
+    if let Value::String(query) = value {
+        return Ok((text_input(query), TextScoring::default()));
+    }
+    let input = json::object(value, &text_path)?;
+    json::reject_unknown(input, &text_path, &["query", "scoring"])?;
+    let query = json::string_at(
+        json::required(input, "query", &text_path)?,
+        &child(&text_path, "query"),
+    )?;
+    let mut scoring = TextScoring::default();
+    if let Some(value) = input.get("scoring").filter(|v| !v.is_null()) {
+        let scoring_path = child(&text_path, "scoring");
+        let scoring_obj = json::object(value, &scoring_path)?;
+        json::reject_unknown(scoring_obj, &scoring_path, &["bm25"])?;
+        let bm25_path = child(&scoring_path, "bm25");
+        let bm25 = json::object(
+            json::required(scoring_obj, "bm25", &scoring_path)?,
+            &bm25_path,
+        )?;
+        json::reject_unknown(bm25, &bm25_path, &["k", "b"])?;
+        scoring.k = json::opt_f64(bm25, "k", &bm25_path)?;
+        scoring.b = json::opt_f64(bm25, "b", &bm25_path)?;
+    }
+    Ok((text_input(query), scoring))
 }
 
 /// Decode `{"nearest": VectorInput, "mmr": …}`.
