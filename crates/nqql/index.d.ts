@@ -49,7 +49,33 @@ export interface ExecResponse {
   data: unknown | null;
   /** Server telemetry when the backend reported it; absent otherwise. */
   telemetry?: ServerTelemetry | null;
+  /**
+   * Typed per-query failure of a `BATCH { … } PARAMS (on_error = 'fail_query')`
+   * member (Qdrant 1.20.3). Present only on a failed member, which reports
+   * `ok: false`, `data: null`, and
+   * `message: "QQL-BATCH-QUERY-ERROR [<code>]: <message>"`; absent otherwise.
+   */
+  batch_error?: QueryBatchError | null;
 }
+
+/**
+ * Error of a single failed query in a batch (Qdrant 1.20.3 `QueryBatchError`).
+ * `point_id` is the missing point when `code` is `"point_not_found"` and is
+ * omitted otherwise. Integers above 2^53 − 1 arrive as `bigint`, like other
+ * point IDs in this SDK.
+ */
+export interface QueryBatchError {
+  code: QueryBatchErrorCode;
+  message: string;
+  point_id?: number | string | bigint;
+}
+
+/** Category of a single failed query in a batch. */
+export type QueryBatchErrorCode =
+  | "point_not_found"
+  | "not_found"
+  | "bad_request"
+  | "other";
 
 export interface HardwareUsage {
   cpu: number;

@@ -1,4 +1,15 @@
-from typing import Any, AsyncIterator, Dict, Iterator, List, Optional, Tuple, Union
+from typing import (
+    Any,
+    AsyncIterator,
+    Dict,
+    Iterator,
+    List,
+    Literal,
+    Optional,
+    Tuple,
+    TypedDict,
+    Union,
+)
 
 __version__: str
 
@@ -52,15 +63,59 @@ class ScoredPoint:
     def without_payload(self) -> "ScoredPoint": ...
     def __repr__(self) -> str: ...
 
+# ── Execution results ────────────────────────────────────────────
+
+#: Category of a single failed query in a batch (Qdrant 1.20.3).
+QueryBatchErrorCode = Literal["point_not_found", "not_found", "bad_request", "other"]
+
+
+class _QueryBatchErrorRequired(TypedDict):
+    code: QueryBatchErrorCode
+    message: str
+
+
+class QueryBatchError(_QueryBatchErrorRequired, total=False):
+    """Error of a single failed query in a batch.
+
+    `point_id` is the missing point when `code` is `"point_not_found"` and is
+    absent otherwise.
+    """
+
+    point_id: Union[int, str]
+
+
+class _ExecResponseRequired(TypedDict):
+    ok: bool
+    operation: str
+    message: str
+    data: Any
+
+
+class ExecResponse(_ExecResponseRequired, total=False):
+    """One serialized statement result (an item of `ExecutionReport.results`).
+
+    `telemetry` is present only when the backend reported it. `batch_error` is
+    present only on a failed `BATCH { … } PARAMS (on_error = 'fail_query')`
+    member, which reports `ok=False`, `data=None`, and
+    `message="QQL-BATCH-QUERY-ERROR [<code>]: <message>"`.
+    """
+
+    telemetry: Dict[str, Any]
+    batch_error: QueryBatchError
+
+
 class ExecutionReport:
     """Native typed report returned by Client.execute()."""
 
     @classmethod
-    def from_results(cls, results: List[Dict[str, Any]]) -> "ExecutionReport": ...
+    def from_results(cls, results: List[Dict[str, Any]]) -> "ExecutionReport":
+        """Build an offline report from result specs; a spec may carry
+        `batch_error` (`{code, message, point_id?}`), which is kept as given."""
+        ...
     @property
     def ok(self) -> bool: ...
     @property
-    def results(self) -> List[Dict[str, Any]]: ...
+    def results(self) -> List[ExecResponse]: ...
     @property
     def succeeded(self) -> int: ...
     @property
