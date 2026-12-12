@@ -421,6 +421,16 @@ fn plan_input_to_vector_internal(input: &PlanQueryInput) -> Result<VectorInterna
         PlanQueryInput::Point(_) => {
             Err(crate::backend::unsupported::EdgeUnsupported::PointReferenceQuery.error())
         }
+        // Sparse `qdrant/bm25` query legs delegated by hosts whose embedder
+        // leaves them as server-side Documents: evaluate with EdgeBm25 (query role).
+        PlanQueryInput::Document {
+            text,
+            model,
+            options,
+        } if super::bm25_document::is_edge_bm25_document(model.as_deref()) => {
+            let sparse = super::bm25_document::bm25_query_vector(text, options.as_ref())?;
+            plan_input_to_vector_internal(&PlanQueryInput::Vector(sparse))
+        }
         PlanQueryInput::Document { .. } => Err(edge_error(
             "text input reached edge execution without client-side embedding",
         )),
@@ -432,6 +442,14 @@ fn plan_input_to_vector_internal(input: &PlanQueryInput) -> Result<VectorInterna
         PlanQueryInput::Object { .. } => Err(edge_error(
             "object input reached edge execution without client-side embedding",
         )),
+        PlanQueryInput::Vector(PlanVectorValue::Document {
+            text,
+            model,
+            options,
+        }) if super::bm25_document::is_edge_bm25_document(model.as_deref()) => {
+            let sparse = super::bm25_document::bm25_query_vector(text, options.as_ref())?;
+            plan_input_to_vector_internal(&PlanQueryInput::Vector(sparse))
+        }
         PlanQueryInput::Vector(
             PlanVectorValue::Document { .. }
             | PlanVectorValue::Image { .. }

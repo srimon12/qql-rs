@@ -20,6 +20,7 @@
 // until native memory mapping lands in the 1.20.3 DDL follow-up.
 #![allow(deprecated)]
 
+pub(crate) mod bm25_document;
 pub mod config_builder;
 pub mod conversions;
 pub mod error_map;
