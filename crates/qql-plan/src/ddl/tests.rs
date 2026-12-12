@@ -83,6 +83,35 @@ fn create_index() {
 }
 
 #[test]
+fn create_text_index_with_bm25_scoring_and_code_tokenizer() {
+    let stmt = parse_stmt(
+        "CREATE INDEX ON COLLECTION repo FOR source TYPE text WITH (tokenizer = 'code', scoring = 'bm25');",
+    );
+    let Stmt::CreateIndex(ref ci) = stmt else {
+        panic!()
+    };
+    let req = lower_create_index(ci).unwrap();
+    let rest = serde_json::to_value(create_index_rest_body(&req)).unwrap();
+    assert_eq!(rest["field_schema"]["type"], "text");
+    assert_eq!(rest["field_schema"]["tokenizer"], "code");
+    assert_eq!(
+        rest["field_schema"]["scoring"],
+        serde_json::json!({"type": "bm25"})
+    );
+
+    let stmt = parse_stmt(
+        "CREATE INDEX ON COLLECTION repo FOR source TYPE text WITH (scoring = 'tfidf');",
+    );
+    let Stmt::CreateIndex(ref ci) = stmt else {
+        panic!()
+    };
+    assert_eq!(
+        lower_create_index(ci).unwrap_err().code,
+        "QQL-PLAN-INDEX-OPTION"
+    );
+}
+
+#[test]
 fn create_index_without_options_uses_type_string() {
     let stmt = parse_stmt("CREATE INDEX ON COLLECTION docs FOR tag TYPE keyword;");
     let Stmt::CreateIndex(ref ci) = stmt else {

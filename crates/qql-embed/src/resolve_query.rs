@@ -371,6 +371,13 @@ fn collect_input_jobs(
     default_model: &str,
     jobs: &mut Vec<QueryJob>,
 ) -> Result<(), QqlError> {
+    if target.kind == VectorKind::Text {
+        // Native TextQuery: the text goes to Qdrant as-is; nothing to embed.
+        return match input {
+            QueryInput::Text { .. } => Ok(()),
+            _ => Err(text_target_input_error()),
+        };
+    }
     match input {
         QueryInput::Text {
             text,
@@ -1039,11 +1046,26 @@ fn check_image_target(target: EmbedTarget) -> Result<(), QqlError> {
     Ok(())
 }
 
+/// `USING <field> AS TEXT` only takes a `TEXT '…'` query input.
+fn text_target_input_error() -> QqlError {
+    QqlError::execution(
+        "QQL-VECTOR-KIND",
+        "USING <field> AS TEXT (native text query) accepts only a TEXT '…' input",
+        None,
+    )
+}
+
 fn apply_input(
     input: &mut QueryInput,
     target: EmbedTarget,
     cursor: &mut ApplyCursor<'_>,
 ) -> Result<(), QqlError> {
+    if target.kind == VectorKind::Text {
+        return match input {
+            QueryInput::Text { .. } => Ok(()),
+            _ => Err(text_target_input_error()),
+        };
+    }
     match input {
         QueryInput::Image { .. } => {
             check_image_target(target)?;

@@ -354,6 +354,7 @@ pub(crate) fn render_vector_target(target: &VectorTarget) -> String {
         out.push_str(match kind {
             VectorKind::Dense => " AS DENSE",
             VectorKind::Sparse => " AS SPARSE",
+            VectorKind::Text => " AS TEXT",
         });
     }
     out
@@ -393,6 +394,12 @@ pub(crate) fn render_search_params(params: &SearchParams) -> String {
     }
     if let Some(value) = params.rrf_k {
         parts.push(format!("rrf_k = {}", value));
+    }
+    if let Some(value) = params.bm25_k {
+        parts.push(format!("bm25_k = {}", render_f64(value)));
+    }
+    if let Some(value) = params.bm25_b {
+        parts.push(format!("bm25_b = {}", render_f64(value)));
     }
     if let Some(values) = &params.rrf_weights {
         parts.push(format!(

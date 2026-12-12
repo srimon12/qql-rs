@@ -459,7 +459,7 @@ pub fn validate_index_options(options: &[(String, Value)], span: Span) -> Result
                     ));
                 }
             }
-            "tokenizer" | "stemmer" => {
+            "tokenizer" | "stemmer" | "scoring" => {
                 if !matches!(v, Value::Str(_)) {
                     return Err(validation_err(
                         alloc::format!("{} must be a string", k),

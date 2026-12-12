@@ -1,0 +1,314 @@
+{
+  "schema": "qql.ast/v1",
+  "statements": [
+    {
+      "CreateIndex": {
+        "collection": "docs",
+        "field": "body",
+        "field_type": "text",
+        "options": [
+          [
+            "tokenizer",
+            {
+              "Str": "word"
+            }
+          ],
+          [
+            "scoring",
+            {
+              "Str": "bm25"
+            }
+          ]
+        ],
+        "wait": null
+      }
+    },
+    {
+      "CreateIndex": {
+        "collection": "repo",
+        "field": "source",
+        "field_type": "text",
+        "options": [
+          [
+            "tokenizer",
+            {
+              "Str": "code"
+            }
+          ],
+          [
+            "scoring",
+            {
+              "Str": "bm25"
+            }
+          ],
+          [
+            "lowercase",
+            {
+              "Bool": true
+            }
+          ]
+        ],
+        "wait": null
+      }
+    },
+    {
+      "Query": {
+        "collection": {
+          "Explicit": "docs"
+        },
+        "ctes": [],
+        "expression": {
+          "Nearest": {
+            "input": {
+              "Text": {
+                "model": null,
+                "text": "vector database"
+              }
+            },
+            "mmr": null,
+            "prefetch": [],
+            "using": {
+              "kind": "Text",
+              "multi": false,
+              "name": "body"
+            }
+          }
+        },
+        "filter": null,
+        "group": null,
+        "output": {
+          "payload": null,
+          "vectors": null
+        },
+        "page": {
+          "limit": 10,
+          "offset": null
+        },
+        "params": null,
+        "score_threshold": null,
+        "shard_key": null
+      }
+    },
+    {
+      "Query": {
+        "collection": {
+          "Explicit": "docs"
+        },
+        "ctes": [],
+        "expression": {
+          "Nearest": {
+            "input": {
+              "Text": {
+                "model": null,
+                "text": "vector database"
+              }
+            },
+            "mmr": null,
+            "prefetch": [],
+            "using": {
+              "kind": "Text",
+              "multi": false,
+              "name": "body"
+            }
+          }
+        },
+        "filter": {
+          "Compare": {
+            "field": "lang",
+            "op": "Eq",
+            "value": {
+              "Str": "en"
+            }
+          }
+        },
+        "group": null,
+        "output": {
+          "payload": null,
+          "vectors": null
+        },
+        "page": {
+          "limit": 10,
+          "offset": null
+        },
+        "params": {
+          "acorn": null,
+          "bm25_b": 0.5,
+          "bm25_k": 1.5,
+          "consistency": null,
+          "exact": null,
+          "hnsw_ef": null,
+          "idf": null,
+          "indexed_only": null,
+          "max_selectivity": null,
+          "quantization": null,
+          "rrf_k": null,
+          "rrf_weights": null,
+          "timeout": null
+        },
+        "score_threshold": null,
+        "shard_key": null
+      }
+    },
+    {
+      "Query": {
+        "collection": {
+          "Explicit": "docs"
+        },
+        "ctes": [],
+        "expression": {
+          "Fusion": {
+            "method": "Rrf",
+            "prefetch": [
+              {
+                "filter": null,
+                "lookup": null,
+                "score_threshold": null,
+                "source": {
+                  "Query": {
+                    "collection": "Inherited",
+                    "ctes": [],
+                    "expression": {
+                      "Nearest": {
+                        "input": {
+                          "Text": {
+                            "model": null,
+                            "text": "vector database"
+                          }
+                        },
+                        "mmr": null,
+                        "prefetch": [],
+                        "using": {
+                          "kind": "Dense",
+                          "multi": false,
+                          "name": "dense"
+                        }
+                      }
+                    },
+                    "filter": null,
+                    "group": null,
+                    "output": {
+                      "payload": null,
+                      "vectors": null
+                    },
+                    "page": {
+                      "limit": 50,
+                      "offset": null
+                    },
+                    "params": null,
+                    "score_threshold": null,
+                    "shard_key": null
+                  }
+                }
+              },
+              {
+                "filter": null,
+                "lookup": null,
+                "score_threshold": null,
+                "source": {
+                  "Query": {
+                    "collection": "Inherited",
+                    "ctes": [],
+                    "expression": {
+                      "Nearest": {
+                        "input": {
+                          "Text": {
+                            "model": null,
+                            "text": "vector database"
+                          }
+                        },
+                        "mmr": null,
+                        "prefetch": [],
+                        "using": {
+                          "kind": "Text",
+                          "multi": false,
+                          "name": "body"
+                        }
+                      }
+                    },
+                    "filter": null,
+                    "group": null,
+                    "output": {
+                      "payload": null,
+                      "vectors": null
+                    },
+                    "page": {
+                      "limit": 50,
+                      "offset": null
+                    },
+                    "params": {
+                      "acorn": null,
+                      "bm25_k": 1.2,
+                      "consistency": null,
+                      "exact": null,
+                      "hnsw_ef": null,
+                      "idf": null,
+                      "indexed_only": null,
+                      "max_selectivity": null,
+                      "quantization": null,
+                      "rrf_k": null,
+                      "rrf_weights": null,
+                      "timeout": null
+                    },
+                    "score_threshold": null,
+                    "shard_key": null
+                  }
+                }
+              }
+            ]
+          }
+        },
+        "filter": null,
+        "group": null,
+        "output": {
+          "payload": null,
+          "vectors": null
+        },
+        "page": {
+          "limit": 10,
+          "offset": null
+        },
+        "params": null,
+        "score_threshold": null,
+        "shard_key": null
+      }
+    },
+    {
+      "Query": {
+        "collection": {
+          "Explicit": "docs"
+        },
+        "ctes": [],
+        "expression": {
+          "Nearest": {
+            "input": {
+              "Text": {
+                "model": "qdrant/bm25",
+                "text": "vector database"
+              }
+            },
+            "mmr": null,
+            "prefetch": [],
+            "using": {
+              "kind": "Sparse",
+              "multi": false,
+              "name": "bm25"
+            }
+          }
+        },
+        "filter": null,
+        "group": null,
+        "output": {
+          "payload": null,
+          "vectors": null
+        },
+        "page": {
+          "limit": 10,
+          "offset": null
+        },
+        "params": null,
+        "score_threshold": null,
+        "shard_key": null
+      }
+    }
+  ]
+}

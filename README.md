@@ -94,7 +94,7 @@ What the language layer adds:
 
 - **Search.** Dense, sparse, and hybrid retrieval with RRF or DBSF fusion, reranking, faceting, grouped search, scroll, and count.
 - **Batching.** Several queries or mutations from one collection travel in a single request. `BATCH { ... }` maps to `/points/query/batch` or `/points/batch`.
-- **Embeddings in the pipeline.** Text resolves to dense vectors or wire-compatible BM25 sparse vectors during execution. Application code does not call an embedding service separately.
+- **Embeddings in the pipeline.** Text resolves to dense vectors or server-side `qdrant/bm25` sparse documents during execution, and `USING <field> AS TEXT` runs Qdrant's native BM25 text query. Application code does not call an embedding service separately.
 - **Shard routing.** `SHARD 'tenant'` becomes a request-level shard key on REST and gRPC, so a tenant query does not fan out across partitions.
 - **Typed plan.** The planner emits one transport-neutral `PlannedOperation`. REST, gRPC, and the edge engine are projections of it, so every transport executes the same plan.
 - **Standalone runtimes.** PyO3, N-API, and wasm-bindgen bindings, plus the Rust crate, talk to Qdrant directly.
@@ -126,7 +126,7 @@ qql --url http://localhost:6333 run "QUERY 'machine learning' FROM papers LIMIT 
 qql repl --url http://localhost:6333
 ```
 
-Sparse text embeds locally with BM25. Dense text needs an embedding endpoint (`EMBED_URL`) or the edge backend with its FastEmbed models.
+Sparse `qdrant/bm25` text is embedded by Qdrant (server-side inference, or `EdgeBm25` on the edge backend). Dense text needs an embedding endpoint (`EMBED_URL`) or the edge backend with its FastEmbed models.
 
 | Host | Install | Reference |
 |------|---------|-----------|

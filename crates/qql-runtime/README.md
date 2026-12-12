@@ -42,18 +42,13 @@ exec.execute(
 
 Convenience: `Executor::rest(url, api_key)` / `Executor::grpc(url, api_key)`.
 
-### Local sparse (BM25) tuning
+### BM25
 
-`HttpEmbedder` serves dense/multi/image/rerank over HTTP but always encodes
-sparse **documents locally** (wire-compatible `qdrant/bm25`). Tune the document
-encoder via `HttpEmbedderOptions { bm25_k1, …, bm25_language, bm25_tokenizer, … }` (or
-`QqlConfig.bm25_*` for config-file hosts). Thirty languages, three local
-tokenizers, folding, and length limits mirror Qdrant's `Bm25Config`; measure a
-corpus-true `avg_len` with `Executor::estimate_bm25_avg_len`. Client-side and write-path only:
-query weights stay unit, server-side inference is untouched, and vectors
-already written keep their weights — re-ingest to apply. Unset = Qdrant
-defaults (`1.2 / 0.75 / 256`); invalid values fail closed with
-`QQL-VALIDATION-CONFIG`. Full host-surface table: [qql-embed README](https://github.com/srimon12/qql-rs/blob/main/crates/qql-embed/README.md#tuning-k1-b-avg_len).
+The runtime has no client-side BM25. A sparse leg with model `qdrant/bm25` is
+sent as a server-side `Document` for Qdrant inference, and
+`QUERY TEXT 'q' FROM c USING <field> AS TEXT` runs Qdrant's native
+`TextQuery` (REST `{"text": …}`, gRPC `TextQuery` + `Bm25Params`) over a
+text index created with `scoring = 'bm25'`.
 
 ## QdrantOps
 

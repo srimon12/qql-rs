@@ -41,8 +41,18 @@ pub fn lower_create_index(stmt: &CreateIndexStmt) -> Result<CreateIndexRequest, 
                     QqlError::validation(
                         "QQL-PLAN-INDEX-OPTION",
                         format!(
-                            "unsupported text tokenizer '{raw}'. Expected: word, whitespace, prefix, multilingual"
+                            "unsupported text tokenizer '{raw}'. Expected: word, whitespace, prefix, multilingual, code"
                         ),
+                        value.param_span(),
+                    )
+                })?);
+            }
+            "scoring" => {
+                let raw = index_str(key, value)?;
+                options.scoring = Some(TextScoring::parse(raw).ok_or_else(|| {
+                    QqlError::validation(
+                        "QQL-PLAN-INDEX-OPTION",
+                        format!("unsupported text scoring '{raw}'. Expected: bm25"),
                         value.param_span(),
                     )
                 })?);

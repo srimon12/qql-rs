@@ -100,6 +100,13 @@ fn index_options(schema: &json::Obj, path: &str) -> Result<Vec<(String, AstValue
                     AstValue::Str(validate_tokenizer(raw, &child(path, key))?),
                 ));
             }
+            // OpenAPI TextScoringInterface: `true` / `{"type": "bm25"}` enable
+            // BM25; `false` is the server default (no option emitted).
+            "scoring" => {
+                if let Some(scoring) = decode_text_scoring(value, &child(path, key))? {
+                    options.push((key.clone(), AstValue::Str(scoring)));
+                }
+            }
             "stemmer" => {
                 options.push((key.clone(), decode_stemmer(value, &child(path, key))?));
             }
@@ -118,9 +125,29 @@ fn index_options(schema: &json::Obj, path: &str) -> Result<Vec<(String, AstValue
     Ok(options)
 }
 
+fn decode_text_scoring(value: &Value, path: &str) -> Result<Option<String>, ConvertError> {
+    match value {
+        Value::Null | Value::Bool(false) => Ok(None),
+        Value::Bool(true) => Ok(Some("bm25".to_string())),
+        Value::Object(obj) => {
+            json::reject_unknown(obj, path, &["type"])?;
+            let raw = json::string_at(json::required(obj, "type", path)?, &child(path, "type"))?;
+            if raw.eq_ignore_ascii_case("bm25") {
+                Ok(Some("bm25".to_string()))
+            } else {
+                Err(invalid(path, format!("unknown text scoring type '{raw}'")))
+            }
+        }
+        _ => Err(invalid(
+            path,
+            "scoring must be true, false, or an object with type bm25",
+        )),
+    }
+}
+
 fn validate_tokenizer(raw: &str, path: &str) -> Result<String, ConvertError> {
     match raw.to_ascii_lowercase().as_str() {
-        "word" | "whitespace" | "prefix" | "multilingual" => Ok(raw.to_ascii_lowercase()),
+        "word" | "whitespace" | "prefix" | "multilingual" | "code" => Ok(raw.to_ascii_lowercase()),
         _ => Err(invalid(path, format!("unknown text tokenizer '{raw}'"))),
     }
 }

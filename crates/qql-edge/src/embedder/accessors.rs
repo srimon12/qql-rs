@@ -93,7 +93,7 @@ impl FastEmbedder {
     }
 
     /// Whether an offline sparse (SPLADE / BGE-M3) model is configured;
-    /// otherwise sparse requests use wire-compatible BM25.
+    /// otherwise sparse requests use qdrant-edge `EdgeBm25`.
     pub fn has_sparse(&self) -> bool {
         self.sparse.is_some()
     }
