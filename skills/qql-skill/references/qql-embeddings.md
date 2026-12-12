@@ -9,6 +9,7 @@ How text becomes vectors. Schema topology fills `USING` kinds, then hosts embed.
 | `USING name` | Runtime looks up `name` on collection schema. Dense, sparse, or multivector. Names never special-case by spelling |
 | `USING name AS DENSE` | One dense vector. MiniLM, CLIP text, precomputed literal |
 | `USING name AS SPARSE` | Sparse vector. BM25 comes from Qdrant: server-side `qdrant/bm25` inference (remote, 1.15+) or `qdrant-edge` `EdgeBm25`; explicit sparse vectors also work |
+| `USING field AS TEXT` | Not a vector: a payload field with a text index (`scoring = 'bm25'`). Runs native Qdrant `TextQuery` BM25 (1.20+ / `qdrant-edge` 0.9.0+), nothing embedded. Only with `QUERY TEXT '…'` |
 | `USING name AS MULTI` | Multivector bag `[[f32]]` via `embed_multi`. BGE-M3 ColBERT, not CLIP |
 | `USING HYBRID ...` | Text expands to dense plus sparse fusion. Same AST as `QUERY HYBRID` |
 | No `USING` | Schema must hold exactly one compatible vector |
@@ -62,7 +63,7 @@ Key decisions:
 - WASM and HTTP embedders serve dense, multi, image, and rerank only. A non-default sparse `MODEL` they cannot serve fails with `QQL-EMBEDDING-SPARSE`.
 - `USING bm25` defaults model to `Qdrant/bm25` when unspecified.
 - Explicit sparse vectors (`USING name AS SPARSE` with precomputed `{index: weight}` values) always work on any Qdrant version.
-- Native full-text BM25 (`TextQuery` over a `TYPE text` payload index with BM25 scoring, Qdrant 1.20+ / `qdrant-edge` 0.9.0+) is a Qdrant feature, separate from sparse vectors; QQL grammar for it is landing separately.
+- Native full-text BM25 (`TextQuery` over a `TYPE text` payload index with BM25 scoring, Qdrant 1.20+ / `qdrant-edge` 0.9.0+) is separate from sparse vectors. QQL 1.9 exposes it as `QUERY TEXT '…' FROM c USING <field> AS TEXT [PARAMS (bm25_k = <n>, bm25_b = <n>)]` over an index made with `CREATE INDEX ON COLLECTION c FOR <field> TYPE text WITH (tokenizer = 'code', scoring = 'bm25')`. Nothing is embedded; `k` (>= 0) and `b` (0..1) are per-query `PARAMS`, not index options. See `qql-query.md` section 3a.
 - Tenant IDF scoping is a search param, not embedding config. `PARAMS (idf = 'global')` or `PARAMS (idf = WHERE tenant_id = 'acme')`. See `qql-params.md`.
 
 ## Multivector ColBERT

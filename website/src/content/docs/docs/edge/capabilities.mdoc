@@ -20,6 +20,7 @@ Qdrant" hint.
 | Parser, planner, explain | yes | identical to remote |
 | Dense nearest search | yes | HNSW, single-threaded per shard |
 | Sparse search (BM25) | yes | default `qdrant/bm25` via `qdrant-edge` `EdgeBm25`; real ONNX with `sparse_model` |
+| Native full-text BM25 | yes | `CREATE INDEX … TYPE text WITH (scoring = 'bm25')` + `QUERY TEXT '…' USING <field> AS TEXT` with optional `PARAMS (bm25_k, bm25_b)`; `qdrant-edge` `0.9.0+`, no embedding |
 | Hybrid dense + sparse | yes | front-form or tail-form `USING HYBRID` |
 | Fusion RRF / DBSF | yes | plain `FUSION RRF` uses `k = 2`; parameterized form honors `PARAMS (rrf_k, rrf_weights)` |
 | MMR | yes | dense only |
@@ -35,7 +36,7 @@ Qdrant" hint.
 | CTEs / prefetch | yes | `WITH … PREFETCH` |
 | Cross rerank | yes | client-side, host cross-encoder model |
 | Score threshold, offset/limit | yes | |
-| `PARAMS (hnsw_ef, exact, acorn, quantization, indexed_only, idf)` | yes | including per-query sparse IDF corpora and ACORN filtered search |
+| `PARAMS (hnsw_ef, exact, acorn, quantization, indexed_only, idf, bm25_k, bm25_b)` | yes | including per-query sparse IDF corpora, ACORN filtered search, and native text-query BM25 `k` / `b` |
 | Payload filters | yes | comparisons, `IN`, `BETWEEN`, `MATCH` / `MATCH PREFIX`, `SLICE`, geo, `NESTED`, … |
 | `UPSERT` with auto-embedding | yes | dense, sparse, multi, image |
 | `DELETE` / payload / vector operations | yes | by id or filter |
@@ -44,7 +45,7 @@ Qdrant" hint.
 | Background optimization | no | `qql edge optimize` runs the blocking optimizer loop; `prevent_unoptimized` defers point visibility until it runs |
 | Remote → edge snapshot seed | yes | `qql edge bootstrap` streams a server shard snapshot (config + built HNSW + quantized data); snapshot *creation* is remote-side only |
 | WAL capacity tuning | yes | Rust (`LocalExecutorOptions::wal_segment_capacity`), CLI (`--wal-segment-mb`), Python (`wal_segment_mb`), Node (`walSegmentMb`); qdrant-edge 0.8's own Python binding cannot set it |
-| `CREATE/DROP INDEX` | yes | keyword (incl. `prefix`), integer, float, bool, geo, text, datetime, uuid |
+| `CREATE/DROP INDEX` | yes | keyword (incl. `prefix`), integer, float, bool, geo, text (incl. `scoring = 'bm25'`, `tokenizer = 'code'`), datetime, uuid |
 | `SHOW COLLECTIONS` / `SHOW COLLECTION` | yes | |
 | Query/update batching | partial | `BATCH { ... }` fans out, not a native batch RPC |
 | `GROUP BY` | yes | qdrant-edge grouping driver; `LIMIT`/`OFFSET` map to groups/`group_offset` |

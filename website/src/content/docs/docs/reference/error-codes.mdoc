@@ -54,7 +54,7 @@ The same structured fields are projected differently by each host binding.
 | `QQL-PARSE-EXPECTED` | A required token is missing (for example an unmatched parenthesis) |
 | `QQL-PARSE-QUERY-INPUT` | Invalid query input form (a bare number is not a query input) |
 | `QQL-PARSE-CLAUSE-ORDER` | Duplicate or out-of-order query clause |
-| `QQL-PARSE-VECTOR-KIND` | `AS` is not `DENSE`, `SPARSE`, `MULTI`, or `MULTIVECTOR` |
+| `QQL-PARSE-VECTOR-KIND` | `AS` is not `DENSE`, `SPARSE`, `MULTI`, `MULTIVECTOR`, or `TEXT` |
 | `QQL-PARSE-VECTOR-SIZE` | Vector dimension exceeds the 65536 maximum |
 | `QQL-PARSE-DUPLICATE-CTE` | Duplicate CTE name in one script |
 | `QQL-PARSE-DUPLICATE-KEY` | Duplicate object or config key (ASCII case-insensitive) |
@@ -138,7 +138,7 @@ The same structured fields are projected differently by each host binding.
 | `QQL-VALIDATION-RECOMMEND-STRATEGY` | Unknown `RECOMMEND STRATEGY` |
 | `QQL-VALIDATION-RERANK-USING` | `RERANK` requires `USING <vector>` |
 | `QQL-VALIDATION-SCORE` | A score threshold must be finite |
-| `QQL-VALIDATION-SEARCH-PARAM` | Unknown search parameter |
+| `QQL-VALIDATION-SEARCH-PARAM` | Unknown search parameter, or an out-of-range / non-numeric `bm25_k` (`>= 0`) or `bm25_b` (`0..=1`), or `bm25_k` / `bm25_b` outside a native `AS TEXT` query |
 | `QQL-VALIDATION-SHARD-UNSUPPORTED` | A host binding tried to set `shardKey` on a statement type that cannot carry shard routing (e.g. DDL) |
 | `QQL-VALIDATION-SLICE` | `SLICE (total, index)` with `total < 1` or `index >= total` |
 | `QQL-VALIDATION-IDF` | `PARAMS (idf = …)` is not `'global'` or `WHERE <filter>` |
@@ -160,7 +160,7 @@ The same structured fields are projected differently by each host binding.
 | Code | Meaning |
 |---|---|
 | `QQL-PLAN-VECTOR-DIFF` | `ALTER COLLECTION` per-vector diff the wire cannot express (`datatype` has no `VectorParamsDiff` field) or a duplicate vector diff name |
-| `QQL-PLAN-VECTOR-KIND` | Structural vector input and the declared `AS` role disagree |
+| `QQL-PLAN-VECTOR-KIND` | Structural vector input and the declared `AS` role disagree, or `AS TEXT` is combined with `MODEL`, embedding options, `MMR`, `AS MULTI`, a non-`TEXT` input, or a non-`QUERY TEXT` expression |
 | `QQL-MISSING-USING` | Schema inference is ambiguous; add `USING <vector>` |
 | `QQL-UNKNOWN-VECTOR` | The explicit vector name does not exist in the collection |
 | `QQL-VECTOR-KIND` | The schema role conflicts with the requested role, or the kind is unresolved before embedding |

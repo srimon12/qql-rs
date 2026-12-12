@@ -58,6 +58,7 @@ In QQL, `QUERY` includes point payloads by default (`WITH PAYLOAD true`). You on
 | Need | Expression | Why |
 |---|---|---|
 | Similar documents from one input | `QUERY TEXT`, `VECTOR`, or `POINT` | Standard nearest-neighbor search |
+| Keyword relevance over a text field | `QUERY TEXT … USING <field> AS TEXT` | Native Qdrant BM25 over a payload text index |
 | Combine semantic and lexical candidates | `QUERY HYBRID` or `USING HYBRID` | Dense and sparse result sets are fused |
 | Bias results toward examples | `QUERY RECOMMEND` | Positive and negative point IDs define the intent |
 | Diversify similar results | `QUERY MMR` | Re-ranks a candidate set by relevance and diversity |
@@ -90,7 +91,7 @@ retrieval](/docs/guides/hybrid-retrieval/) for multi-stage tuning.
 kind of input*. The name and the role are independent:
 
 ```text
-USING <name> [AS DENSE | AS SPARSE | AS MULTI | AS MULTIVECTOR]
+USING <name> [AS DENSE | AS SPARSE | AS MULTI | AS MULTIVECTOR | AS TEXT]
 ```
 
 `AS DENSE` and `AS SPARSE` declare the role of the query target: text is then
@@ -101,6 +102,36 @@ third kind beside dense and sparse; the role stays dense and text is embedded
 into `[[f32, ...], ...]` multi-dense shape. When `AS` is omitted, the role is
 resolved from the collection schema at plan time. An explicit structural vector
 input that contradicts a declared role fails with `QQL-PLAN-VECTOR-KIND`.
+
+`AS TEXT` is different: it does not name a vector at all. `USING <field> AS TEXT`
+targets a **payload field with a full-text index** and runs Qdrant's native
+text query; nothing is embedded (see below).
+
+## Native full-text BM25 (`AS TEXT`)
+
+On Qdrant Server `1.20+` and `qdrant-edge` `0.9.0+`, a text payload index
+created with `scoring = 'bm25'` ranks documents with BM25 inside Qdrant. Query it
+with `USING <field> AS TEXT`; `bm25_k` and `bm25_b` in `PARAMS` override the
+defaults per query (`k >= 0`, `b` in `[0, 1]`):
+
+{% qqlExample title="Native BM25 text query" %}
+```sql
+CREATE INDEX ON COLLECTION docs FOR body TYPE text WITH (tokenizer = 'code', scoring = 'bm25');
+
+QUERY TEXT 'vector database' FROM docs USING body AS TEXT LIMIT 10;
+
+QUERY TEXT 'vector database' FROM docs USING body AS TEXT
+WHERE lang = 'en'
+PARAMS (bm25_k = 1.2, bm25_b = 0.75)
+LIMIT 10;
+```
+{% /qqlExample %}
+
+The query input must be a plain `TEXT '…'` string: `MODEL` and embedding
+options, `MMR`, and `AS MULTI` fail with `QQL-PLAN-VECTOR-KIND`, and `bm25_k` /
+`bm25_b` on any other query fail with `QQL-VALIDATION-SEARCH-PARAM`. A text
+query is also a normal `PREFETCH` stage, so it fuses with dense retrieval; see
+[Hybrid retrieval](/docs/guides/hybrid-retrieval/#native-full-text-bm25-as-text).
 
 ## Build an explicit multi-stage pipeline
 

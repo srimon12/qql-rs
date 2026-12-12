@@ -61,8 +61,9 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     title: "TEXT",
     category: "Query input",
     summary:
-      "Embed this string at execute time (dense / sparse / multi depending on schema + `USING`).",
-    example: "QUERY TEXT 'semantic search' FROM docs USING dense LIMIT 10;",
+      "Embed this string at execute time (dense / sparse / multi depending on schema + `USING`). With `USING <field> AS TEXT` nothing is embedded: the string runs as a native Qdrant text query (BM25 when the index has `scoring = 'bm25'`; Qdrant 1.20+ / Edge 0.9+).",
+    example:
+      "QUERY TEXT 'semantic search' FROM docs USING dense LIMIT 10;\nQUERY TEXT 'semantic search' FROM docs USING body AS TEXT LIMIT 10;",
   },
   IMAGE: {
     title: "IMAGE",
@@ -239,7 +240,7 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     title: "SPARSE",
     category: "DDL / mode",
     summary:
-      "Sparse vector column or retrieval leg. Per-vector alter: `WITH SPARSE name (SPARSE (…) | INDEX (…))`. BM25 sparse vectors (`MODEL 'qdrant/bm25'`) are produced by Qdrant (server inference or qdrant-edge), not by QQL.",
+      "Sparse vector column or retrieval leg. Per-vector alter: `WITH SPARSE name (SPARSE (…) | INDEX (…))`. BM25 sparse vectors (`MODEL 'qdrant/bm25'`) are produced by Qdrant (server inference or qdrant-edge), not by QQL. For keyword BM25 over a payload field use a text index with `scoring = 'bm25'` and `USING <field> AS TEXT` instead.",
     example: "ALTER COLLECTION docs WITH SPARSE bm25 (SPARSE (modifier = 'idf'));",
   },
   MULTIVECTOR: {
@@ -279,8 +280,9 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     title: "PARAMS",
     category: "Clause",
     summary:
-      "Search/request params: `hnsw_ef`, `exact`, `quantization`, `acorn`, `max_selectivity`, `timeout`, `consistency`, …",
-    example: "PARAMS (hnsw_ef = 128, acorn = true, max_selectivity = 0.4)",
+      "Search/request params: `hnsw_ef`, `exact`, `quantization`, `acorn`, `max_selectivity`, `timeout`, `consistency`, `rrf_k` / `rrf_weights`, and `bm25_k` (>= 0) / `bm25_b` (0..1) for a native `USING <field> AS TEXT` query, …",
+    example:
+      "PARAMS (hnsw_ef = 128, acorn = true, max_selectivity = 0.4)\nPARAMS (bm25_k = 1.2, bm25_b = 0.75)",
   },
   ACORN: {
     title: "ACORN",
@@ -514,7 +516,9 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     title: "INDEX",
     category: "DDL",
     summary:
-      "Payload index. Types: keyword, integer, float, geo, text, bool, datetime, uuid. Supports `is_tenant = true`.",
+      "Payload index. Types: keyword, integer, float, geo, text, bool, datetime, uuid. Supports `is_tenant = true`. On `TYPE text`: `tokenizer = 'code'` (or word, whitespace, prefix, multilingual) and `scoring = 'bm25'` enable native BM25 for `USING <field> AS TEXT` queries (Qdrant 1.20+ / Edge 0.9+).",
+    example:
+      "CREATE INDEX ON COLLECTION docs FOR body TYPE text WITH (tokenizer = 'code', scoring = 'bm25');",
   },
   COLLECTION: {
     title: "COLLECTION",
@@ -526,6 +530,13 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     category: "Clause",
     summary:
       "Treat the named vector as multivector (MultiDense) when schema is unavailable offline.",
+  },
+  AS: {
+    title: "AS",
+    category: "Clause",
+    summary:
+      "Role of a `USING` target: `AS DENSE`, `AS SPARSE`, `AS MULTI` / `AS MULTIVECTOR`, or `AS TEXT` — a payload field with a full-text index, run as a native Qdrant text query (BM25 with `scoring = 'bm25'`); only valid on `QUERY TEXT '…'`. Also introduces CTEs: `name AS (QUERY …)`.",
+    example: "QUERY TEXT 'q' FROM docs USING body AS TEXT PARAMS (bm25_k = 1.2) LIMIT 10;",
   },
   TIMEOUT: {
     title: "TIMEOUT",

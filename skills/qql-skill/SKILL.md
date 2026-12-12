@@ -26,7 +26,7 @@ Human docs (product-facing): `docs/`. This skill is for agents writing QQL and S
 | [qql-read.md](references/qql-read.md) | `SCROLL`, `COUNT`, `FACET`, `GROUP BY`, `BATCH`, ordering and paging |
 | [qql-ddl.md](references/qql-ddl.md) | Collections, indexes, shard keys, quotas, memory and quantization |
 | [qql-params.md](references/qql-params.md) | Placeholders, binding, prepared statements, inference options |
-| [qql-embeddings.md](references/qql-embeddings.md) | `USING` roles, dense and sparse and multi, BM25, CLIP, ColBERT |
+| [qql-embeddings.md](references/qql-embeddings.md) | `USING` roles, dense and sparse and multi, sparse and native (`AS TEXT`) BM25, CLIP, ColBERT |
 | [qql-multitenancy.md](references/qql-multitenancy.md) | `SHARD KEY` DDL versus `SHARD` routing versus `inject_filter` |
 | [inject-filter.md](references/inject-filter.md) | Fail-closed tenant and policy injection |
 | [convert-migration.md](references/convert-migration.md) | `qql convert` and `qql record`, cluster and edge migration, dump |
@@ -86,7 +86,7 @@ Clauses must appear in this order. Parse fails otherwise.
 QUERY <expression>
 FROM <collection>
 [USING HYBRID [DENSE <vector>] [SPARSE <vector>] [FUSION RRF|DBSF]
- | USING <name> [AS DENSE | AS SPARSE | AS MULTI | AS MULTIVECTOR]]
+ | USING <name> [AS DENSE | AS SPARSE | AS MULTI | AS MULTIVECTOR | AS TEXT]]
 [PREFETCH (ref [WHERE <filter>] [SCORE THRESHOLD <n>] [LOOKUP FROM <c> [VECTOR <v>] [SHARD <key>]], ...)]
 [WHERE <filter>]
 [SHARD '<key>' | SHARD <int>]
@@ -108,6 +108,7 @@ FROM <collection>
 | `USING name` | Runtime resolves `name` from collection schema. Names are never special-cased by spelling |
 | `USING name AS DENSE` | One dense vector. MiniLM, CLIP text, precomputed `VECTOR [...]` |
 | `USING name AS SPARSE` | Sparse vector. BM25 comes from Qdrant: server-side `qdrant/bm25` inference (remote, 1.15+) or `qdrant-edge` `EdgeBm25`; explicit sparse vectors also work |
+| `USING field AS TEXT` | Not a vector: a payload field with a text index (`scoring = 'bm25'`). Native Qdrant `TextQuery` BM25 (1.20+ / `qdrant-edge` 0.9.0+), nothing embedded. Only `QUERY TEXT '…'`; tune with `PARAMS (bm25_k, bm25_b)` |
 | `USING name AS MULTI` | Multivector bag `[[f32]]` via `embed_multi`. BGE-M3 ColBERT, not CLIP |
 | `USING HYBRID ...` | Text expands to dense plus sparse fusion. Same AST as `QUERY HYBRID` |
 | No `USING` | Schema must hold exactly one compatible vector |
@@ -152,7 +153,7 @@ source or host AST
 
 ## Parameters
 
-Named placeholders use `:name`. Positional placeholders use `?`. Dotted paths bind nested dicts. `{"loc": {"lat": 1.0}}` binds `:loc.lat`. Batch binds one param entry per statement. `bind(query, params, truncate_vectors=True)` keeps logs readable. `$name` is an identifier, never a placeholder. RRF tuning lives in `PARAMS (rrf_k = 60, rrf_weights = [...])`, never in `WITH (...)`. `USING bm25` defaults model to `Qdrant/bm25`. Full rules live in `references/qql-params.md`.
+Named placeholders use `:name`. Positional placeholders use `?`. Dotted paths bind nested dicts. `{"loc": {"lat": 1.0}}` binds `:loc.lat`. Batch binds one param entry per statement. `bind(query, params, truncate_vectors=True)` keeps logs readable. `$name` is an identifier, never a placeholder. RRF tuning lives in `PARAMS (rrf_k = 60, rrf_weights = [...])`, never in `WITH (...)`. `USING bm25` defaults model to `Qdrant/bm25`. Native BM25 over a text index: `QUERY TEXT '…' FROM c USING <field> AS TEXT PARAMS (bm25_k = 1.2, bm25_b = 0.75)`. Full rules live in `references/qql-params.md`.
 
 ## CLI
 

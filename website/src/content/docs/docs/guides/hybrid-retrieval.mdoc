@@ -55,6 +55,80 @@ QUERY 'zero downtime deployment' FROM runbooks USING bm25 LIMIT 10;
 ```
 {% /qqlExample %}
 
+## Native full-text BM25 (`AS TEXT`)
+
+Qdrant Server `1.20+` and `qdrant-edge` `0.9.0+` score BM25 natively over a
+payload **text index**. There is no sparse vector, no client tokenizer, and
+nothing is embedded: QQL sends a Qdrant `TextQuery` and the engine owns
+tokenization, IDF, and `avg_len`. Enable it by creating the text index with
+`scoring = 'bm25'`, then target the payload field with `USING <field> AS TEXT`:
+
+{% qqlExample title="Native BM25 over a payload text index" %}
+```sql
+CREATE INDEX ON COLLECTION runbooks FOR body TYPE text WITH (tokenizer = 'code', scoring = 'bm25');
+
+QUERY TEXT 'zero downtime deployment' FROM runbooks USING body AS TEXT LIMIT 10;
+```
+{% /qqlExample %}
+
+Override the BM25 `k` (term-frequency saturation, `>= 0`) and `b` (length
+normalization, `0..=1`) per query with `PARAMS`:
+
+{% qqlExample title="Per-query BM25 k and b" %}
+```sql
+QUERY TEXT 'rolling restart' FROM runbooks USING body AS TEXT
+PARAMS (bm25_k = 1.2, bm25_b = 0.75)
+LIMIT 10;
+```
+{% /qqlExample %}
+
+A native text query is a normal candidate stage, so it fuses with dense
+retrieval in a `PREFETCH`. Put `bm25_k` / `bm25_b` on the text stage and
+`rrf_k` / `rrf_weights` on the fusion query:
+
+{% qqlExample title="Dense + native BM25 with RRF" %}
+```sql
+WITH
+  semantic AS (QUERY 'zero downtime deployment' USING dense LIMIT 100),
+  lexical AS (QUERY TEXT 'zero downtime deployment' USING body AS TEXT PARAMS (bm25_k = 1.2, bm25_b = 0.75) LIMIT 100)
+QUERY FUSION RRF
+FROM runbooks
+PREFETCH (semantic, lexical)
+PARAMS (rrf_k = 40, rrf_weights = [0.6, 0.4])
+LIMIT 10;
+```
+{% /qqlExample %}
+
+{% qqlExample title="Dense + native BM25 with DBSF" %}
+```sql
+QUERY FUSION DBSF
+FROM runbooks
+PREFETCH (
+  QUERY 'zero downtime deployment' USING dense LIMIT 100,
+  QUERY TEXT 'zero downtime deployment' USING body AS TEXT LIMIT 100
+)
+LIMIT 10;
+```
+{% /qqlExample %}
+
+`AS TEXT` accepts only a `TEXT '...'` input: `MODEL`, embedding options,
+`MMR`, and `AS MULTI` do not apply (`QQL-PLAN-VECTOR-KIND`), and
+`bm25_k` / `bm25_b` are rejected on any other query
+(`QQL-VALIDATION-SEARCH-PARAM`). Native BM25 needs Qdrant Server `1.20+` (or
+Edge `0.9.0+`) and a text index created with `scoring = 'bm25'`; on older
+servers use the sparse `Qdrant/bm25` path above.
+
+### Native text index or sparse `bm25`?
+
+| | Native `AS TEXT` | Sparse `Qdrant/bm25` |
+|---|---|---|
+| Where it lives | Payload text index (`scoring = 'bm25'`) | Sparse vector (`modifier = 'idf'`) |
+| Query | `QUERY TEXT '...' USING <field> AS TEXT` | `QUERY '...' USING bm25` |
+| Tuning | `PARAMS (bm25_k, bm25_b)`; index `tokenizer` / `stopwords` / `stemmer` | Server model defaults |
+| Needs | Qdrant Server `1.20+` / Edge `0.9.0+` | Qdrant Server `1.15+` / Edge `EdgeBm25` |
+
+Both are server-side or engine-side: QQL ships no BM25 tokenizer or scorer.
+
 ## RRF or DBSF?
 
 | Fusion | Prefer when |

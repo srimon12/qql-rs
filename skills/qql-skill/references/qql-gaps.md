@@ -20,6 +20,7 @@ missing** features that already ship.
 | Edge snapshot **creation** | **No** — qdrant-edge 0.8 exposes unpack/apply only; publish edge → remote with `qql --edge migrate … --target-url`, never by copying shard files |
 | Edge → edge migration | **No** — rejected before executors start; seed devices from a server snapshot instead |
 | WAL segment capacity | **All SDKs** — Rust `LocalExecutorOptions::wal_segment_capacity`, CLI `--wal-segment-mb` / `QQL_EDGE_WAL_SEGMENT_MB`, Python `local_executor(..., wal_segment_mb=N)`, Node `localExecutor(dir, { walSegmentMb: N })`; qdrant-edge 0.8's own Python binding cannot set it |
+| Native full-text BM25 | **Yes (QQL 1.9)** — `CREATE INDEX … TYPE text WITH (scoring = 'bm25')` + `QUERY TEXT '…' USING <field> AS TEXT [PARAMS (bm25_k, bm25_b)]`, remote (Qdrant 1.20+) and edge (`qdrant-edge` 0.9.0+) |
 | Sparse BM25 | **Delegated to Qdrant** — remote: `qdrant/bm25` as server-side inference `Document` (Qdrant 1.15+); edge: `qdrant-edge` 0.9.0 `EdgeBm25` (Qdrant defaults). No client-side BM25 engine or `bm25*` options in any SDK/CLI; explicit sparse vectors always work |
 | `ALTER COLLECTION … WITH VECTOR <name> (…)` | **Yes (REST/gRPC)** — per-vector `HNSW` / `QUANTIZATION` / storage diffs; unnamed `WITH VECTOR (…)` targets the default vector. Edge: per-vector `HNSW` only; other fields → `QQL-EDGE-UNSUPPORTED-VECTOR-DIFF`, sparse → `QQL-EDGE-UNSUPPORTED-SPARSE-DIFF` |
 | `SHARD`, shard-key DDL | **No** — `QQL-EDGE-UNSUPPORTED-*` catalog; use remote Qdrant |
