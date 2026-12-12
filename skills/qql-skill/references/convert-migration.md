@@ -84,7 +84,33 @@ curl -X POST http://localhost:6333/collections/docs/points/count \
   -d '{"exact": true}' | qql convert
 ```
 
-Fail-closed paste rules: `$VAR` / `$(…)` / backticks, `--data @file`, pipes, `--data-urlencode` / `--config` / `-T`, and placeholder collections (`<your-collection>`, `{collection_name}`) all error with a typed `ConvertError` instead of emitting QQL that cannot re-parse. Replace placeholders and variables with literal values before converting.
+### Variables: `--var NAME=value`
+
+Pass `--var` once per placeholder. It is repeatable, and a duplicate key keeps the last value. Substitution is textual and runs before the input is parsed, so `$VAR` works inside double-quoted curl arguments too:
+
+```bash
+qql convert curl.txt --var TENANT=acme --var COLLECTION=docs
+```
+
+All three forms expand: `$NAME`, `${NAME}`, and `<NAME>`. `$NAME` / `${NAME}` accept `[A-Za-z_][A-Za-z0-9_]*`; angle placeholders are uppercase-only (`[A-Z_][A-Z0-9_]*`) so HTML tags such as `<b>` pass through untouched. `$$` emits a literal `$` (for example `costs $$USD`).
+
+Every `$NAME`, `${NAME}`, or `<NAME>` without a value fails closed with `UnresolvedVariables`, and the message lists all missing names. A typo never reaches the parser and never emits half-substituted QQL.
+
+Values are validated as single context-safe tokens before insertion. Allowed characters are `[A-Za-z0-9._:+=@-]`; a value must not start with `-` or `@`. Quotes, whitespace, `/`, `?`, `#`, `&`, `$`, backslash, backticks, and control characters fail with `UnsafeVariableValue`, naming the variable. The check runs before shell tokenizing and JSON parsing, so a crafted value cannot add a filter, a curl flag, or a path segment.
+
+### File bodies: `@file`
+
+`-d`, `--data`, `--data-ascii`, `--data-binary`, and `--json` read the body from a file when the value starts with `@`. Paths resolve against the CLI's working directory, not the input file's directory, and the contents are inlined before conversion. `@file` contents are **not** `--var`-expanded. The CLI accepts regular files only (directories, pipes, devices, and `@-` fail) and caps the body at 64 MiB. `-d@body.json` and quoted paths with spaces both work.
+
+```bash
+qql convert <<'EOF'
+curl -X POST http://localhost:6333/collections/docs/points/count -d @body.json
+EOF
+```
+
+`--data-raw @literal` keeps the `@` as a literal byte, as curl does. `--data @-` is rejected because stdin cannot be resolved here. The `qql-convert` library itself does no I/O; the CLI injects the reader.
+
+Fail-closed paste rules: unresolved `$VAR`, unsafe `--var` values, `$(…)` and backticks, `--data @-`, non-regular or oversized `@file` bodies, pipes, `--data-urlencode` / `--config` / `-T`, and placeholder collections (`<your-collection>`, `{collection_name}`) all error with a typed `ConvertError` instead of emitting QQL that cannot re-parse.
 
 ## Coverage and contract facts
 
@@ -143,6 +169,7 @@ Key decisions:
 - `--quantize scalar|binary|product|turbo` rewrites vector spec on create. Scalar defaults to `always_ram = true`, `quantile = 0.99`. Binary defaults to `always_ram = true`, `encoding = one_bit`. Product defaults to `always_ram = true`, `compression = x16`. Turbo defaults to `always_ram = true`, `bits = 2`. `--no-always-ram` stores quantized vectors on disk. Without `--quantize`, source quantization copies unchanged.
 - Fast-bulk is on by default. It raises `indexing_threshold` to `--bulk-threshold-kb` (default `2000000`) during ingest, then restores with `ALTER COLLECTION`. Lower the threshold on small nodes. `--no-fast-bulk` keeps indexing active for small collections.
 - Batch sizing follows bulk-upload guidance. Batches of 64 to 256 points with 2 to 4 streams. Defaults are `--batch-size 128`, `--workers 2`. Multivector collections use `--batch-size 64 --workers 2`. Scroll pages accept up to 64 MiB.
+- `--max-rps N` caps upsert batch requests per second across all workers, smoothing dispatch inside an ingest window. Retries consume tokens too, `0` disables the cap, and it combines with `--batch-delay-ms`, which serializes windows.
 - Verify compares filtered source count against unfiltered target count. A filtered copy verifies against the filtered count. With durable `WAIT true`, one exact read per side suffices. With `--no-wait`, verify polls up to 40 times at 50 ms. `--no-verify` skips comparison. Keep verification on for cutovers.
 - `--cutover <alias>` points the alias at the target in one `change_aliases` batch after verification, falling back to create when missing. `--drop-source-after-cutover` drops the source and is rejected without `--cutover`. `--json` reports `written`, `source_count`, `target_count`, `verified`, `resumed`, `cutover_alias`, `source_dropped`, and plan blocks.
 
@@ -157,6 +184,8 @@ Full flag table:
 | `--target-api-key <key>` | Target cluster key |
 | `--batch-size N` | Scroll and upsert batch size, default `128` |
 | `--workers N` | Concurrent upsert streams, default `2` |
+| `--max-rps N` | Cap upsert batch requests per second across all workers, default `0` (unlimited) |
+| `--batch-delay-ms N` | Pause between ingest windows, default `0` |
 | `--shard-number N` | Override target `shard_number` |
 | `--replication-factor N` | Override target `replication_factor` |
 | `--sharding-method auto\|custom` | Override sharding method |
@@ -204,9 +233,25 @@ Key decisions:
 
 ```bash
 qql dump my_collection output.qql
+qql dump my_collection output.qql --batch-size 256 --bulk-threshold-kb 2000000
 qql run output.qql --stop-on-error
 ```
 
 `dump` writes a collection to a QQL script for backup, inspection, and restore. Replay with `qql run`. For cluster moves with reshard or requantize, prefer `migrate`. For traffic capture, prefer `record` plus `convert`.
+
+The script replays fast-bulk by default, in the same order `migrate` uses: `CREATE COLLECTION`, `CREATE INDEX`, `CREATE SHARD KEY`, then an `ALTER COLLECTION … WITH OPTIMIZERS (indexing_threshold = 2000000)` before the `UPSERT` batches. With HNSW suppressed, replay does not build an index per segment; the target builds it once after ingest. `--bulk-threshold-kb` overrides the replay threshold.
+
+The last executable line restores the source setting:
+
+```sql
+ALTER COLLECTION my_collection WITH OPTIMIZERS (indexing_threshold = 12345);
+```
+
+The restore copies the source `indexing_threshold`. When the source reports none, dump writes Qdrant 1.19's default of `10000` KB. Dump has no checkpoint, so if the replay stops early the bulk `ALTER` is still active on the target. `qql run` prints the trailing restore line in its error output; you can also read the source value with `SHOW COLLECTION`, then restore it by hand:
+
+```bash
+qql --url http://target:6333 run "SHOW COLLECTION my_collection"
+qql --url http://target:6333 run "ALTER COLLECTION my_collection WITH OPTIMIZERS (indexing_threshold = 10000)"
+```
 
 Full product docs live at `website/src/content/docs/docs/operations/convert.mdoc` and `cluster-migration.mdoc`.

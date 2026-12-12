@@ -1,7 +1,8 @@
 use qql::backend::{
     CollectionInfo, CollectionParamsSpec, CollectionSchema, PayloadIndexSpec, VectorSpec,
 };
-use qql::executor::{BackendResponse, ExecData};
+use qql::executor::{BackendResponse, ExecData, Executor};
+use qql_core::ast::ShardKey;
 use qql_plan::semantic::PlanPointId;
 use serde_json::json;
 
@@ -9,6 +10,10 @@ use super::escape::*;
 use super::point::*;
 use super::quant::*;
 use super::*;
+use crate::bulk::{
+    DEFAULT_BULK_INDEXING_THRESHOLD, DEFAULT_INDEXING_THRESHOLD, indexing_threshold_statement,
+    restore_optimizers_statement,
+};
 
 fn info_with_vectors(vectors: Vec<VectorSpec>, sparse: Vec<String>) -> CollectionInfo {
     CollectionInfo {
@@ -198,10 +203,9 @@ fn point_without_id_is_skipped() {
 }
 
 #[test]
-fn payload_keys_colliding_with_id_or_vector_are_skipped() {
-    // Payload `id`/`vector` keys cannot be represented next to the
-    // point-object slots; merging them would rewrite the point id or drop the
-    // stored vector, so the point is skipped (counted by dump/migrate).
+fn payload_keys_colliding_with_id_or_vector_are_preserved_under_payload_key() {
+    // Payload `id`/`vector` keys collide with the envelope slots, so they are
+    // preserved under the dedicated $payload object for migration / format_point_literal.
     for payload in [
         json!({ "id": "external-id" }),
         json!({ "ID": "external-id" }),
@@ -213,12 +217,22 @@ fn payload_keys_colliding_with_id_or_vector_are_skipped() {
             "payload": payload,
             "vector": [0.1, 0.2],
         });
+        let rec =
+            point_to_upsert_object(&point).expect("colliding payload must not skip the point");
+        assert_eq!(rec["id"], 42);
+        assert_eq!(rec["vector"], json!([0.1, 0.2]));
+        assert!(rec.get(qql_core::ast::PAYLOAD_BIND_KEY).is_some());
+
+        // Literal formatting must produce valid WITH PAYLOAD syntax that parses
+        let lit = format_point_literal(&rec);
         assert!(
-            point_to_upsert_object(&point).is_none(),
-            "payload collision must skip the point: {point}"
+            lit.contains("WITH PAYLOAD"),
+            "expected WITH PAYLOAD in: {lit}"
         );
+        let stmt = format!("UPSERT INTO docs VALUES {};", lit);
+        qql_core::parser::Parser::parse(&stmt).expect("WITH PAYLOAD upsert should parse");
     }
-    // Non-colliding case-insensitive names still export.
+    // Non-colliding case-insensitive names still export flat without $payload.
     let point = json!({
         "id": 42,
         "payload": { "id_field": 1, "vectors": 2 },
@@ -228,6 +242,68 @@ fn payload_keys_colliding_with_id_or_vector_are_skipped() {
     assert_eq!(rec["id_field"], 1);
     assert_eq!(rec["vectors"], 2);
     assert_eq!(rec["vector"], json!([0.1]));
+    assert!(rec.get(qql_core::ast::PAYLOAD_BIND_KEY).is_none());
+
+    let lit = format_point_literal(&rec);
+    assert!(!lit.contains("WITH PAYLOAD"));
+    let stmt = format!("UPSERT INTO docs VALUES {};", lit);
+    qql_core::parser::Parser::parse(&stmt).expect("flat upsert should parse");
+}
+
+#[test]
+fn payload_literal_payload_key_is_preserved_under_meta_payload() {
+    // 1. Payload with object-valued literal "$payload" key
+    let point = json!({
+        "id": 1,
+        "payload": {
+            "$payload": { "x": 1 },
+            "title": "sample"
+        },
+        "vector": [0.1, 0.2]
+    });
+    let rec = point_to_upsert_object(&point).expect("must not skip");
+    assert!(rec.get(qql_core::ast::PAYLOAD_BIND_KEY).is_some());
+    let lit = format_point_literal(&rec);
+    assert!(lit.contains("WITH PAYLOAD"));
+    assert!(lit.contains("'$payload': {x: 1}"));
+    assert!(lit.contains("title: 'sample'"));
+    let stmt = format!("UPSERT INTO docs VALUES {};", lit);
+    let parsed = qql_core::parser::Parser::parse(&stmt).expect("must parse");
+    let qql_core::ast::Stmt::Upsert(u) = parsed else {
+        panic!()
+    };
+    let qql_core::ast::PointEntry::Inline(p) = &u.points[0] else {
+        panic!()
+    };
+    assert_eq!(p.payload.len(), 2);
+    assert!(p.payload.iter().any(|(k, _)| k == "$payload"));
+    assert!(p.payload.iter().any(|(k, _)| k == "title"));
+
+    // 2. Payload with scalar-valued literal "$payload" key
+    let point_scalar = json!({
+        "id": 2,
+        "payload": {
+            "$payload": "scalar_data",
+            "title": "another"
+        }
+    });
+    let rec_scalar = point_to_upsert_object(&point_scalar).expect("must not skip");
+    assert!(rec_scalar.get(qql_core::ast::PAYLOAD_BIND_KEY).is_some());
+    let lit_scalar = format_point_literal(&rec_scalar);
+    assert!(lit_scalar.contains("WITH PAYLOAD"));
+    assert!(lit_scalar.contains("'$payload': 'scalar_data'"));
+    assert!(lit_scalar.contains("title: 'another'"));
+    let stmt_scalar = format!("UPSERT INTO docs VALUES {};", lit_scalar);
+    let parsed_scalar = qql_core::parser::Parser::parse(&stmt_scalar).expect("must parse");
+    let qql_core::ast::Stmt::Upsert(u) = parsed_scalar else {
+        panic!()
+    };
+    let qql_core::ast::PointEntry::Inline(p) = &u.points[0] else {
+        panic!()
+    };
+    assert_eq!(p.payload.len(), 2);
+    assert!(p.payload.iter().any(|(k, _)| k == "$payload"));
+    assert!(p.payload.iter().any(|(k, _)| k == "title"));
 }
 
 #[test]
@@ -877,4 +953,136 @@ fn dump_emits_sparse_full_config_and_sharding_method() {
     assert!(stmt.contains("shard_number = 3"));
     qql_core::parser::Parser::parse(&format!("{};", stmt))
         .expect("dumped sparse CREATE should re-parse");
+}
+
+#[test]
+fn bulk_and_restore_threshold_statements() {
+    let bulk = indexing_threshold_statement("docs", DEFAULT_BULK_INDEXING_THRESHOLD);
+    assert_eq!(
+        bulk,
+        format!(
+            "ALTER COLLECTION docs WITH OPTIMIZERS (indexing_threshold = {DEFAULT_BULK_INDEXING_THRESHOLD})"
+        )
+    );
+
+    let restore = restore_optimizers_statement("docs", Some(12_345));
+    assert!(
+        restore.contains("indexing_threshold = 12345"),
+        "restore must keep the source threshold: {restore}"
+    );
+
+    let defaulted = restore_optimizers_statement("docs", None);
+    assert!(
+        defaulted.contains(&format!(
+            "indexing_threshold = {DEFAULT_INDEXING_THRESHOLD}"
+        )),
+        "missing source threshold falls back to Qdrant's default: {defaulted}"
+    );
+
+    for stmt in [&bulk, &restore, &defaulted] {
+        qql_core::parser::Parser::parse(&format!("{stmt};"))
+            .unwrap_or_else(|e| panic!("'{stmt}' must re-parse: {e}"));
+    }
+}
+
+#[test]
+fn prelude_orders_create_indexes_shard_keys_then_bulk_alter() {
+    let mut info = info_with_vectors(
+        vec![VectorSpec {
+            name: None,
+            size: 4,
+            distance: "Cosine".into(),
+            hnsw: None,
+            quantization: None,
+            multivector: None,
+            on_disk: None,
+            datatype: None,
+            memory: None,
+        }],
+        vec![],
+    );
+    info.schema.payload_indexes = vec![PayloadIndexSpec {
+        field: "title".into(),
+        data_type: "text".into(),
+        params: serde_json::Map::new(),
+        is_tenant: None,
+    }];
+    let shard_keys = vec![ShardKey::Keyword("acme".into())];
+
+    let prelude = generate_prelude("docs", &info, &shard_keys, DEFAULT_BULK_INDEXING_THRESHOLD);
+
+    let create = prelude.find("CREATE COLLECTION docs").expect("CREATE");
+    let index = prelude.find("CREATE INDEX").expect("CREATE INDEX");
+    let shard = prelude.find("CREATE SHARD KEY").expect("CREATE SHARD KEY");
+    let bulk = prelude.find("ALTER COLLECTION docs").expect("bulk ALTER");
+    assert!(create < index, "CREATE must precede indexes");
+    assert!(index < shard, "indexes must precede shard keys");
+    assert!(shard < bulk, "shard keys must precede the bulk ALTER");
+    assert!(prelude[bulk..].contains(&format!(
+        "indexing_threshold = {DEFAULT_BULK_INDEXING_THRESHOLD}"
+    )));
+
+    let statements = crate::script::split_statements(&prelude).expect("prelude splits");
+    assert_eq!(statements.len(), 4, "prelude: {prelude}");
+    for stmt in &statements {
+        qql_core::parser::Parser::parse(stmt)
+            .unwrap_or_else(|e| panic!("prelude statement must parse: {e}; {stmt}"));
+    }
+}
+
+fn unique_dump_path(tag: &str) -> std::path::PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("clock")
+        .as_nanos();
+    std::env::temp_dir().join(format!("qql-dump-{tag}-{}-{nanos}.qql", std::process::id()))
+}
+
+#[tokio::test]
+async fn dump_rejects_zero_bulk_threshold_before_backend() {
+    let executor = Executor::new(Box::new(scroll_fake::FakeScrollOps::new(Vec::new())), None);
+    let output = unique_dump_path("zero-bulk-threshold");
+    let err = dump_collection(&executor, "docs", output.to_str().unwrap(), 10, 0, None)
+        .await
+        .expect_err("zero bulk threshold must be rejected");
+    assert!(
+        err.to_string().contains("bulk-threshold-kb must be >= 1"),
+        "unexpected error: {err}"
+    );
+    assert!(!output.exists(), "validation must fail before writing");
+    assert!(!output.with_extension("qql.tmp").exists());
+}
+
+#[tokio::test]
+async fn empty_dump_still_restores_indexing_threshold() {
+    let executor = Executor::new(Box::new(scroll_fake::FakeScrollOps::new(Vec::new())), None);
+    let output = unique_dump_path("empty-restore");
+    let stats = dump_collection(
+        &executor,
+        "docs",
+        output.to_str().unwrap(),
+        10,
+        DEFAULT_BULK_INDEXING_THRESHOLD,
+        None,
+    )
+    .await
+    .expect("empty collection dumps");
+    assert_eq!(stats.written, 0);
+
+    let text = std::fs::read_to_string(&output).expect("dump file");
+    let _ = std::fs::remove_file(&output);
+    let statements = crate::script::split_statements(&text).expect("dump splits");
+    assert_eq!(statements.len(), 3, "no upserts expected: {text}");
+    assert!(
+        statements[1].contains(&format!(
+            "indexing_threshold = {DEFAULT_BULK_INDEXING_THRESHOLD}"
+        )),
+        "bulk ALTER missing: {text}"
+    );
+    assert!(
+        statements[2].contains(&format!(
+            "indexing_threshold = {DEFAULT_INDEXING_THRESHOLD}"
+        )),
+        "restore ALTER must be written even with zero points: {text}"
+    );
 }

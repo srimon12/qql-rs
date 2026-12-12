@@ -407,7 +407,7 @@ qql record --listen 127.0.0.1:6334 --target http://127.0.0.1:6333 --qql-out app_
 - Qdrant server: `>= 1.19.0` (quotas, `memory` tiers, `MATCH PREFIX`, `SLICE`, sparse `idf`, `turbo4`)
 - Python: `3.10+`
 - Node.js: `18+`
-- Rust: `1.98+` (2024 edition)
+- Rust: `1.100.1+` (2024 edition)
 - Edge: qdrant-edge `0.8`, no server. Cluster-only features such as custom `SHARD`, quotas, and `GROUP BY ... LOOKUP FROM` return `QQL-EDGE-UNSUPPORTED-*` codes; use remote Qdrant for those.
 
 ---

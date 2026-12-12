@@ -1,18 +1,11 @@
 //! Migration options, quantization overrides, and progress/stats types.
 
+pub use crate::bulk::DEFAULT_BULK_INDEXING_THRESHOLD;
+
 /// Default upsert batch size (Qdrant bulk-upload guidance: 64–256).
 pub const DEFAULT_BATCH_SIZE: u32 = 128;
 /// Default concurrent upsert window. Official guidance is 2–4 upload streams.
 pub const DEFAULT_WORKERS: usize = 2;
-/// Default optimizer `indexing_threshold` (KB) during bulk load (~2 GB).
-///
-/// Official guidance is "very high" so HNSW is not built concurrently with
-/// ingest. 10 GB OOMs small nodes; 2 GB is high enough to suppress indexing
-/// on typical migrations without pinning unbounded RAM. Override with
-/// `--bulk-threshold-kb`.
-pub const DEFAULT_BULK_INDEXING_THRESHOLD: u64 = 2_000_000;
-/// Qdrant default `indexing_threshold` (20 MB) restored after bulk load.
-pub const DEFAULT_INDEXING_THRESHOLD: u64 = 20_000;
 /// Default pause between ingest windows (ms). Zero means no throttle.
 pub const DEFAULT_BATCH_DELAY_MS: u64 = 0;
 
@@ -170,14 +163,17 @@ pub struct MigrateOptions {
     pub recreate: bool,
     /// Pause between ingest windows (ms) to spare a loaded cluster.
     pub batch_delay_ms: u64,
+    /// Maximum upsert batch requests per second across all workers in this
+    /// process (0 = unlimited). Concurrent migrates do not share the budget.
+    pub max_rps: u64,
 }
 
 impl MigrateOptions {
     /// Identity of schema-affecting options. Resume refuses a mismatched checkpoint.
     ///
     /// Tuning flags (`batch_size`, `workers`, `wait`, `recreate`, `verify`,
-    /// `checkpoint_path`, `batch_delay_ms`) are intentionally excluded: they change speed or
-    /// durability, not what the target must contain. `cutover_alias` is also
+    /// `checkpoint_path`, `batch_delay_ms`, `max_rps`) are intentionally excluded: they change
+    /// speed or durability, not what the target must contain. `cutover_alias` is also
     /// excluded: the alias swap reads the current flags when the Cutover
     /// phase runs, so adding or dropping `--cutover` across a resume is safe.
     pub fn fingerprint(&self) -> String {

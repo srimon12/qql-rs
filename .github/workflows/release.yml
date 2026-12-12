@@ -26,7 +26,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          toolchain: "1.98"
+          toolchain: "1.100.1"
           components: rustfmt
 
       - name: Resolve and validate release version
@@ -200,7 +200,7 @@ jobs:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
           # Host builds (macOS/Windows) keep the runner rustc unless set.
-          # GitHub images currently ship 1.97.1; workspace MSRV is 1.98.
+          # GitHub images currently ship 1.97.1; workspace MSRV is 1.100.1.
           rust-toolchain: stable
           command: build
           args: --release --locked --out dist --manifest-path crates/pyqql/Cargo.toml
@@ -248,7 +248,7 @@ jobs:
           target: ${{ matrix.target }}
           manylinux: ${{ matrix.manylinux }}
           # Host builds (macOS/Windows) keep the runner rustc unless set.
-          # GitHub images currently ship 1.97.1; workspace MSRV is 1.98.
+          # GitHub images currently ship 1.97.1; workspace MSRV is 1.100.1.
           rust-toolchain: stable
           command: build
           args: --release --locked --out dist --manifest-path crates/pyqql-edge/Cargo.toml
