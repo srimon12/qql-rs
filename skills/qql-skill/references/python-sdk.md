@@ -1,581 +1,133 @@
-# Python SDK (`pyqql`) Reference & Examples
+# Python SDK (`pyqql`) Quick Reference
 
-Native Python bindings via PyO3. Self-contained. Shared language rules live in `qql-query.md`, `qql-filters.md`, `qql-params.md`, `qql-embeddings.md`. This guide repeats the minimum needed to run alone.
-
-Language surface includes **Qdrant 1.19 / QQL 1.5** features expressible in QQL
-(`SHOW QUOTAS`, memory/`turbo4`, `MATCH PREFIX`, `SLICE`, `PARAMS (idf = …)`).
-Those statements execute through the same `Client.execute` path as older syntax
-when the connected backend supports them (quotas: **REST only**).
-
-**Route affinity** (`X-Qdrant-Route-Affinity`) is exposed on `Client` via the
-`route_affinity` constructor keyword (readable with `client.route_affinity`).
-See §2b below.
+Native Python bindings (PyO3) for QQL. Targets **Qdrant 1.20.3 / QQL 1.9**.
+This file covers the Python host surface only. Language rules live in the
+`qql-*.md` references and the website docs linked at the bottom.
 
 ## Install
 
 ```bash
-pip install pyqql
+pip install pyqql         # remote Qdrant over REST (or gRPC)
+pip install pyqql-edge    # in-process qdrant-edge, zero network
 ```
 
----
+Package version is `0.5.0`; the QQL language version it speaks is 1.9.
 
-## 1. Multi-tenant isolation + optional routing
-
-**Isolation** = `inject_filter` (always on untrusted QQL).  
-**Routing** = `SHARD '…'` in QQL (preferred) or `stmt.shard_key` after parse.  
-There is **no** `inject_shard_key`.
-
-```python
-from pyqql import parse, inject_filter, Client
-
-client = Client("http://localhost:6333")
-
-# Preferred when tenant is known: SHARD in the language
-stmt = parse("""
-  QUERY TEXT 'supply chain risks' FROM sec10k USING dense
-  SHARD 'honeywell' LIMIT 10
-""")[0]
-
-# Always force isolation (recursive into CTEs / prefetches)
-inject_filter(stmt, "tenant_id", "=", "honeywell")
-
-result = client.execute(stmt)
-
-# Host-resolved routing after parse (same AST field as SHARD):
-# stmt.shard_key = "honeywell"
-```
-
-Sparse IDF is **not** `inject_filter` and not a JSON corpus object. Write it in
-QQL. `compile` / execute lower `WHERE tenant_id = '…'` to Qdrant’s
-`params.idf.corpus` filter JSON — hosts do not build that dict.
-
-```python
-from pyqql import bind, compile
-
-# Isolation + routing + tenant-local sparse IDF stats (three different layers)
-qql = """
-QUERY TEXT :q FROM sec10k USING sparse
-WHERE tenant_id = :tenant
-SHARD :tenant
-PARAMS (idf = WHERE tenant_id = :tenant)
-LIMIT 10
-"""
-bound = bind(qql, {"q": "supply chain", "tenant": "honeywell"})
-route = compile(bound)
-# route["payload"]["params"]["idf"] ==
-#   {"corpus": {"must": [{"key": "tenant_id", "match": {"value": "honeywell"}}]}}
-```
-
----
-
-## 2. Client Constructor
+## Client constructors
 
 ```python
 Client(
     url="http://localhost:6333",
     api_key=None,
-    use_grpc=False,
-    embedder=None,
-    route_affinity=None,
+    use_grpc=False,          # True -> gRPC on :6334
+    embedder=None,           # pyqql.HttpEmbedder(...) or dict {endpoint, api_key, model, dimension}
+    route_affinity=None,     # Qdrant 1.19+ X-Qdrant-Route-Affinity; "" = unset
 )
 ```
 
-- `url`: Qdrant REST (or gRPC) endpoint
-- `api_key`: Optional API key for authenticated Qdrant instances (sent as `api-key` header)
-- `use_grpc`: Set `True` to use gRPC transport (requires `--features grpc` build)
-- `embedder`: A `pyqql.HttpEmbedder` instance or a dict with `endpoint`, `api_key`, `model`, `dimension` keys. Sparse BM25 is never computed client-side: on remote Qdrant, `qdrant/bm25` sparse text is sent to the server as an inference `Document` (Qdrant 1.15+), so HTTP embedders only configure dense/multi/image/rerank.
-- `route_affinity`: Optional Qdrant 1.19 read-affinity key, pinning reads to a
-  stable replica. Sent as `X-Qdrant-Route-Affinity` (REST) / gRPC metadata
-  `x-qdrant-route-affinity`. Empty string is treated as unset. Readable via
-  `client.route_affinity`.
+Sparse `qdrant/bm25` text is sent to the server as an inference `Document`;
+`embedder` configures dense / multi / image / rerank only.
+
+Edge (`pyqql-edge`) clients come from factory functions, not `Client()`:
 
 ```python
-# With API key
-client = Client("https://qdrant.example.com:6333", api_key="sk-...")
+import pyqql_edge
 
-# With gRPC
-client = Client("http://localhost:6334", use_grpc=True)
-
-# With embedder
-client = Client("http://localhost:6333", embedder={
-    "endpoint": "http://localhost:11434/v1/embeddings",
-    "api_key": "",
-    "model": "all-minilm:l6-v2",
-    "dimension": 384,
-})
-
-# With read affinity (Qdrant 1.19+)
-client = Client("http://localhost:6333", route_affinity="session-acme-42")
-print(client.route_affinity)  # "session-acme-42"
+client = pyqql_edge.local_executor("./qdrant_data", on_disk_payload=True, model=None)
+client = pyqql_edge.http_executor("./qdrant_data", "http://localhost:11434/v1/embeddings", "", "all-minilm:l6-v2", 384)
 ```
 
----
+`local_executor` also accepts `sparse_model`, `multi_model`, `image_model`,
+`reranker_model`, `cache_dir`, `show_download_progress`, `wal_segment_mb`.
 
-## 3. Schema-as-Code + Multi-Statement
+## API
 
-`execute()` and `parse()` auto-detect semicolon-delimited scripts. Same-collection QUERY statements are automatically grouped into a single network call.
-
-```python
-from pyqql import Client
-
-client = Client("http://localhost:6333")
-
-# Single statement
-client.execute("CREATE COLLECTION docs HYBRID (dense VECTOR(768, COSINE), sparse SPARSE)")
-
-# Multi-statement -- semicolons auto-detected, batch-executed
-client.execute("""
-  CREATE COLLECTION docs HYBRID (dense VECTOR(768, COSINE), sparse SPARSE)
-    WITH HNSW (m = 16)
-    WITH PARAMS (replication_factor = 3, shard_number = 4);
-
-  CREATE INDEX ON COLLECTION docs FOR title TYPE text;
-  CREATE INDEX ON COLLECTION docs FOR tenant_id TYPE keyword WITH (is_tenant = true);
-  CREATE SHARD KEY 'acme' ON COLLECTION docs WITH (shards_number = 2);
-""")
-```
-
-For programmatic manipulation (inspect/modify before executing), use `parse()`:
-
-```python
-from pyqql import parse, Client
-
-client = Client("http://localhost:6333")
-stmts = parse("QUERY 'a' FROM docs LIMIT 5; QUERY 'b' FROM docs LIMIT 5")
-
-# Inspect, inject filters, set shard keys...
-for stmt in stmts:
-    stmt.shard_key = "acme"
-    stmt.inject_filter("tenant_id", "=", "acme")
-
-# Execute all at once (auto-batched)
-results = client.execute(stmts)
-```
-
-For raw AST JSON without Python object allocation (parity with Node's
-`parseJson`), use `parse_json()`:
-
-```python
-from pyqql import parse_json
-
-ast_json = parse_json("QUERY 'a' FROM docs LIMIT 5")  # JSON string of the AST array
-```
-
----
-
-## 4. Batch Execution
-
-`execute()` accepts four input types. Lists and semicolon-delimited scripts are
-automatically batched. Pass `on_error="continue"` to collect per-statement
-failures; the default is `"stop"`.
-Every input form returns a native typed `ExecutionReport` (PyO3 class with
-dict-style `[]` / `.get()` access and report-level `ok` / `results` /
-`succeeded` / `failed` / `telemetry` — see §8).
-
-Typed exceptions: every error is a `pyqql.QqlError` subclass carrying
-`.code` / `.kind` / `.span` — catch `QqlSyntaxError`, `QqlValidationError`,
-`QqlExecutionError`, `QqlTransportError`, or `QqlBackendError` by code
-instead of string-matching (each also subclasses the builtin category it
-used to raise, so `except SyntaxError` / `ValueError` / `RuntimeError`
-keep working). Re-binding an already-bound `Stmt` with new params raises
-`QQL-BIND-ALREADY-BOUND`; an empty script raises
-`QQL-VALIDATION-EMPTY-SCRIPT`; a `close()`d client raises
-`QQL-CLIENT-CLOSED` on the next execute.
-
-Vector parameters: prefer the implicit `QUERY :vec USING <model> FROM …`
-spelling. `QUERY VECTOR :vec` now parses to the same statement (since
-0.4.0), but implicit+USING is the canonical documented form. Matrix params
-(list of number lists) bind as ColBERT multi-vectors on the `Stmt` path,
-and array-likes with `tolist()` (numpy arrays) bind directly.
-1-D C-contiguous float buffers (numpy `float32`/`float64`, `array.array`,
-memoryviews) bind as packed `f32` vectors with a single copy — prefer them
-over lists for bulk ingest; anything else keeps the `tolist()` path. A plain
-`list[float]` of 32+ elements also binds as a packed `F32Array` with one copy
-instead of a per-element walk; shorter lists and nested shapes keep exact list
-semantics, and payload values are never repacked.
-Whole-point upsert params: `UPSERT INTO c VALUES :rows` binds a point dict
-(`{id, vector, …payload}`) or a list of them (splicing N points) — the same
-shape as inline rows, so bulk ingest is data, not text. Pair with a prepared
-statement to skip re-parsing every batch. Better: skip the loop entirely
-with the helper, which prepares once and chunks for you:
-
-```python
-rows = [
-    {"id": 1, "vector": {"dense": [0.1, 0.2, 0.3]}, "tag": "a"},
-    {"id": 2, "vector": {"dense": [0.4, 0.5, 0.6]}, "tag": "b"},
-]
-report = client.upsert_many("docs", rows, batch_size=100)
-```
-`LIMIT 0` is rejected at parse time: Qdrant's query API requires
-`limit >= 1` (verified live — the server answers 422), so the failure
-surfaces at the parse gate instead of as a runtime 422. Unbound
-placeholders fail the same way on every path — `execute(str)` without
-params raises `QQL-BIND-MISSING-PARAM` before any request leaves.
-
-```python
-from pyqql import parse, Client
-
-client = Client("http://localhost:6333")
-
-# Single string
-result = client.execute("QUERY 'search' FROM docs USING dense LIMIT 10")
-
-# Single Stmt (pre-parsed, reusable)
-stmt = parse("QUERY 'search' FROM docs USING dense LIMIT 10")[0]
-result = client.execute(stmt)
-
-# Multi-statement (semicolons) -- simplest for scripts
-results = client.execute(
-    "QUERY 'a' FROM docs USING dense LIMIT 10;"
-    "QUERY 'b' FROM docs USING dense LIMIT 10;"
-    "QUERY 'c' FROM docs USING dense LIMIT 10;"
-)
-# -> 3 queries, 1 network call
-
-# Batch from a list of strings
-results = client.execute([
-    "QUERY 'a' FROM docs USING dense LIMIT 10",
-    "QUERY 'b' FROM docs USING dense LIMIT 10",
-    "QUERY 'c' FROM docs USING dense LIMIT 10",
-])
-
-# Batch from pre-parsed Stmts (parse once, reuse)
-stmts = [parse(f"QUERY '{q}' FROM docs USING dense LIMIT 10")[0] for q in ("a", "b", "c")]
-results = client.execute(stmts)
-```
-
----
-
-## 5. Stmt Manipulation
-
-The `Stmt` object supports programmatic modification before execution.
-
-```python
-from pyqql import parse, inject_filter
-
-stmt = parse("QUERY 'search' FROM docs USING dense LIMIT 10")[0]
-
-# Read / write the shard key
-stmt.shard_key = "acme"
-print(stmt.shard_key)  # -> "acme"
-
-# Numeric partitions: ints stay numeric end-to-end (never coerced to keywords)
-stmt.shard_key = 101
-print(stmt.shard_key)  # -> 101
-
-# Inject a tenant filter
-stmt.inject_filter("tenant_id", "=", "acme")
-
-# Serialise to JSON string or Python dict
-print(stmt.to_json())
-print(stmt.to_dict())
-
-# `inject_filter` takes equality and range ops (`=`, `>`, `>=`, `<`, `<=`,
-# case-insensitive); `!=` is rejected — use equality or rewrite the query.
-```
-
----
-
-## 6. Complex Retrieval
-
-Multi-stage hybrid retrieval with CTE, Fusion, and Rerank.
-
-Vector roles: `USING dense` / `USING sparse` / `USING colbert` without `AS`
-are resolved from the **collection schema** before embedding (dense, sparse, or
-multivector). Offline or explicit roles use `AS DENSE`, `AS SPARSE`, or
-`AS MULTI`. Names are not special-cased by spelling.
-
-Hybrid shorthand (dense + sparse fusion, same expand as `QUERY HYBRID`):
-
-```python
-client.execute(
-    "QUERY TEXT 'vector databases' FROM docs "
-    "USING HYBRID DENSE dense SPARSE sparse FUSION RRF LIMIT 10"
-)
-# or: "QUERY 'vector databases' FROM docs USING HYBRID LIMIT 10"
-```
-
-```python
-from pyqql import Client
-
-client = Client("http://localhost:6333")
-
-query = """
-WITH
-  dense  AS (QUERY TEXT 'vector databases' USING dense  LIMIT 100),
-  sparse AS (QUERY TEXT 'vector databases' USING sparse LIMIT 100),
-  fused  AS (
-    QUERY FUSION RRF FROM docs
-      PREFETCH (dense WHERE priority = 'high', sparse)
-      LIMIT 50
-  )
-QUERY RERANK TEXT 'vector databases' MODEL 'answerai-colbert-small-v1'
-  FROM docs
-  USING colbert
-  PREFETCH (fused)
-  LIMIT 10
-"""
-
-result = client.execute(query)
-
-# Multivector nearest (collection has colbert WITH MULTIVECTOR)
-# client.execute("QUERY TEXT 'q' FROM docs USING colbert LIMIT 10")
-# Offline without schema: "... USING colbert AS MULTI LIMIT 10"
-#
-# Cross-encoder (client-side pair scorer; host needs rerank_pairs):
-# WITH c AS (QUERY TEXT 'q' FROM docs USING dense LIMIT 50)
-# QUERY CROSS RERANK TEXT 'q' MODEL 'bge-reranker-base' ON FIELD text
-#   FROM docs PREFETCH (c) LIMIT 10
-```
-
-## 7. Parameter Binding & Prepared Queries
-
-Substitute named (`:name`) or positional (`?`) parameters safely into queries:
-
-```python
-from pyqql import Client, bind, parse
-
-client = Client("http://localhost:6333")
-
-# Direct execution with named parameters
-report = client.execute(
-    "QUERY TEXT :query FROM docs WHERE category = :cat AND rating >= :min_rating LIMIT :limit",
-    params={"query": "machine learning", "cat": "tech", "min_rating": 4.5, "limit": 10},
-)
-
-# Direct execution with positional parameters
-report = client.execute(
-    "QUERY TEXT ? FROM docs WHERE category = ? LIMIT ?",
-    params=["machine learning", "tech", 10],
-)
-
-# Prepared statements: parse once, execute repeatedly with different parameters
-stmt = parse("QUERY TEXT :query FROM docs WHERE category = :cat LIMIT :limit")[0]
-report = client.execute(stmt, params={"query": "neural nets", "cat": "ai", "limit": 5})
-
-# Direct compile route from prepared statement (no re-parsing required)
-route = stmt.compile_route(params={"query": "neural nets", "cat": "ai", "limit": 5})
-print(route["path"], route["payload"])
-
-# Standalone AST statement binding
-bound_stmt = stmt.bind({"query": "search term", "cat": "tech", "limit": 5})
-print(bound_stmt)  # Formatted QQL string
-
-# Nested dictionary parameters (automatically flattened to dotted keys like :loc.lat)
-geo_query = "QUERY 'coffee' FROM venues WHERE location GEO_RADIUS { center: {lat: :loc.lat, lon: :loc.lon}, radius: :rad } LIMIT 5"
-report = client.execute(geo_query, params={"loc": {"lat": 52.52, "lon": 13.40}, "rad": 1000})
-
-# Statement-scoped parameters for multi-statement batches
-# (length must match the statement count exactly — QQL-BIND-BATCH-LENGTH
-# otherwise; a scalar list like [1, 2] is a shared positional list, never
-# per-statement. Single-container rule: with 1 statement, params=[[1, 2]] unrolls
-# as a 1-element container list binding [1, 2] to statement 0 positionally,
-# never as a positional matrix)
-batch_stmts = [
-    "QUERY TEXT :q FROM docs LIMIT 5",
-    "QUERY TEXT :q FROM articles LIMIT 10",
-]
-report = client.execute(batch_stmts, params=[{"q": "quantum"}, {"q": "relativity"}])
-
-# Vector truncation for readable logging (avoids dumping hundreds of float literals)
-vec_query = "QUERY :vec FROM docs LIMIT 5"
-print(bind(vec_query, {"vec": [0.1] * 384}, truncate_vectors=True))
-# -> QUERY [0.10, 0.10, ... (384 dims)] FROM docs LIMIT 5
-```
-
----
-
-## 8. Typed Result Accessors & `ExecutionReport`
-
-`client.execute()` returns a native typed `ExecutionReport` (PyO3 class with dict-style `[]` / `.get()` access and report-level `ok` / `results` / `succeeded` / `failed` / `telemetry`).
-
-```python
-from pyqql import Client, ScoredPoint
-
-client = Client("http://localhost:6333")
-
-# 1. Accessing hits with .hits() -> List[ScoredPoint]
-report = client.execute("QUERY TEXT 'neural search' FROM docs LIMIT 5")
-for hit in report.hits():
-    # hit is a native ScoredPoint (id, score, payload, text, collection, vector):
-    print(hit.id)         # int (e.g. 42) or str (UUID) -- numeric IDs are preserved as ints!
-    print(hit.score)      # float, e.g. 0.892 (shortest f32 round-trip)
-    print(hit.payload)    # dict with document payload
-    print(hit.text)       # derived from hit.payload.get("text"), None when absent/non-string
-    print(hit.collection) # source collection for cross-collection ops, else None
-    print(hit.vector)     # dense / sparse / multi-dense / named vectors when WITH VECTOR, else None
-    print(hit["title"])   # dict-like subscript access to hit.payload
-    print(hit.get("url")) # dict-like get() with optional default
-    print(hit.without_payload()) # copy with payload stripped
-
-# 2. Shortcut: execute_hits() returns List[ScoredPoint] directly
-hits = client.execute_hits("QUERY TEXT 'neural search' FROM docs LIMIT 5")
-
-# 3. Facet queries -> .facet() returns normalized [{value: ..., count: ...}]
-report = client.execute("FACET category FROM docs LIMIT 10")
-for item in report.facet():
-    print(item["value"], item["count"])
-
-# 4. Count queries -> .count() returns integer count
-report = client.execute("COUNT FROM docs WHERE category = 'tech'")
-print("Total matches:", report.count())
-
-# 5. Point retrieval -> .points() returns retrieved points
-report = client.execute("QUERY POINTS (1, 2, 3) FROM docs")
-points = report.points()
-
-# 6. Grouped queries -> .groups() returns [{id, hits: [ScoredPoint, ...]}]
-report = client.execute("QUERY TEXT 'neural search' FROM docs GROUP BY category LIMIT 5")
-for group in report.groups():
-    print(group["id"], [h.id for h in group["hits"]])
-
-# 7. Collection / shard / quota metadata accessors (per statement index)
-print(report.ids())          # [hit.id, ...] for point operations
-print(report.collections())  # SHOW COLLECTIONS -> [name, ...]
-print(report.collection())   # SHOW COLLECTION -> CollectionInfo dict (status, points_count, ...)
-print(report.shard_keys())   # SHOW SHARD KEYS -> [str | int, ...]
-print(report.quotas())       # quota config dict or None
-
-# 8. Offline reports for tests/mocks (no dict hydration):
-# ExecutionReport({...}) is replaced by ExecutionReport.from_results([...]).
-offline = ExecutionReport.from_results([
-    {"operation": "QUERY", "hits": [{"id": 1, "score": 0.95}]},
-    {"operation": "COUNT", "count": 42},
-])
-```
-
-| `from_results` spec key | Meaning |
+| Call | Notes |
 |---|---|
-| `hits` | list of `{id, score?, payload?, collection?, vector?}` |
-| `groups` | list of `{id, hits}` |
-| `count` | int COUNT result (or a mutation's affected count) |
-| `facet` | list of `{value, count}` |
-| `collections` | list of collection names |
-| `collection` | collection-info dict (`status`, `points_count`, …) |
-| `shard_keys` | list of strings or non-negative ints |
-| `quotas` | quota-config dict (`enabled`, `max_disk_usage_percent`, …) |
+| `client.execute(query, *, params=None, on_error="stop")` | `str`, `Stmt`, or list; semicolon scripts auto-detected; returns `ExecutionReport` |
+| `await client.execute_async(...)` | async twin; `execute_hits` / `execute_async_hits` return `List[ScoredPoint]` |
+| `client.execute(..., on_error="continue")` | collect per-statement failures instead of stopping |
+| `pyqql.parse(qql) -> List[Stmt]`, `parse_json(qql) -> str` | `Stmt` has no constructor |
+| `stmt.bind(params) -> Stmt` | prepared statement; re-binding raises `QQL-BIND-ALREADY-BOUND` |
+| `pyqql.bind(query, params, *, truncate_vectors=False)` | standalone binding (`:name` dict or `?` list) |
+| `stmt.compile_route(params=None)`, `pyqql.compile(qql, params=None)` | offline REST route `{stmt_type, method, path, payload}` |
+| `stmt.inject_filter(field, op, value)`, `pyqql.inject_filter(query, field, op, value)` | tenant isolation; see `qql-multitenancy.md` |
+| `stmt.shard_key` | `str` or `int`; same field as QQL `SHARD` |
+| `client.upsert_many(collection, rows, *, batch_size=100, on_error="stop")` | bulk ingest of point dicts |
+| `client.scroll_cursor(collection, *, batch_size=100, where="", params=None, ...)` | lazy paging |
+| `pyqql.explain(query) -> dict` | never raises; bad input gives `{"ok": False, "error": ...}` |
+| `client.explain_analyze(query, *, params=None)` | plan + phase timings + server telemetry |
+| `pyqql.connect(url)` | PEP 249 cursor subset |
 
----
+`ExecutionReport`: `ok`, `results` (list of `ExecResponse`), `succeeded`,
+`failed`, `telemetry`; accessors `hits()`, `points()`, `ids()`, `count()`,
+`facet()`, `groups()`, `collections()`, `collection()`, `shard_keys()`, `quotas()`.
 
-## 9. Async Execution
+Errors are `pyqql.QqlError` subclasses with `.code` / `.kind` / `.span`:
+`QqlSyntaxError`, `QqlValidationError`, `QqlExecutionError`, `QqlTransportError`,
+`QqlBackendError`. `from pyqql import compile` shadows the builtin; use `pyqql.compile`.
+
+### Batch `on_error` and `batch_error`
+
+`BATCH { ... } PARAMS (on_error = 'fail_query')` isolates a failing member
+(Qdrant 1.20.3). That result in `report.results` has `ok=False`, `data=None`,
+`message="QQL-BATCH-QUERY-ERROR [<code>]: <message>"` and a `batch_error` key:
 
 ```python
-import asyncio
-from pyqql import Client
-
-async def main():
-    client = Client("http://localhost:6333")
-    result = await client.execute_async(
-        "QUERY TEXT :q FROM docs USING dense LIMIT :lim",
-        params={"q": "search", "lim": 5},
-    )
-
-asyncio.run(main())
+QueryBatchErrorCode = Literal["point_not_found", "not_found", "bad_request", "other"]
+# QueryBatchError: {"code": QueryBatchErrorCode, "message": str, "point_id"?: int | str}
+# point_id is present only when code == "point_not_found"
+for r in report.results:
+    if err := r.get("batch_error"):
+        print(err["code"], err["message"], err.get("point_id"))
 ```
 
----
+On edge, `'fail_query'` fails with `QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR`.
+Do not confuse this with the client-level `on_error="stop"|"continue"` option.
 
-## 10. Free Functions & Explain
+## Modern snippet (Qdrant 1.20.3)
 
 ```python
 import pyqql
 
-stmt = pyqql.parse("QUERY 'x' FROM docs LIMIT 5")[0]        # Parse one statement
-stmts = pyqql.parse("QUERY 'a' FROM docs; COUNT FROM docs") # Parse a script
-ok = pyqql.is_valid("QUERY 'x' FROM docs LIMIT 5")          # Validate without returning the AST
-tokenized = pyqql.tokenize("QUERY 'x' FROM docs LIMIT 5")   # Lex into tokens
-result = pyqql.inject_filter(stmt, "tenant_id", "=", "acme") # Inject filter
-route = pyqql.compile("QUERY 'x' FROM docs LIMIT 5")  # Lower to REST route (no execute)
+client = pyqql.Client("http://localhost:6333")
 
-# Hierarchical ASCII tree plan. Unlike `nqql` / `qql-wasm` `explain`
-# (which throw on invalid QQL), this never raises: bad input yields
-# `{"ok": False, "query": ..., "error": ...}`.
-plan_dict = pyqql.explain("QUERY TEXT 'hello' FROM docs USING dense LIMIT 10")
-print(plan_dict["plan"])
-# Query Plan
-# └── Target: docs
-#     ├── Query: text('hello') via dense
-#     └── Limit: 10
-
-# Standalone parameter binding
-bound = pyqql.bind("QUERY TEXT :q FROM docs LIMIT :lim", {"q": "test", "lim": 10})
-```
-
-Note: `from pyqql import compile` shadows Python's builtin `compile` — prefer `pyqql.compile(...)` or alias on import (`from pyqql import compile as qql_compile`).
-
----
-
-## 11. PEP 249 Cursor (`pyqql.connect`)
-
-A pragmatic DB-API 2.0 subset for pipeline and analytics interop (`pd.DataFrame(cursor.fetchall(), columns=[d[0] for d in cursor.description])` works out of the box). Pure-Python wrapper over `Client` — no new engine path. Qdrant is not relational: `commit()` is a documented no-op (operations auto-commit; use `WAIT true`), `rollback()` raises `NotSupportedError`, and there is no `callproc` / `setinputsizes` / `setoutputsize`.
-
-```python
-import pyqql
-
-conn = pyqql.connect("http://localhost:6333")
-cursor = conn.cursor()
-
-cursor.execute(
-    "QUERY TEXT :q FROM docs WHERE category = :cat LIMIT :lim",
-    {"q": "neural nets", "cat": "ai", "lim": 10},
+# Native BM25 over a full-text payload index (nothing is embedded)
+client.execute("CREATE INDEX ON COLLECTION docs FOR body TYPE text "
+               "WITH (tokenizer = 'word', scoring = 'bm25')")
+hits = client.execute_hits(
+    "QUERY TEXT :q FROM docs USING body AS TEXT "
+    "PARAMS (bm25_k = 1.2, bm25_b = 0.75) LIMIT 10",
+    params={"q": "vector databases"},
 )
-print(cursor.description)  # (("id", ...), ("score", ...), ("payload", ...)) 7-tuples
-for row in cursor:         # lazy iteration; fetchone() returns None when drained
-    print(row)             # (id, score, payload) tuples aligned with description
-print(cursor.rowcount)     # hit count, or -1 when indeterminate
 
-# Bulk ingest delegates to upsert_many (prepared once, chunked transport)
-cursor.executemany("UPSERT INTO docs VALUES :rows", [{"rows": batch} for batch in batches])
-
-# Multi-statement scripts isolate result sets; navigate with nextset():
-cursor.execute("SCROLL FROM docs LIMIT 5; COUNT FROM docs;")
-scroll_rows = cursor.fetchall()  # description: (id, score, payload)
-if cursor.nextset():
-    count_rows = cursor.fetchall()  # description: (count,)
-
-conn.commit()    # no-op
-conn.close()
-```
-
-Exception mapping (single hierarchy — native errors *are* these classes, no translation): `QqlSyntaxError` → `ProgrammingError`, `QqlValidationError` → `ProgrammingError` + `DataError`, `QqlTransportError` → `OperationalError`, `QqlBackendError` → `OperationalError`, closed-handle misuse → `InterfaceError`. `except QqlError` still catches everything.
-
----
-
-## 12. Execution Profiling (`explain_analyze` + Telemetry)
-
-`client.explain_analyze()` runs one statement and returns the static plan plus measured timings — client phases (`parse_ms`, `prepare_plan_ms`, `dispatch_ms`, `decode_ms`, `total_ms`) and honest server telemetry (`server_time_s` from Qdrant's `time` field, `usage` hardware/inference counters when the backend reports them; absent on a route means `None`, never an error). Every `ExecutionReport` result also carries a per-result `telemetry` object with the same shape. Batches fail closed — analyze entries separately.
-
-```python
-report = client.explain_analyze(
-    "QUERY TEXT :q FROM docs USING dense LIMIT :lim",
-    params={"q": "neural nets", "lim": 10},
-)
-print(report["plan"])            # static plan summary
-print(report["phases"])          # {"parse_ms": ..., "dispatch_ms": ..., ...}
-print(report["server_time_s"])   # seconds Qdrant spent, when reported
-print(report["results"][0]["telemetry"])  # {"time_s": ..., "usage": {...} | None}
-```
-
----
-
-## 13. Formula Queries & Qdrant SDK Interop
-
-In QQL, formula queries are declarative SQL-like strings executed directly via `client.execute()`:
-
-```python
+# Hybrid weighted DBSF: one weight per PREFETCH leg, in PREFETCH order
 report = client.execute("""
-    WITH candidates AS (
-        QUERY TEXT 'distributed systems' FROM docs USING dense LIMIT 100
-    )
-    QUERY FORMULA score * 0.8 + LOG(citation_count + 1.0) * 0.2
-    DEFAULTS (score = 0.0, citation_count = 0)
-    FROM docs
-    PREFETCH (candidates)
-    LIMIT 10;
-""")
+WITH
+  dense   AS (QUERY TEXT :q FROM docs USING dense  LIMIT 100),
+  lexical AS (QUERY TEXT :q FROM docs USING body AS TEXT LIMIT 100)
+QUERY FUSION DBSF FROM docs PREFETCH (dense, lexical)
+PARAMS (weights = [0.75, 0.25]) LIMIT 10
+""", params={"q": "vector databases"})
+
+# turbo8 storage + PiPNN graph-build controls
+client.execute("CREATE COLLECTION vecs (dense VECTOR(384, COSINE) "
+               "WITH VECTOR (datatype = 'turbo8')) "
+               "WITH HNSW (indexing_algorithm = 'auto', indexing_effort = 'medium')")
 ```
 
-### Critical Guidance on `qdrant_client.models.FormulaQuery`
-- **Do not wrap QQL strings in `models.FormulaQuery`**: The official Qdrant Python SDK (`qdrant-client`) provides a class named `models.FormulaQuery`. However, it expects an object tree of `Expression` classes (e.g. `models.SumExpression(...)`), **not a query string**. Passing a QQL string to `models.FormulaQuery` triggers a 400 Bad Request: `"Invalid payload variable"`.
-- **Use `Client.execute()` natively**: `pyqql.Client.execute()` parses, plans, and converts formula expressions directly into Qdrant's wire format without manual expression trees.
-- **Prefer bare `score` over `$score`**: While `$score` is valid QQL, POSIX shells (bash, zsh) replace `$score` inside double quotes with an empty string `""`. Bare `score` is canonical, shell-safe, and automatically mapped to wire `"$score"`.
+Use `PARAMS (weights = [...])` for fusion weights. The old AST JSON key
+`rrf_weights` still deserializes, but the formatter emits `weights`.
+
+## More detail
+
+- Query forms, fusion, rerank, `AS TEXT`: [qql-query.md](qql-query.md)
+- Collections, indexes, `turbo8`, PiPNN: [qql-ddl.md](qql-ddl.md)
+- Filters: [qql-filters.md](qql-filters.md)
+- Tenant isolation and shard routing: [qql-multitenancy.md](qql-multitenancy.md), [inject-filter.md](inject-filter.md)
+- Placeholders and prepared statements: [qql-params.md](qql-params.md)
+- `BATCH` syntax: [qql-read.md](qql-read.md)
+- Python SDK docs: https://qql.veristamp.in/docs/sdks/python/
+- Python edge docs: https://qql.veristamp.in/docs/edge/python/
+- Error codes: https://qql.veristamp.in/docs/reference/error-codes/
+- Runnable examples: `examples/quickstart.py`, `examples/python/`
