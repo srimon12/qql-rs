@@ -127,7 +127,7 @@ Use `PARAMS (weights = [...])` for fusion weights. The old AST JSON key
 - Query forms, fusion, rerank, `AS TEXT`: [qql-query.md](qql-query.md)
 - Collections, indexes, `turbo8`, PiPNN: [qql-ddl.md](qql-ddl.md)
 - Filters: [qql-filters.md](qql-filters.md)
-- Tenant isolation and shard routing: [qql-multitenancy.md](qql-multitenancy.md), [inject-filter.md](inject-filter.md)
+- Tenant isolation and shard routing: [qql-multitenancy.md](qql-multitenancy.md) (includes `inject_filter`)
 - Placeholders and prepared statements: [qql-params.md](qql-params.md)
 - `BATCH` syntax: [qql-read.md](qql-read.md)
 - Node SDK docs: https://qql.veristamp.in/docs/sdks/node/
