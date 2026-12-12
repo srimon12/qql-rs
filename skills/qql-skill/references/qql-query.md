@@ -71,7 +71,35 @@ Key decisions:
 - Bare `USING HYBRID` needs schema with exactly one dense and one sparse vector. Name them explicitly when the collection holds more than one of either kind.
 - `FUSION` defaults to `RRF`. Use `FUSION DBSF` for distribution-based score fusion.
 - RRF tuning lives in `PARAMS (rrf_k = 60, rrf_weights = [0.8, 0.2])`. Never in `WITH (...)`.
-- Sparse leg embeds with local BM25. Query weights stay unit. Document weights use tf saturation. See `qql-embeddings.md`.
+- Sparse leg uses Qdrant BM25: server-side `qdrant/bm25` inference on remote Qdrant, `qdrant-edge` `EdgeBm25` on Edge. QQL does not tokenize or score. See `qql-embeddings.md`. For payload-field BM25 without a sparse vector, see section 3a.
+
+## 3a. Native full-text BM25 (`AS TEXT`)
+
+Problem: keyword relevance over a payload field, with no sparse vector and no embedding. Needs Qdrant 1.20+ or `qdrant-edge` 0.9.0+ and a text index created with `scoring = 'bm25'`.
+
+```sql
+CREATE INDEX ON COLLECTION docs FOR body TYPE text WITH (tokenizer = 'code', scoring = 'bm25');
+
+QUERY TEXT 'vector database' FROM docs USING body AS TEXT LIMIT 10;
+
+QUERY TEXT 'vector database' FROM docs USING body AS TEXT
+  WHERE lang = 'en'
+  PARAMS (bm25_k = 1.2, bm25_b = 0.75)
+  LIMIT 10;
+
+WITH
+  semantic AS (QUERY 'vector database' USING dense LIMIT 100),
+  lexical AS (QUERY TEXT 'vector database' USING body AS TEXT LIMIT 100)
+QUERY FUSION RRF FROM docs PREFETCH (semantic, lexical) LIMIT 10;
+```
+
+Key decisions:
+
+- `USING <field> AS TEXT` names a payload field with a full-text index, not a vector. QQL lowers it to Qdrant's native `TextQuery`. Nothing is embedded and QQL does no tokenizing or scoring.
+- Only `QUERY TEXT '…'` is valid. `MODEL`, `OPTIONS`, vector or image inputs, `MMR`, `AS MULTI`, and `AS TEXT` on RECOMMEND/CONTEXT/DISCOVER/RERANK fail with `QQL-PLAN-VECTOR-KIND`.
+- `PARAMS (bm25_k = <n>, bm25_b = <n>)` override BM25 per query: `bm25_k >= 0`, `bm25_b` in `[0, 1]`. Either alone is fine. On any other query they fail with `QQL-VALIDATION-SEARCH-PARAM`. `WHERE` goes before `PARAMS`.
+- A text query works at top level and as a `PREFETCH` stage (put `bm25_*` on the text stage, `rrf_*` on the fusion query). Remote and Edge both run it.
+- Without `scoring = 'bm25'` on the index, the server default text ranking applies. Pre-1.20 servers: use the sparse `Qdrant/bm25` path in section 3.
 
 ## 4. Fusion over prefetches
 

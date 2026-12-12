@@ -212,5 +212,25 @@
       "  LIMIT ${4:10};"
     ],
     "description": "Tenant-scoped sparse IDF: WHERE + SHARD + PARAMS idf"
+  },
+  "Native BM25 text query": {
+    "prefix": ["qbm25"],
+    "body": [
+      "QUERY TEXT '${1:search}' FROM ${2:collection}",
+      "  USING ${3:body} AS TEXT",
+      "  PARAMS (bm25_k = ${4:1.2}, bm25_b = ${5:0.75})",
+      "  LIMIT ${6:10};"
+    ],
+    "description": "Native full-text BM25 over a text index (Qdrant 1.20+ / Edge 0.9+)"
+  },
+  "Text index with BM25 scoring": {
+    "prefix": ["qbm25index"],
+    "body": [
+      "CREATE INDEX ON COLLECTION ${1:collection}",
+      "  FOR ${2:body}",
+      "  TYPE text",
+      "  WITH (tokenizer = '${3|word,whitespace,prefix,multilingual,code|}', scoring = 'bm25');"
+    ],
+    "description": "Text payload index with native BM25 scoring"
   }
 }

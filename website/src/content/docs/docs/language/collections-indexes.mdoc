@@ -192,6 +192,26 @@ CREATE INDEX ON COLLECTION research FOR body TYPE text WITH (stopwords = {langua
 ```
 {% /qqlExample %}
 
+### Native BM25 text index (Qdrant 1.20+)
+
+Add `scoring = 'bm25'` to a `TYPE text` index to rank it with Qdrant's native
+BM25. Pair it with `tokenizer = 'code'` for identifiers and source text. Query
+the field with `USING <field> AS TEXT`
+(see [Queries](/docs/language/queries/#native-full-text-bm25-as-text)):
+
+{% qqlExample title="Text index with BM25 scoring and code tokenizer" %}
+```sql
+CREATE INDEX ON COLLECTION repo FOR source TYPE text WITH (tokenizer = 'code', scoring = 'bm25');
+
+CREATE INDEX ON COLLECTION repo FOR notes TYPE text WITH (scoring = 'bm25', lowercase = true, stopwords = 'english');
+```
+{% /qqlExample %}
+
+`scoring` accepts only `'bm25'` and `tokenizer` accepts `'word'`,
+`'whitespace'`, `'prefix'`, `'multilingual'`, or `'code'`; anything else fails
+with `QQL-PLAN-INDEX-OPTION`. BM25 `k` and `b` are not index options: set
+them per query with `PARAMS (bm25_k, bm25_b)`.
+
 `CREATE INDEX ... WITH (...)` accepts the following options:
 
 | Option | Type |
@@ -199,7 +219,8 @@ CREATE INDEX ON COLLECTION research FOR body TYPE text WITH (stopwords = {langua
 | `is_tenant`, `on_disk`, `enable_hnsw` | boolean |
 | `lowercase`, `ascii_folding`, `phrase_matching`, `lookup`, `range`, `is_principal`, `prefix` | boolean |
 | `min_token_len`, `max_token_len` | non-negative integer |
-| `tokenizer` | string |
+| `tokenizer` | `'word'`, `'whitespace'`, `'prefix'`, `'multilingual'`, or `'code'` |
+| `scoring` | `'bm25'` (text indexes, Qdrant 1.20+) |
 | `stemmer` | string |
 | `stopwords` | string list, bare language name, or `{languages, custom}` set |
 | `memory` | `'cold'`, `'cached'`, or `'pinned'` |

@@ -210,6 +210,22 @@ QUERY CROSS RERANK TEXT '\${2:search}' MODEL '\${4:cross-encoder}' ON FIELD \${5
     detail: "ColBERT multivector nearest search",
   },
   {
+    label: "QUERY TEXT BM25",
+    insertText: `QUERY TEXT '\${1:search}' FROM \${2:collection}
+  USING \${3:body} AS TEXT
+  PARAMS (bm25_k = \${4:1.2}, bm25_b = \${5:0.75})
+  LIMIT \${6:10};`,
+    detail: "Native full-text BM25 over a text index (Qdrant 1.20+ / Edge 0.9+)",
+  },
+  {
+    label: "CREATE INDEX TEXT BM25",
+    insertText: `CREATE INDEX ON COLLECTION \${1:collection}
+  FOR \${2:body}
+  TYPE text
+  WITH (tokenizer = '\${3|word,whitespace,prefix,multilingual,code|}', scoring = 'bm25');`,
+    detail: "Text payload index with native BM25 scoring",
+  },
+  {
     label: "QUERY ACORN",
     insertText: `QUERY TEXT '\${1:search}' FROM \${2:collection} USING \${3:dense}
   PARAMS (acorn = true, max_selectivity = \${4:0.5})

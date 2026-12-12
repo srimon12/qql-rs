@@ -108,6 +108,8 @@ QQL 1.7 also adds trailing `WAIT true | false` on UPSERT, DELETE, CLEAR/DELETE P
 
 QQL 1.8 adds a point-level `WITH PAYLOAD { … }` suffix on `UPSERT … VALUES` so payload keys named `id` or `vector` no longer collide with the point envelope. Flat point sugar is unchanged. See [Data operations](/docs/language/data-operations/).
 
+QQL 1.9 adds native full-text BM25: `USING <field> AS TEXT` (a new `AS` kind that targets a payload field with a text index), the `bm25_k` / `bm25_b` query `PARAMS`, and `scoring = 'bm25'` on `CREATE INDEX … TYPE text`. Client-side BM25 inference and its `bm25*` options were removed. See [Queries](/docs/language/queries/#native-full-text-bm25-as-text).
+
 - Within one major version, every program valid in an earlier minor release
   must stay valid with the same meaning and canonical AST. A minor release may
   only make previously invalid source valid by adding syntax.
