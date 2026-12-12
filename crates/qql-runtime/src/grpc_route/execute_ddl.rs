@@ -306,6 +306,7 @@ pub(crate) async fn execute_list_collections(
     Ok(BackendResponse {
         data: ExecData::Collections(resp.collections.into_iter().map(|c| c.name).collect()),
         telemetry,
+        batch_error: None,
     })
 }
 
@@ -327,6 +328,7 @@ pub(crate) async fn execute_get_collection(
     Ok(BackendResponse {
         data: ExecData::Collection(collection_info_from_grpc(&info)),
         telemetry,
+        batch_error: None,
     })
 }
 
@@ -361,5 +363,6 @@ pub(crate) async fn execute_list_shard_keys(
     Ok(BackendResponse {
         data: ExecData::ShardKeys(keys),
         telemetry,
+        batch_error: None,
     })
 }

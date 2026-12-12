@@ -14,6 +14,9 @@ use serde::Serialize;
 pub struct QueryBatchRequest {
     /// Lowered request bodies, one per `POST /points/query` call.
     pub searches: Vec<QueryRequest>,
+    /// Qdrant 1.20.3 `on_error` (`fail_batch` | `fail_query`); omitted when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_error: Option<qql_core::ast::BatchErrorMode>,
 }
 
 // ── Query types ────────────────────────────────────────────────

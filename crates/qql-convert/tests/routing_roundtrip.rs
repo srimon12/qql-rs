@@ -210,6 +210,30 @@ fn batch_endpoints_decode_to_single_block() {
         convert_json(&shared, None).expect("query batch with timeout"),
         ["BATCH {\n  QUERY [0.1] FROM docs LIMIT 1;\n} PARAMS (timeout = 30)"]
     );
+    let isolated = wrapped(
+        "POST",
+        "/collections/docs/points/query/batch",
+        serde_json::json!({"on_error": "fail_query", "searches": [
+            {"query": {"nearest": [0.1]}, "limit": 1},
+        ]}),
+    );
+    assert_eq!(
+        convert_json(&isolated, None).expect("query batch with on_error"),
+        ["BATCH {
+  QUERY [0.1] FROM docs LIMIT 1;
+} PARAMS (on_error = 'fail_query')"]
+    );
+    let bad_mode = wrapped(
+        "POST",
+        "/collections/docs/points/query/batch",
+        serde_json::json!({"on_error": "skip", "searches": [
+            {"query": {"nearest": [0.1]}, "limit": 1},
+        ]}),
+    );
+    assert!(
+        convert_json(&bad_mode, None).is_err(),
+        "unknown on_error fails closed"
+    );
     let ops = wrapped(
         "POST",
         "/collections/docs/points/batch",

@@ -79,6 +79,9 @@ impl<'a> AstLowerer<'a> {
                         "consistency" => {
                             params.consistency = Some(read_consistency(value, &key, key_span)?)
                         }
+                        // Qdrant 1.20.3 query-batch error mode; the planner
+                        // accepts it only on a `BATCH { … }` query header.
+                        "on_error" => params.on_error = Some(batch_error_mode(value, key_span)?),
                         _ => {
                             return Err(QqlError::validation(
                                 "QQL-VALIDATION-SEARCH-PARAM",
@@ -403,6 +406,21 @@ fn unit_interval(value: Value, key: &str, span: Span) -> Result<f64, QqlError> {
         ));
     }
     Ok(value)
+}
+
+/// Query-batch `on_error`: `'fail_batch'` | `'fail_query'`.
+fn batch_error_mode(value: Value, span: Span) -> Result<crate::ast::BatchErrorMode, QqlError> {
+    let mode = match value {
+        Value::Str(s) => crate::ast::BatchErrorMode::parse(&s.to_ascii_lowercase()),
+        _ => None,
+    };
+    mode.ok_or_else(|| {
+        QqlError::validation(
+            "QQL-VALIDATION-BATCH-ON-ERROR",
+            "on_error must be 'fail_batch' or 'fail_query'",
+            Some(span),
+        )
+    })
 }
 
 /// OpenAPI `ReadConsistency`: integer factor or majority|quorum|all.

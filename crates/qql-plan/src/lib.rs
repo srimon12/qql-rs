@@ -134,4 +134,40 @@ mod qdrant_1_20_3_surface_tests {
         };
         assert_eq!(request.options.nested.as_deref(), Some("offers"));
     }
+
+    #[test]
+    fn batch_on_error_lowers_to_query_batch_body() {
+        let b = body(
+            "BATCH { QUERY [0.1] FROM docs LIMIT 1; QUERY [0.2] FROM docs LIMIT 2; } PARAMS (on_error = 'fail_query')",
+        );
+        assert_eq!(b["on_error"], "fail_query");
+        assert_eq!(b["searches"].as_array().map(Vec::len), Some(2));
+        let plain = body("BATCH { QUERY [0.1] FROM docs LIMIT 1; }");
+        assert!(plain.get("on_error").is_none(), "unset on_error is omitted");
+        let stmt = Parser::parse(
+            "BATCH { QUERY [0.1] FROM docs LIMIT 1; } PARAMS (on_error = 'fail_batch')",
+        )
+        .unwrap();
+        let PlannedOperation::Batch { on_error, .. } = plan(&stmt).unwrap() else {
+            panic!("expected Batch");
+        };
+        assert_eq!(on_error, Some(qql_core::ast::BatchErrorMode::FailBatch));
+    }
+
+    #[test]
+    fn on_error_fails_closed_outside_query_batch_headers() {
+        for source in [
+            "QUERY [0.1] FROM docs PARAMS (on_error = 'fail_query') LIMIT 5",
+            "BATCH { DELETE FROM docs WHERE id = 2; } PARAMS (on_error = 'fail_query')",
+            "BATCH { QUERY [0.1] FROM docs PARAMS (on_error = 'fail_query') LIMIT 1; }",
+            "QUERY FUSION RRF FROM docs PREFETCH (QUERY [0.1] USING a PARAMS (on_error = 'fail_query') LIMIT 5, QUERY [0.2] USING b LIMIT 5) LIMIT 10",
+        ] {
+            let stmt = Parser::parse(source).unwrap();
+            let code = plan(&stmt).unwrap_err().code;
+            assert!(
+                code == "QQL-VALIDATION-BATCH-ON-ERROR" || code == "QQL-PLAN-PREFETCH-PARAMS",
+                "{source}: {code}"
+            );
+        }
+    }
 }

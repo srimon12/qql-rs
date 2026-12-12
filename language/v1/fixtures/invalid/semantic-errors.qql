@@ -91,3 +91,26 @@ QUERY FUSION DBSF FROM docs PREFETCH (QUERY [0.1] USING a LIMIT 5, QUERY [0.2] U
 -- @case search-param-unknown-key
 -- @error QQL-VALIDATION-SEARCH-PARAM
 QUERY [0.1] FROM docs PARAMS (hnsw_eff = 64) LIMIT 5;
+
+-- @case on-error-single-query
+-- @error QQL-VALIDATION-BATCH-ON-ERROR
+QUERY [0.1] FROM docs PARAMS (on_error = 'fail_query') LIMIT 5;
+
+-- @case on-error-mutation-batch
+-- @error QQL-VALIDATION-BATCH-ON-ERROR
+BATCH {
+  DELETE FROM docs WHERE id = 2;
+} PARAMS (on_error = 'fail_query');
+
+-- @case on-error-batch-member
+-- @error QQL-VALIDATION-BATCH-ON-ERROR
+BATCH {
+  QUERY [0.1] FROM docs PARAMS (on_error = 'fail_query') LIMIT 1;
+};
+
+-- @case on-error-unknown-mode
+-- @error QQL-VALIDATION-BATCH-ON-ERROR
+BATCH {
+  QUERY [0.1] FROM docs LIMIT 1;
+} PARAMS (on_error = 'skip');
+

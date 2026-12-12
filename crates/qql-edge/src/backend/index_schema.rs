@@ -47,12 +47,20 @@ fn index_params(
     options: &IndexOptions,
 ) -> Result<PayloadSchemaParams, QqlError> {
     let memory = options.memory.map(edge_memory).transpose()?;
+    // Qdrant 1.20 nested (array-element) index: ~offers~ for ~offers[].price~.
+    let nested = options
+        .nested
+        .as_deref()
+        .map(str::parse::<qdrant_edge::JsonPath>)
+        .transpose()
+        .map_err(|_| index_option_error("nested must be a valid payload JSON path"))?;
     Ok(match field {
         IndexFieldType::Keyword => PayloadSchemaParams::Keyword(KeywordIndexParams {
             is_tenant: options.is_tenant,
             on_disk: options.on_disk,
             memory,
             enable_hnsw: options.enable_hnsw,
+            nested: nested.clone(),
             prefix: options.prefix,
             ..Default::default()
         }),
@@ -61,6 +69,7 @@ fn index_params(
             on_disk: options.on_disk,
             memory,
             enable_hnsw: options.enable_hnsw,
+            nested: nested.clone(),
             ..Default::default()
         }),
         IndexFieldType::Integer => PayloadSchemaParams::Integer(IntegerIndexParams {
@@ -70,6 +79,7 @@ fn index_params(
             on_disk: options.on_disk,
             memory,
             enable_hnsw: options.enable_hnsw,
+            nested: nested.clone(),
             ..Default::default()
         }),
         IndexFieldType::Float => PayloadSchemaParams::Float(FloatIndexParams {
@@ -77,6 +87,7 @@ fn index_params(
             on_disk: options.on_disk,
             memory,
             enable_hnsw: options.enable_hnsw,
+            nested: nested.clone(),
             ..Default::default()
         }),
         IndexFieldType::Datetime => PayloadSchemaParams::Datetime(DatetimeIndexParams {
@@ -84,18 +95,21 @@ fn index_params(
             on_disk: options.on_disk,
             memory,
             enable_hnsw: options.enable_hnsw,
+            nested: nested.clone(),
             ..Default::default()
         }),
         IndexFieldType::Geo => PayloadSchemaParams::Geo(GeoIndexParams {
             on_disk: options.on_disk,
             memory,
             enable_hnsw: options.enable_hnsw,
+            nested: nested.clone(),
             ..Default::default()
         }),
         IndexFieldType::Bool => PayloadSchemaParams::Bool(BoolIndexParams {
             on_disk: options.on_disk,
             memory,
             enable_hnsw: options.enable_hnsw,
+            nested: nested.clone(),
             ..Default::default()
         }),
         IndexFieldType::Text => PayloadSchemaParams::Text(TextIndexParams {
@@ -133,6 +147,7 @@ fn index_params(
             on_disk: options.on_disk,
             memory,
             enable_hnsw: options.enable_hnsw,
+            nested: nested.clone(),
             scoring: options.scoring.map(|scoring| match scoring {
                 TextScoring::Bm25 => qdrant_edge::TextScoringParams {
                     r#type: qdrant_edge::TextScoringType::Bm25,
@@ -193,11 +208,6 @@ fn reject_incompatible_index_options(
     if options.is_tenant.is_some() && !allow_tenant {
         unknown.push("is_tenant");
     }
-    // Nested (array-element) payload indexes are a Qdrant 1.20 server
-    // feature; qql-edge does not wire them yet, so fail closed.
-    if options.nested.is_some() {
-        unknown.push("nested");
-    }
     if options.prefix.is_some() && !allow_prefix {
         unknown.push("prefix");
     }
@@ -246,6 +256,31 @@ mod tests {
             field_schema: field,
             options,
         }
+    }
+
+    #[test]
+    fn nested_index_option_wires_json_path() {
+        let schema = edge_payload_field_schema(&request(
+            IndexFieldType::Float,
+            IndexOptions {
+                nested: Some("offers".into()),
+                ..Default::default()
+            },
+        ))
+        .expect("nested wires on qdrant-edge 0.9.0");
+        let PayloadFieldSchema::FieldParams(PayloadSchemaParams::Float(params)) = schema else {
+            panic!("expected float params");
+        };
+        assert_eq!(params.nested, Some("offers".parse().unwrap()));
+        let err = edge_payload_field_schema(&request(
+            IndexFieldType::Keyword,
+            IndexOptions {
+                nested: Some("offers[".into()),
+                ..Default::default()
+            },
+        ))
+        .expect_err("invalid nested path");
+        assert_eq!(err.code, "QQL-EDGE-CONFIG");
     }
 
     #[test]

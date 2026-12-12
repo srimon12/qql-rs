@@ -155,6 +155,7 @@ fn grouped_normalization_trims_offset_exactly_once() {
                 .collect(),
         ),
         telemetry: None,
+        batch_error: None,
     };
 
     // Normalization applies the client-side offset exactly once.
@@ -178,6 +179,7 @@ fn exec_response_serves_typed_data() {
         message: "Found 2 hits".into(),
         data: Some(ExecData::Hits(vec![hit(1, 0.9), hit(2, 0.5)])),
         telemetry: None,
+        batch_error: None,
     };
     assert_eq!(resp.hits_ref().unwrap().len(), 2);
     assert_eq!(resp.hits().unwrap().len(), 2);
@@ -191,6 +193,7 @@ fn exec_response_serves_typed_data() {
         message: "Count: 3".into(),
         data: Some(ExecData::Count(3)),
         telemetry: None,
+        batch_error: None,
     };
     assert_eq!(count.count(), Some(3));
     assert!(count.hits().is_none());
@@ -205,6 +208,7 @@ fn exec_response_serves_typed_data() {
             count: 15,
         }])),
         telemetry: None,
+        batch_error: None,
     };
     assert_eq!(
         facet.facet(),
@@ -222,6 +226,7 @@ fn mutation_serializes_as_count() {
         message: "Upserted 4 point(s)".into(),
         data: Some(ExecData::Mutation { affected: Some(4) }),
         telemetry: None,
+        batch_error: None,
     };
     let value = serde_json::to_value(&resp).unwrap();
     assert_eq!(value["data"], json!({"count": 4}));
@@ -233,6 +238,7 @@ fn mutation_serializes_as_count() {
         message: "DELETE ok".into(),
         data: Some(ExecData::Mutation { affected: None }),
         telemetry: None,
+        batch_error: None,
     };
     assert_eq!(
         serde_json::to_value(&status_only).unwrap()["data"],
@@ -249,6 +255,7 @@ async fn dispatch_uses_typed_backend_response() {
     *client.typed_response.lock().unwrap() = Some(BackendResponse {
         data: ExecData::Hits(vec![hit(7, 1.0)]),
         telemetry: None,
+        batch_error: None,
     });
     let executor = Executor::new(Box::new(client), Some(test_config()));
 

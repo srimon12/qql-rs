@@ -510,6 +510,168 @@
         "score_threshold": null,
         "shard_key": null
       }
+    },
+    {
+      "Batch": {
+        "params": {
+          "acorn": null,
+          "consistency": null,
+          "exact": null,
+          "hnsw_ef": null,
+          "idf": null,
+          "indexed_only": null,
+          "max_selectivity": null,
+          "on_error": "fail_query",
+          "quantization": null,
+          "rrf_k": null,
+          "timeout": null,
+          "weights": null
+        },
+        "statements": [
+          {
+            "Query": {
+              "collection": {
+                "Explicit": "docs"
+              },
+              "ctes": [],
+              "expression": {
+                "Nearest": {
+                  "input": {
+                    "Vector": {
+                      "Dense": [
+                        0.1,
+                        0.2
+                      ]
+                    }
+                  },
+                  "mmr": null,
+                  "prefetch": [],
+                  "using": {
+                    "kind": null,
+                    "multi": false,
+                    "name": "dense"
+                  }
+                }
+              },
+              "filter": null,
+              "group": null,
+              "output": {
+                "payload": null,
+                "vectors": null
+              },
+              "page": {
+                "limit": 5,
+                "offset": null
+              },
+              "params": null,
+              "score_threshold": null,
+              "shard_key": null
+            }
+          },
+          {
+            "Query": {
+              "collection": {
+                "Explicit": "docs"
+              },
+              "ctes": [],
+              "expression": {
+                "Nearest": {
+                  "input": {
+                    "Vector": {
+                      "Dense": [
+                        0.3,
+                        0.4
+                      ]
+                    }
+                  },
+                  "mmr": null,
+                  "prefetch": [],
+                  "using": {
+                    "kind": null,
+                    "multi": false,
+                    "name": "dense"
+                  }
+                }
+              },
+              "filter": null,
+              "group": null,
+              "output": {
+                "payload": null,
+                "vectors": null
+              },
+              "page": {
+                "limit": 5,
+                "offset": null
+              },
+              "params": null,
+              "score_threshold": null,
+              "shard_key": null
+            }
+          }
+        ],
+        "wait": null
+      }
+    },
+    {
+      "Batch": {
+        "params": {
+          "acorn": null,
+          "consistency": null,
+          "exact": null,
+          "hnsw_ef": null,
+          "idf": null,
+          "indexed_only": null,
+          "max_selectivity": null,
+          "on_error": "fail_batch",
+          "quantization": null,
+          "rrf_k": null,
+          "timeout": 10,
+          "weights": null
+        },
+        "statements": [
+          {
+            "Query": {
+              "collection": {
+                "Explicit": "docs"
+              },
+              "ctes": [],
+              "expression": {
+                "Nearest": {
+                  "input": {
+                    "Vector": {
+                      "Dense": [
+                        0.1,
+                        0.2
+                      ]
+                    }
+                  },
+                  "mmr": null,
+                  "prefetch": [],
+                  "using": {
+                    "kind": null,
+                    "multi": false,
+                    "name": "dense"
+                  }
+                }
+              },
+              "filter": null,
+              "group": null,
+              "output": {
+                "payload": null,
+                "vectors": null
+              },
+              "page": {
+                "limit": 5,
+                "offset": null
+              },
+              "params": null,
+              "score_threshold": null,
+              "shard_key": null
+            }
+          }
+        ],
+        "wait": null
+      }
     }
   ]
 }

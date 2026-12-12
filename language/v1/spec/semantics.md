@@ -252,6 +252,23 @@ by the lowerer, so unknown keys fail `QQL-VALIDATION-SEARCH-PARAM`. Only
 `Query.dbsf` (gRPC), Qdrant 1.20.3; Qdrant Edge 0.9.0 has no weighted DBSF and
 fails `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS`. The formatter emits `weights`.
 
+`PARAMS (on_error = 'fail_batch' | 'fail_query')` (Qdrant 1.20.3) is valid only
+on a `BATCH { … }` query-batch header; on a single `QUERY`, a batch member, a
+`PREFETCH` source, or a mutation `BATCH` it fails closed
+(`QQL-VALIDATION-BATCH-ON-ERROR`, `QQL-PLAN-PREFETCH-PARAMS` for prefetch).
+Unknown modes fail `QQL-VALIDATION-BATCH-ON-ERROR`. It lowers to REST
+`QueryRequestBatch.on_error` (omitted when unset) and gRPC
+`QueryBatchPoints.on_error` (`BatchErrorMode`). With `fail_query`, a member that
+fails on its own (e.g. a missing recommend example) yields a result with
+`ok = false`, no `data`, message `QQL-BATCH-QUERY-ERROR [<code>]: <message>`, and
+a typed `batch_error = {code, message, point_id?}` (`code` is `point_not_found` |
+`not_found` | `bad_request` | `other`; unknown server codes map to `other`),
+parsed from REST `QueryResponse.error` / gRPC `BatchResult.error`. A failed
+member is never reported as empty hits; a malformed `error` object is an
+envelope error. Batch-wide failures (timeout, strict mode) still fail the whole
+batch. Qdrant Edge 0.9.0 runs `fail_batch` natively and rejects `fail_query`
+with `QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR`.
+
 ## 5. Filters and formulas
 
 Filter precedence, highest to lowest, is primary/predicate, recursive `NOT`,
@@ -412,8 +429,9 @@ accepts `require_tenant_filter = true | false` (Qdrant 1.20). HNSW
 ### 6.3 Payload indexes
 
 Index options include `nested = '<array_path>'` (Qdrant 1.20 nested payload
-index over array elements; non-empty string; not wired on Qdrant Edge, which
-fails closed) and are otherwise limited to boolean `is_tenant`, `on_disk`, `enable_hnsw`,
+index over array elements; non-empty string; wired to the payload index
+`nested` JSON path on Qdrant Edge 0.9.0, where an unparsable path fails
+`QQL-EDGE-CONFIG`) and are otherwise limited to boolean `is_tenant`, `on_disk`, `enable_hnsw`,
 `lowercase`, `ascii_folding`, `phrase_matching`, `lookup`, `range`,
 `is_principal`, and `prefix` (keyword prefix index); non-negative
 `min_token_len`/`max_token_len`; string `tokenizer`, `stemmer`, and `memory`;
@@ -562,6 +580,7 @@ invalid fixtures are normative for those cases.
 | `QQL-VALIDATION-POINTS-CLAUSE` | `QUERY POINTS` uses a clause it cannot accept |
 | `QQL-VALIDATION-UPDATE-VECTOR` | An `UPDATE … SET VECTOR VALUES` row is empty, missing `id`/`vector`, or carries extra keys |
 | `QQL-VALIDATION-UPSERT-ID` | An UPSERT point lacks a valid `id` key |
+| `QQL-VALIDATION-BATCH-ON-ERROR` | `PARAMS (on_error = …)` outside a query `BATCH { … }` header, or a mode other than `fail_batch` / `fail_query` |
 | `QQL-VALIDATION-UPSERT-BATCH` | `upsert_many` / `upsertMany` called with `batch_size` / `batchSize` below 1 |
 | `QQL-VALIDATION-MMR` | MMR `DIVERSITY` is outside `[0, 1]` or not finite |
 | `QQL-VALIDATION-HYBRID` | Invalid `USING HYBRID` / `QUERY HYBRID` combination |

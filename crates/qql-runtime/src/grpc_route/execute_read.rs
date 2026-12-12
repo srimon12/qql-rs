@@ -7,6 +7,7 @@
 //! the cursor from the last hit id) and grouped `lookup` points.
 
 use qql_core::error::QqlError;
+use qql_protocol::{QueryBatchError, QueryBatchErrorCode};
 
 use crate::executor::response::{BackendResponse, ExecData};
 use crate::grpc::GrpcQdrant;
@@ -37,6 +38,7 @@ pub(crate) async fn execute_query(
     Ok(BackendResponse {
         data: ExecData::Hits(hits),
         telemetry: telemetry_from_proto(resp.time, resp.usage.as_ref()),
+        batch_error: None,
     })
 }
 
@@ -63,6 +65,7 @@ pub(crate) async fn execute_query_groups(
                 .collect::<Result<Vec<_>, _>>()?,
         ),
         telemetry: telemetry_from_proto(resp.time, resp.usage.as_ref()),
+        batch_error: None,
     })
 }
 
@@ -82,6 +85,7 @@ pub(crate) async fn execute_get_points(
     Ok(BackendResponse {
         data: ExecData::Hits(hits),
         telemetry: telemetry_from_proto(resp.time, resp.usage.as_ref()),
+        batch_error: None,
     })
 }
 
@@ -105,6 +109,7 @@ pub(crate) async fn execute_scroll(
     Ok(BackendResponse {
         data: ExecData::Hits(hits),
         telemetry: telemetry_from_proto(resp.time, resp.usage.as_ref()),
+        batch_error: None,
     })
 }
 
@@ -129,6 +134,7 @@ pub(crate) async fn execute_count(
     Ok(BackendResponse {
         data: ExecData::Count(count),
         telemetry: telemetry_from_proto(resp.time, resp.usage.as_ref()),
+        batch_error: None,
     })
 }
 
@@ -148,6 +154,7 @@ pub(crate) async fn execute_facet(
     Ok(BackendResponse {
         data: ExecData::Facet(hits),
         telemetry: telemetry_from_proto(resp.time, resp.usage.as_ref()),
+        batch_error: None,
     })
 }
 
@@ -173,7 +180,10 @@ pub async fn execute_query_batch_grpc(
     let query_points = query_points?;
 
     let grpc_req = qdrant::QueryBatchPoints {
-        on_error: None,
+        on_error: batch.on_error.map(|mode| match mode {
+            qql_core::ast::BatchErrorMode::FailBatch => qdrant::BatchErrorMode::FailBatch as i32,
+            qql_core::ast::BatchErrorMode::FailQuery => qdrant::BatchErrorMode::FailQuery as i32,
+        }),
         collection_name: collection.to_string(),
         query_points,
         read_consistency: consistency.as_ref().map(to_read_consistency),
@@ -185,6 +195,11 @@ pub async fn execute_query_batch_grpc(
     resp.result
         .into_iter()
         .map(|batch_result| {
+            // `on_error: FailQuery` members carry a typed error; never drop it.
+            let batch_error = batch_result
+                .error
+                .map(query_batch_error_from_proto)
+                .transpose()?;
             Ok(BackendResponse {
                 data: ExecData::Hits(
                     batch_result
@@ -194,7 +209,32 @@ pub async fn execute_query_batch_grpc(
                         .collect::<Result<Vec<_>, _>>()?,
                 ),
                 telemetry: None,
+                batch_error,
             })
         })
         .collect()
+}
+
+/// Proto `QueryBatchError` → typed [`QueryBatchError`]. Unknown future codes
+/// map to `Other` rather than failing the whole batch.
+pub(crate) fn query_batch_error_from_proto(
+    error: qdrant::QueryBatchError,
+) -> Result<QueryBatchError, QqlError> {
+    let code = match qdrant::QueryBatchErrorCode::try_from(error.code)
+        .unwrap_or(qdrant::QueryBatchErrorCode::Other)
+    {
+        qdrant::QueryBatchErrorCode::PointNotFound => QueryBatchErrorCode::PointNotFound,
+        qdrant::QueryBatchErrorCode::NotFound => QueryBatchErrorCode::NotFound,
+        qdrant::QueryBatchErrorCode::BadRequest => QueryBatchErrorCode::BadRequest,
+        qdrant::QueryBatchErrorCode::Other => QueryBatchErrorCode::Other,
+    };
+    let point_id = error
+        .point_id
+        .map(|id| super::typed::point_id_to_plan(Some(id)))
+        .transpose()?;
+    Ok(QueryBatchError {
+        code,
+        message: error.message,
+        point_id,
+    })
 }

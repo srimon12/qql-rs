@@ -45,3 +45,14 @@ FROM products
 PREFETCH (dense, sparse)
 PARAMS (rrf_k = 60, weights = [2.0, 1.0])
 LIMIT 10;
+
+-- Query batch with per-query error isolation: a failed member returns a typed
+-- QueryBatchError (ok = false) instead of failing the whole batch
+BATCH {
+  QUERY [0.1, 0.2] FROM docs USING dense LIMIT 5;
+  QUERY [0.3, 0.4] FROM docs USING dense LIMIT 5;
+} PARAMS (on_error = 'fail_query');
+
+BATCH {
+  QUERY [0.1, 0.2] FROM docs USING dense LIMIT 5;
+} PARAMS (timeout = 10, on_error = 'fail_batch');

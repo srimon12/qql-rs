@@ -410,6 +410,7 @@ fn extract_scroll_page_returns_typed_hits_and_falls_back_cursor() {
     let response = BackendResponse {
         data: ExecData::Hits(hits),
         telemetry: None,
+        batch_error: None,
     };
     let (points, next) = extract_scroll_page(&response);
     assert_eq!(points.len(), 2);
@@ -429,6 +430,7 @@ fn extract_empty_page() {
     let response = BackendResponse {
         data: ExecData::Hits(Vec::new()),
         telemetry: None,
+        batch_error: None,
     };
     let (points, next) = extract_scroll_page(&response);
     assert!(points.is_empty());

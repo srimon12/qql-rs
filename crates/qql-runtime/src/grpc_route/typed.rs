@@ -244,6 +244,7 @@ pub(crate) fn mutation_response_to_typed(resp: qdrant::PointsOperationResponse) 
     BackendResponse {
         data: ExecData::Mutation { affected: None },
         telemetry: telemetry_from_proto(resp.time, resp.usage.as_ref()),
+        batch_error: None,
     }
 }
 
@@ -254,6 +255,7 @@ pub(crate) fn collection_mutation_to_typed(time: f64) -> BackendResponse {
     BackendResponse {
         data: ExecData::Mutation { affected: None },
         telemetry: telemetry_from_proto(time, None),
+        batch_error: None,
     }
 }
 

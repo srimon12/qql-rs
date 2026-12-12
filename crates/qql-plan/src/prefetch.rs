@@ -66,11 +66,11 @@ pub fn lower_prefetch_with_ctes(
     // Per-request read opts have no prefetch-stage representation either:
     // they would be silently dropped (unlike body `PARAMS`, which lower).
     if let Some(params) = source_query.params.as_ref()
-        && (params.timeout.is_some() || params.consistency.is_some())
+        && (params.timeout.is_some() || params.consistency.is_some() || params.on_error.is_some())
     {
         return Err(QqlError::validation(
             "QQL-PLAN-PREFETCH-PARAMS",
-            "PREFETCH sources cannot carry PARAMS timeout / consistency",
+            "PREFETCH sources cannot carry PARAMS timeout / consistency / on_error",
             None,
         ));
     }

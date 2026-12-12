@@ -632,5 +632,6 @@ fn response_from_spec(spec: &Bound<'_, PyDict>) -> PyResult<qql::executor::ExecR
         message,
         data,
         telemetry: None,
+        batch_error: None,
     })
 }

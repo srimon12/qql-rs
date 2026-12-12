@@ -59,6 +59,8 @@ pub enum EdgeUnsupported {
     IndexingAlgorithm,
     /// `FUSION DBSF` with `PARAMS (weights = […])` (qdrant-edge 0.9.0 DBSF is unweighted).
     WeightedDbsf,
+    /// `BATCH { … } PARAMS (on_error = 'fail_query')` (no per-query isolation in qdrant-edge).
+    BatchOnError,
 }
 
 impl EdgeUnsupported {
@@ -86,6 +88,7 @@ impl EdgeUnsupported {
             Self::Metadata => "QQL-EDGE-UNSUPPORTED-METADATA",
             Self::IndexingAlgorithm => "QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM",
             Self::WeightedDbsf => "QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS",
+            Self::BatchOnError => "QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR",
         }
     }
 
@@ -122,6 +125,7 @@ impl EdgeUnsupported {
             Self::Metadata => "collection WITH METADATA",
             Self::IndexingAlgorithm => "HNSW (indexing_algorithm / indexing_effort)",
             Self::WeightedDbsf => "FUSION DBSF PARAMS (weights = […])",
+            Self::BatchOnError => "BATCH PARAMS (on_error = 'fail_query')",
         }
     }
 
@@ -191,6 +195,9 @@ impl EdgeUnsupported {
             }
             Self::WeightedDbsf => {
                 "qdrant-edge 0.9.0 FusionInternal::Dbsf carries no per-prefetch weights"
+            }
+            Self::BatchOnError => {
+                "qdrant-edge 0.9.0 has no typed per-query batch errors (QueryBatchError); a failing member aborts the local batch"
             }
         }
     }

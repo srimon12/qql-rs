@@ -171,6 +171,7 @@ impl Executor {
                     message: e.to_string(),
                     data: None,
                     telemetry: None,
+                    batch_error: None,
                 }),
                 Err(e) => return Err(e),
             }

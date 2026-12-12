@@ -277,6 +277,7 @@ pub(crate) fn update_result_to_typed(
         UpdateStatus::Acknowledged | UpdateStatus::Completed => Ok(BackendResponse {
             data: ExecData::Mutation { affected: None },
             telemetry: None,
+            batch_error: None,
         }),
         UpdateStatus::WaitTimeout => Err(QqlError::backend(
             "QQL-BACKEND-BATCH",
