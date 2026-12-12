@@ -3568,7 +3568,7 @@ dependencies = [
  "bytemuck",
  "num-traits",
  "rand 0.8.8",
- "schemars",
+ "schemars 0.8.22",
  "serde",
 ]
 
@@ -4413,7 +4413,7 @@ dependencies = [
  "rmp-serde",
  "roaring",
  "rustix 1.1.6",
- "schemars",
+ "schemars 0.8.22",
  "self_cell",
  "semver",
  "serde",
@@ -4478,7 +4478,7 @@ dependencies = [
  "qql-plan",
  "qql-protocol",
  "reqwest 0.12.28",
- "schemars",
+ "schemars 0.9.0",
  "serde",
  "serde_json",
  "syn 3.0.10",
@@ -5376,7 +5376,7 @@ dependencies = [
  "dyn-clone",
  "indexmap 1.9.3",
  "indexmap 2.15.0",
- "schemars_derive",
+ "schemars_derive 0.8.22",
  "serde",
  "serde_json",
  "url",
@@ -5384,10 +5384,35 @@ dependencies = [
 ]
 
 [[package]]
+name = "schemars"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "4cd191f9397d57d581cddd31014772520aa448f65ef991055d7f61582c65165f"
+dependencies = [
+ "dyn-clone",
+ "ref-cast",
+ "schemars_derive 0.9.0",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "schemars_derive"
 version = "0.8.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32e265784ad618884abaea0600a9adf15393368d840e0222d101a072f3f7534d"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "serde_derive_internals",
+ "syn 2.0.119",
+]
+
+[[package]]
+name = "schemars_derive"
+version = "0.9.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5016d94c77c6d32f0b8e08b781f7dc8a90c2007d4e77472cc2807bc10a8438fe"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -6301,7 +6326,7 @@ dependencies = [
  "proc-macro2",
  "quote",
  "regress",
- "schemars",
+ "schemars 0.8.22",
  "semver",
  "serde",
  "serde_json",
@@ -6318,7 +6343,7 @@ checksum = "b3a7f8d08ec85254fb8b383a6c66fe43b81f7f6b288fa71eb365f0867fc8f3a6"
 dependencies = [
  "proc-macro2",
  "quote",
- "schemars",
+ "schemars 0.8.22",
  "semver",
  "serde",
  "serde_json",
