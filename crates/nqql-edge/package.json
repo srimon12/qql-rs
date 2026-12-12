@@ -16,8 +16,8 @@
     "build": "napi build --platform --no-js --release --dts native.d.ts --pipe \"node ../../scripts/fix-native-dts.mjs\"",
     "build:debug": "napi build --platform --no-js --dts native.d.ts --pipe \"node ../../scripts/fix-native-dts.mjs\"",
     "typecheck": "tsc -p tsconfig.json",
-    "test": "node --test test_options.js && npm run build:debug && npm run typecheck && node test_dx.js nqql-edge && node --test test_scroll.js && node test.js && node test_comprehensive.js",
-    "test:options": "node --test test_options.js",
+    "test": "node --test test_options.js test_batch_error.js && npm run build:debug && npm run typecheck && node test_dx.js nqql-edge && node --test test_scroll.js && node test.js && node test_comprehensive.js",
+    "test:options": "node --test test_options.js test_batch_error.js",
     "prepublishOnly": "napi prepublish -t npm"
   },
   "keywords": [

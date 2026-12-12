@@ -107,6 +107,8 @@ def main():
     step("Create HYBRID collection", f"CREATE COLLECTION {COL} HYBRID")
     step("Index tag (keyword)", f"CREATE INDEX ON COLLECTION {COL} FOR tag TYPE keyword")
     step("Index year (integer)", f"CREATE INDEX ON COLLECTION {COL} FOR year TYPE integer")
+    # Native BM25 ranks a payload text index (QQL 1.9, `USING <field> AS TEXT`).
+    step("Index text (BM25)", f"CREATE INDEX ON COLLECTION {COL} FOR text TYPE text WITH (tokenizer = 'word', scoring = 'bm25')")
 
     # ── 2. Seed (7 records across 4 categories) ──
     section("2. Seed (7 records)")
@@ -129,6 +131,7 @@ def main():
     Q = "vector similarity search"
     step("Dense (semantic)",  f"QUERY '{Q}' FROM {COL} USING dense LIMIT 3")
     step("Sparse BM25 (EdgeBm25)", f"QUERY '{Q}' FROM {COL} USING sparse LIMIT 3")
+    step("Native BM25 (AS TEXT)", f"QUERY TEXT '{Q}' FROM {COL} USING text AS TEXT PARAMS (bm25_k = 1.2, bm25_b = 0.75) LIMIT 3")
     step("Hybrid RRF",        f"QUERY HYBRID TEXT '{Q}' DENSE dense SPARSE sparse FUSION RRF FROM {COL} LIMIT 3")
     step("Hybrid shorthand",  f"QUERY TEXT '{Q}' FROM {COL} USING HYBRID DENSE dense SPARSE sparse FUSION RRF LIMIT 3")
     step("Hybrid DBSF",       f"QUERY HYBRID TEXT '{Q}' DENSE dense SPARSE sparse FUSION DBSF FROM {COL} LIMIT 3")
@@ -175,6 +178,12 @@ def main():
     # ── 9. Operations ──
     section("9. Operations")
     info = step("SHOW COLLECTION", f"SHOW COLLECTION {COL}")
+    # turbo8 vector storage is supported by qdrant-edge 0.9.0. PiPNN
+    # (`indexing_algorithm` / `indexing_effort`) and weighted DBSF
+    # (`PARAMS (weights = [...])`) are server-only and fail closed on edge.
+    step("Drop turbo8 (if exists)", "DROP COLLECTION edge_turbo8", allow_fail=True)
+    step("Create turbo8 collection", "CREATE COLLECTION edge_turbo8 (dense VECTOR(384, COSINE) WITH VECTOR (datatype = 'turbo8'))")
+    step("Drop turbo8 collection", "DROP COLLECTION edge_turbo8")
     step("SHOW COLLECTIONS", "SHOW COLLECTIONS")
 
     # ── Summary ──

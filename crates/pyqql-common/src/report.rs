@@ -218,6 +218,10 @@ impl PyExecutionReport {
     /// - `shard_keys`: list of strings or non-negative ints
     /// - `quotas`: quota-config dict (`enabled`, `max_disk_usage_percent`, …)
     ///
+    /// A spec may also carry `batch_error` (`{code, message, point_id?}`) for a
+    /// failed `on_error = 'fail_query'` batch member; it is kept as given, and
+    /// `ok` then defaults to `False`.
+    ///
     /// Live reports always come from a client's `execute()`; this constructor
     /// exists so offline tests can exercise the typed accessors without a
     /// serialized-envelope round trip.
@@ -607,19 +611,24 @@ fn data_from_spec(spec: &Bound<'_, PyDict>, operation: &str) -> PyResult<Option<
 /// One typed [`ExecResponse`](qql::executor::ExecResponse) from a spec dict.
 fn response_from_spec(spec: &Bound<'_, PyDict>) -> PyResult<qql::executor::ExecResponse> {
     let operation: String = required(spec, "operation")?.extract()?;
-    let ok: bool = optional(spec, "ok")?
-        .map(|value| value.extract())
+    let batch_error = batch_error_from_spec(spec)?;
+    // A failed batch member carries no data; an explicit spec "ok" wins,
+    // otherwise a spec with "batch_error" is a failure.
+    let ok = optional(spec, "ok")?
+        .map(|value| value.extract::<bool>())
         .transpose()?
-        .unwrap_or(true);
+        .unwrap_or(batch_error.is_none());
     let message: String = optional(spec, "message")?
         .map(|value| value.extract())
         .transpose()?
-        .unwrap_or_else(|| {
-            if ok {
-                format!("{operation} ok")
-            } else {
-                format!("{operation} failed")
-            }
+        .unwrap_or_else(|| match &batch_error {
+            Some(error) => format!(
+                "QQL-BATCH-QUERY-ERROR [{}]: {}",
+                error.code.as_str(),
+                error.message
+            ),
+            None if ok => format!("{operation} ok"),
+            None => format!("{operation} failed"),
         });
     let data = if ok {
         data_from_spec(spec, &operation)?
@@ -632,6 +641,31 @@ fn response_from_spec(spec: &Bound<'_, PyDict>) -> PyResult<qql::executor::ExecR
         message,
         data,
         telemetry: None,
-        batch_error: None,
+        batch_error,
     })
+}
+
+/// Optional typed "batch_error" spec: {code, message, point_id?}.
+///
+/// "code" follows the wire rule (unknown codes map to "other"); "point_id"
+/// is an unsigned integer or a string, like every other point ID.
+fn batch_error_from_spec(
+    spec: &Bound<'_, PyDict>,
+) -> PyResult<Option<qql::executor::QueryBatchError>> {
+    let Some(value) = optional(spec, "batch_error")? else {
+        return Ok(None);
+    };
+    let error = value
+        .cast::<PyDict>()
+        .map_err(|_| PyTypeError::new_err("batch_error must be a dict"))?;
+    let code: String = required(error, "code")?.extract()?;
+    let message: String = required(error, "message")?.extract()?;
+    let point_id = optional(error, "point_id")?
+        .map(|value| typed_field::<PlanPointId>(&value, "batch_error point_id"))
+        .transpose()?;
+    Ok(Some(qql::executor::QueryBatchError {
+        code: qql::executor::QueryBatchErrorCode::parse(&code),
+        message,
+        point_id,
+    }))
 }
