@@ -44,34 +44,6 @@ pub fn create_executor(
         config.rerank_model = parsed.rerank_model;
     }
 
-    // Validate client-side BM25 params once (ValueError before any network).
-    pyqql_common::validate_bm25_text(
-        parsed.bm25_k1,
-        parsed.bm25_b,
-        parsed.bm25_avg_len,
-        parsed.bm25_language.as_deref(),
-        parsed.bm25_tokenizer.as_deref(),
-        parsed.bm25_lowercase,
-        parsed.bm25_ascii_folding,
-        parsed.bm25_stopwords.clone(),
-        parsed.bm25_stemmer.as_deref(),
-        parsed.bm25_min_token_len,
-        parsed.bm25_max_token_len,
-        parsed.bm25_stopwords_languages.clone(),
-    )?;
-    config.bm25_k1 = parsed.bm25_k1;
-    config.bm25_b = parsed.bm25_b;
-    config.bm25_avg_len = parsed.bm25_avg_len;
-    config.bm25_language = parsed.bm25_language;
-    config.bm25_tokenizer = parsed.bm25_tokenizer;
-    config.bm25_lowercase = parsed.bm25_lowercase;
-    config.bm25_ascii_folding = parsed.bm25_ascii_folding;
-    config.bm25_stopwords = parsed.bm25_stopwords;
-    config.bm25_stopwords_languages = parsed.bm25_stopwords_languages;
-    config.bm25_stemmer = parsed.bm25_stemmer;
-    config.bm25_min_token_len = parsed.bm25_min_token_len;
-    config.bm25_max_token_len = parsed.bm25_max_token_len;
-
     let client: Box<dyn qql::client::QdrantOps> = if use_grpc {
         #[cfg(feature = "grpc")]
         {
@@ -124,18 +96,6 @@ pub fn create_executor(
                     rerank_endpoint: config.rerank_endpoint.clone(),
                     rerank_api_key: config.rerank_api_key.clone(),
                     rerank_model: config.rerank_model.clone(),
-                    bm25_k1: config.bm25_k1,
-                    bm25_b: config.bm25_b,
-                    bm25_avg_len: config.bm25_avg_len,
-                    bm25_language: config.bm25_language.clone(),
-                    bm25_tokenizer: config.bm25_tokenizer.clone(),
-                    bm25_lowercase: config.bm25_lowercase,
-                    bm25_ascii_folding: config.bm25_ascii_folding,
-                    bm25_stopwords: config.bm25_stopwords.clone(),
-                    bm25_stopwords_languages: config.bm25_stopwords_languages.clone(),
-                    bm25_stemmer: config.bm25_stemmer.clone(),
-                    bm25_min_token_len: config.bm25_min_token_len,
-                    bm25_max_token_len: config.bm25_max_token_len,
                 })
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e.to_string()))?;
             Some(std::sync::Arc::new(http_emb) as std::sync::Arc<dyn qql::embedder::Embedder>)

@@ -9,11 +9,9 @@ use fastembed::{
     InitOptionsWithLength, RerankInitOptions, SparseInitOptions, SparseTextEmbedding,
     TextEmbedding, TextRerank,
 };
-use qdrant_edge::bm25_embed::EdgeBm25;
+use qdrant_edge::bm25_embed::{EdgeBm25, EdgeBm25Config};
 use qql_core::error::QqlError;
-use qql_embed::Bm25TextConfig;
 
-use super::bm25::edge_bm25_config;
 use super::catalog::{
     resolve_embedding_model, resolve_image_model, resolve_multi_model, resolve_reranker_model,
     resolve_sparse_model,
@@ -50,18 +48,6 @@ impl FastEmbedder {
             reranker_model: None,
             cache_dir,
             show_download_progress: options.show_download_progress,
-            bm25_k1: None,
-            bm25_b: None,
-            bm25_avg_len: None,
-            bm25_language: None,
-            bm25_tokenizer: None,
-            bm25_lowercase: None,
-            bm25_ascii_folding: None,
-            bm25_min_token_len: None,
-            bm25_max_token_len: None,
-            bm25_stopwords: None,
-            bm25_stemmer: None,
-            bm25_stopwords_languages: None,
         })
     }
 
@@ -74,23 +60,6 @@ impl FastEmbedder {
     /// shared process-wide and released once the last embedder using them
     /// drops, so repeated constructions only pay for what is not already live.
     pub fn try_with_options(opts: FastEmbedderOptions) -> Result<Self, QqlError> {
-        // Validate the full BM25 text configuration before any model work.
-        let bm25_text = Bm25TextConfig::resolve(
-            opts.bm25_k1,
-            opts.bm25_b,
-            opts.bm25_avg_len,
-            opts.bm25_language.as_deref(),
-            opts.bm25_tokenizer.as_deref(),
-            opts.bm25_lowercase,
-            opts.bm25_ascii_folding,
-            opts.bm25_stopwords.clone(),
-            opts.bm25_stemmer.as_deref(),
-            opts.bm25_min_token_len,
-            opts.bm25_max_token_len,
-            opts.bm25_stopwords_languages.clone(),
-        )?;
-        let bm25_params = bm25_text.params;
-
         let dense_model = match opts.model.as_deref() {
             None | Some("") => EmbeddingModel::default(),
             Some(name) => resolve_embedding_model(name)?,
@@ -257,13 +226,9 @@ impl FastEmbedder {
             multi,
             image,
             reranker,
-            // The fallback encoder is Qdrant's own pipeline: text knobs
-            // forward one-to-one (explicit stemmer/stopword overrides stay
-            // at the language defaults — see `edge_bm25_config`).
-            bm25: EdgeBm25::new(edge_bm25_config(&bm25_text)?)
+            // Qdrant's own `qdrant/bm25` encoder with its default parameters.
+            bm25: EdgeBm25::new(EdgeBm25Config::default())
                 .map_err(|e| err(format!("edge BM25 init failed: {e}")))?,
-            bm25_params,
-            bm25_text,
         })
     }
 }

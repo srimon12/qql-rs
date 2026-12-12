@@ -4150,7 +4150,6 @@ version = "0.5.0"
 dependencies = [
  "async-trait",
  "fastembed",
- "ordered-float 5.5.1",
  "qdrant-edge",
  "qql",
  "qql-core",
@@ -4167,9 +4166,6 @@ name = "qql-embed"
 version = "0.5.0"
 dependencies = [
  "async-trait",
- "murmur3_32",
- "phf 0.14.0",
- "qdrant-rust-stemmers",
  "qql-core",
  "qql-plan",
  "tokio",

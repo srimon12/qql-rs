@@ -212,7 +212,7 @@ impl FastEmbedder {
 
 /// Validate `model` against the embedder's multi configuration.
 ///
-/// Mirrors [`super::bm25::ensure_sparse_model_allowed`]: with a fastembed
+/// Mirrors [`super::sparse::ensure_sparse_model_allowed`]: with a fastembed
 /// multi model locked in, only that model (or an empty / `"default"` id) is
 /// allowed. Callers check for an unconfigured multi slot first and report the
 /// unsupported-modality error; keeping one check here means the scalar and

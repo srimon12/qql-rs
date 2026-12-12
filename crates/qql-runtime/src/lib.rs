@@ -80,7 +80,7 @@ mod rest_response;
 /// the `QdrantOps` contract).
 #[cfg(feature = "rest")]
 pub mod snapshots;
-/// Sparse vector helpers re-exported from `qql-embed` (wire-compatible BM25).
+/// Sparse vector types re-exported from `qql-embed` (BM25 runs server-side).
 pub mod sparse;
 
 // Public-API re-exports (Rust API guidelines C-REEXPORT): every type named in

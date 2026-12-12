@@ -3,16 +3,16 @@
 //!
 //! Split by size hygiene: `construct` (option resolution + cached init),
 //! `accessors` (introspection + acceptance), `catalog` (model list/resolve),
-//! `inference` (the `Embedder` trait dispatch), `bm25` (fallback helpers).
+//! `inference` (the `Embedder` trait dispatch), `sparse` (EdgeBm25 / fastembed sparse helpers).
 //! Stable paths are re-exported here so `lib.rs` and downstream crates keep
 //! their imports.
 
 mod accessors;
-mod bm25;
 mod cache;
 mod catalog;
 mod construct;
 mod inference;
+mod sparse;
 
 #[cfg(test)]
 mod tests;
@@ -31,7 +31,6 @@ use std::sync::{Arc, Mutex};
 use fastembed::{Bgem3Embedding, ImageEmbedding, SparseTextEmbedding, TextEmbedding, TextRerank};
 use qdrant_edge::bm25_embed::EdgeBm25;
 use qql_core::error::QqlError;
-use qql_embed::{Bm25Params, Bm25TextConfig};
 
 pub(crate) fn err(msg: impl Into<std::borrow::Cow<'static, str>>) -> QqlError {
     QqlError::execution("QQL-EDGE-EMBED", msg, None)
@@ -65,8 +64,8 @@ pub struct FastEmbedderOptions {
     /// Offline sparse model (SPLADE or BGE-M3 via `SparseTextEmbedding`).
     /// Accepts `splade`, `SPLADEPPV1`, `Qdrant/Splade_PP_en_v1`, `bge-m3`,
     /// `BGEM3`, `BAAI/bge-m3`. When set, sparse embedding uses real ONNX
-    /// inference. `None` → local wire-compatible BM25 (Qdrant
-    /// `qdrant/bm25`-identical token IDs) for sparse requests. `"bm25"` is
+    /// inference. `None` → Qdrant's own `qdrant/bm25` via
+    /// `qdrant_edge::EdgeBm25` (default parameters) for sparse requests. `"bm25"` is
     /// not an alias for the local encoder — omit this option for that.
     pub sparse_model: Option<String>,
     /// Offline multivector model. Accepts `bge-m3`, `BGEM3Q`,
@@ -83,43 +82,6 @@ pub struct FastEmbedderOptions {
     /// Show HuggingFace download progress (default: `false` for bindings —
     /// progress bars on a Node/Python stderr are noise).
     pub show_download_progress: bool,
-    /// Client-side BM25 `k1` for the local wire-compatible fallback used when
-    /// no fastembed sparse model is configured. `None` → Qdrant
-    /// `qdrant/bm25` default (`1.2`). **Write-path only**: shapes document tf
-    /// saturation; query weights stay unit and server-side inference is
-    /// untouched. Invalid values fail closed with `QQL-VALIDATION-CONFIG`.
-    pub bm25_k1: Option<f64>,
-    /// Client-side BM25 `b` (length normalization, `[0, 1]`); `None` → `0.75`.
-    pub bm25_b: Option<f64>,
-    /// Client-side BM25 expected average document length in tokens; `None` →
-    /// `256`.
-    pub bm25_avg_len: Option<f64>,
-    /// BM25 text-processing language (Qdrant name/alias); `None` keeps
-    /// English. Forwards to the engine (drives its stopwords/stemmer).
-    pub bm25_language: Option<String>,
-    /// BM25 tokenizer (`"word"`, `"whitespace"`, `"prefix"`,
-    /// `"multilingual"` — the engine ships the segmentation stack, so all
-    /// four work here); `None` keeps `"word"`. Note: `multilingual` writes
-    /// succeed, but the core `avg_len` estimator cannot measure multilingual
-    /// pipelines (no segmentation stack there) and fails closed on them.
-    pub bm25_tokenizer: Option<String>,
-    /// Lowercase before matching; `None` keeps `true`.
-    pub bm25_lowercase: Option<bool>,
-    /// Lucene ASCII folding before lowercasing; `None` keeps `false`.
-    pub bm25_ascii_folding: Option<bool>,
-    /// Drop tokens shorter than this (chars); `None` keeps no minimum.
-    pub bm25_min_token_len: Option<usize>,
-    /// Drop over-long tokens on the document path (chars); `None` keeps no
-    /// maximum.
-    pub bm25_max_token_len: Option<usize>,
-    /// Custom stopwords **replacing** the language default (`None` keeps it;
-    /// `Some(vec![])` disables filtering). Compared post-normalization.
-    pub bm25_stopwords: Option<Vec<String>>,
-    /// Stemmer override (`None` = language default; `Some("none")` disables;
-    /// `Some("<language>")` overrides with that language's Snowball stemmer).
-    pub bm25_stemmer: Option<String>,
-    /// Additional language stopword lists merged with `bm25_stopwords`.
-    pub bm25_stopwords_languages: Option<Vec<String>>,
 }
 
 pub(crate) struct DenseSlot {
@@ -168,11 +130,4 @@ pub struct FastEmbedder {
     /// sparse model is configured. Query/document roles produce the same
     /// token IDs and weights as the Qdrant server's `qdrant/bm25`.
     bm25: EdgeBm25,
-    /// Validated parameters the fallback `bm25` was built with (exposed via
-    /// [`qql_embed::Embedder::bm25_params`]).
-    bm25_params: Bm25Params,
-    /// Full text configuration the fallback `bm25` was built with (exposed
-    /// via [`qql_embed::Embedder::bm25_text_config`], so estimators measure with the
-    /// same language/tokenizer the engine embeds with).
-    bm25_text: Bm25TextConfig,
 }

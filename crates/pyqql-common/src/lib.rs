@@ -26,9 +26,7 @@ mod embedder;
 mod float_list;
 pub mod report;
 
-pub use embedder::{
-    ParsedEmbedderConfig, PyHttpEmbedder, extract_embedder_config, validate_bm25_text,
-};
+pub use embedder::{ParsedEmbedderConfig, PyHttpEmbedder, extract_embedder_config};
 
 pub use dispatch::{
     Input, OnError, parse_on_error, prepare_input, run_analyze_async, run_analyze_input, run_async,
