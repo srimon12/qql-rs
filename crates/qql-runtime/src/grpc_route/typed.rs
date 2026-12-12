@@ -197,13 +197,13 @@ pub(crate) fn facet_hit_to_typed(hit: qdrant::FacetHit) -> Result<FacetHit, QqlE
 pub(crate) fn usage_to_telemetry(usage: Option<&qdrant::Usage>) -> Option<ServerUsage> {
     let report = usage?;
     let hardware = report.hardware.map(|h| HardwareUsage {
-        cpu: h.cpu,
-        payload_io_read: h.payload_io_read,
-        payload_io_write: h.payload_io_write,
-        payload_index_io_read: h.payload_index_io_read,
-        payload_index_io_write: h.payload_index_io_write,
-        vector_io_read: h.vector_io_read,
-        vector_io_write: h.vector_io_write,
+        cpu: h.cpu.unwrap_or(0),
+        payload_io_read: h.payload_io_read.unwrap_or(0),
+        payload_io_write: h.payload_io_write.unwrap_or(0),
+        payload_index_io_read: h.payload_index_io_read.unwrap_or(0),
+        payload_index_io_write: h.payload_index_io_write.unwrap_or(0),
+        vector_io_read: h.vector_io_read.unwrap_or(0),
+        vector_io_write: h.vector_io_write.unwrap_or(0),
     });
     let inference = report.inference.as_ref().map(|inf| InferenceUsage {
         models: inf

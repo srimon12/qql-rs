@@ -1461,13 +1461,14 @@ fn proto_value(kind: qdrant::value::Kind) -> qdrant::Value {
 
 fn sample_hardware_usage() -> qdrant::HardwareUsage {
     qdrant::HardwareUsage {
-        cpu: 11,
-        payload_io_read: 22,
-        payload_io_write: 33,
-        payload_index_io_read: 44,
-        payload_index_io_write: 55,
-        vector_io_read: 66,
-        vector_io_write: 77,
+        cpu: Some(11),
+        payload_io_read: Some(22),
+        payload_io_write: Some(33),
+        payload_index_io_read: Some(44),
+        payload_index_io_write: Some(55),
+        vector_io_read: Some(66),
+        vector_io_write: Some(77),
+        ..Default::default()
     }
 }
 
