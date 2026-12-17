@@ -8,6 +8,7 @@ pub(crate) mod filter;
 pub(crate) mod formula;
 pub(crate) mod index;
 pub(crate) mod interface;
+pub(crate) mod legacy;
 pub(crate) mod modes;
 pub(crate) mod mutation;
 pub(crate) mod params;
@@ -143,6 +144,14 @@ pub(crate) fn endpoint(
         Endpoint::SetQuota => vec![Stmt::SetQuota(Box::new(ddl::set_quota(body, ctx)?))],
         Endpoint::QueryBatch => batch::query_batch(body, ctx)?,
         Endpoint::PointsBatch => batch::points_batch(body, ctx)?,
+        Endpoint::OverwritePayload => {
+            // OVERWRITE has no standalone REST route (POST /points/payload is
+            // merge-only), so a captured PUT replays as a one-member mutation
+            // BATCH — the only route that executes it.
+            let wrapped = serde_json::json!({ "operations": [{ "overwrite_payload": body }] });
+            batch::points_batch(&wrapped, ctx)?
+        }
+        Endpoint::Legacy { kind, shape } => legacy::decode(kind, shape, body, ctx)?,
     })
 }
 
@@ -193,5 +202,22 @@ fn endpoint_name(op: Endpoint) -> &'static str {
         Endpoint::SetQuota => "PUT /quotas",
         Endpoint::QueryBatch => "POST /points/query/batch",
         Endpoint::PointsBatch => "POST /points/batch",
+        Endpoint::OverwritePayload => "PUT /points/payload",
+        Endpoint::Legacy { kind, shape } => legacy_name(kind, shape),
+    }
+}
+
+/// Diagnostic name for a legacy read route.
+fn legacy_name(kind: legacy::LegacyKind, shape: legacy::LegacyShape) -> &'static str {
+    use legacy::{LegacyKind as K, LegacyShape as S};
+    match (kind, shape) {
+        (K::Search, S::Single) => "POST /points/search",
+        (K::Search, S::Batch) => "POST /points/search/batch",
+        (K::Search, S::Groups) => "POST /points/search/groups",
+        (K::Recommend, S::Single) => "POST /points/recommend",
+        (K::Recommend, S::Batch) => "POST /points/recommend/batch",
+        (K::Recommend, S::Groups) => "POST /points/recommend/groups",
+        (K::Discover, S::Single) => "POST /points/discover",
+        (K::Discover, S::Batch | S::Groups) => "POST /points/discover/batch",
     }
 }

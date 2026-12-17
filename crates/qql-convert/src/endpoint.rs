@@ -5,8 +5,15 @@
 //! the `change_aliases` helper). OpenAPI paths outside that matrix are
 //! [`ConvertError::UnsupportedEndpoint`], even when `openapi.json` defines a
 //! request schema for them — QQL has no statement to emit.
+//!
+//! Input-only routes: so `qql record` captures from older SDKs convert, the
+//! legacy `/points/{search,recommend,discover}` reads (and their `/batch` /
+//! `/groups` variants) and `PUT /points/payload` also resolve. They lower to
+//! canonical matrix statements (`QUERY`, `BATCH { … OVERWRITE }`), so the
+//! emitted QQL never plans back to a legacy route.
 
 use crate::ConvertError;
+use crate::decode::legacy::{LegacyKind, LegacyShape};
 
 /// One matrix row: the operation a wrapped `{method, path}` resolves to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,6 +72,18 @@ pub(crate) enum Endpoint {
     QueryBatch,
     /// `POST /collections/{c}/points/batch` → one mutation `BATCH` block.
     PointsBatch,
+    /// `PUT /collections/{c}/points/payload` (replace payload) → a one-member
+    /// mutation `BATCH { UPDATE … SET PAYLOAD … OVERWRITE }` (OVERWRITE has no
+    /// standalone REST route).
+    OverwritePayload,
+    /// Legacy `POST /collections/{c}/points/{search,recommend,discover}[/batch|/groups]`
+    /// → the equivalent Query-API `QUERY` / `QUERY … GROUP BY` / `BATCH`.
+    Legacy {
+        /// Request schema.
+        kind: LegacyKind,
+        /// Single, batch, or groups route.
+        shape: LegacyShape,
+    },
 }
 
 impl Endpoint {
@@ -163,6 +182,17 @@ pub(crate) fn parse(method: &str, path: &str) -> Result<EndpointMatch, ConvertEr
         ("POST", ["points", "vectors", "delete"]) => Endpoint::DeleteVectors,
         ("PUT", ["points", "vectors"]) => Endpoint::UpdateVectors,
         ("POST", ["points", "payload"]) => Endpoint::UpdatePayload,
+        ("PUT", ["points", "payload"]) => Endpoint::OverwritePayload,
+        ("POST", ["points", verb, tail @ ..]) if legacy_kind(verb).is_some() => {
+            let kind = legacy_kind(verb).ok_or_else(unsupported)?;
+            let shape = match (kind, tail) {
+                (_, []) => LegacyShape::Single,
+                (_, ["batch"]) => LegacyShape::Batch,
+                (LegacyKind::Search | LegacyKind::Recommend, ["groups"]) => LegacyShape::Groups,
+                _ => return Err(unsupported()),
+            };
+            Endpoint::Legacy { kind, shape }
+        }
         ("PUT", []) => Endpoint::CreateCollection,
         ("PATCH", []) => Endpoint::AlterCollection,
         ("DELETE", []) => Endpoint::DropCollection,
@@ -185,6 +215,16 @@ pub(crate) fn parse(method: &str, path: &str) -> Result<EndpointMatch, ConvertEr
         collection,
         field: None,
     })
+}
+
+/// Legacy read verb in `/points/{verb}`, if any.
+fn legacy_kind(verb: &str) -> Option<LegacyKind> {
+    match verb {
+        "search" => Some(LegacyKind::Search),
+        "recommend" => Some(LegacyKind::Recommend),
+        "discover" => Some(LegacyKind::Discover),
+        _ => None,
+    }
 }
 
 /// Collections pasted from docs often carry template markers

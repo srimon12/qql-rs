@@ -145,6 +145,50 @@ impl<W: Write> RunProgress<W> {
     }
 }
 
+/// Thread-safe progress line for callback-driven commands (`dump`,
+/// `migrate`): their progress callbacks run from worker tasks, so the line
+/// sits behind a mutex. One constructor replaces the per-command
+/// `Mutex<Progress>` + closure + `Option<&dyn Fn>` boilerplate.
+pub(crate) struct SharedProgress {
+    enabled: bool,
+    inner: std::sync::Mutex<Progress<std::io::Stderr>>,
+}
+
+impl SharedProgress {
+    /// A stderr progress line, live only when `wanted` (callers pass
+    /// `!json && !quiet`) and stderr is a terminal.
+    pub(crate) fn stderr(wanted: bool) -> Self {
+        let enabled = wanted && stderr_is_tty();
+        Self {
+            enabled,
+            inner: std::sync::Mutex::new(Progress::new(enabled, std::io::stderr())),
+        }
+    }
+
+    /// Replace the line text.
+    pub(crate) fn update(&self, text: impl Into<String>) {
+        if let Ok(mut progress) = self.inner.lock() {
+            progress.update(text);
+        }
+    }
+
+    /// Clear the line and stop rendering.
+    pub(crate) fn finish(&self) {
+        if let Ok(mut progress) = self.inner.lock() {
+            progress.finish();
+        }
+    }
+
+    /// `Some(callback)` when the line is live, so disabled runs skip the
+    /// per-batch formatting entirely.
+    pub(crate) fn callback<'a, T>(
+        &self,
+        callback: &'a (dyn Fn(T) + Sync),
+    ) -> Option<&'a (dyn Fn(T) + Sync)> {
+        self.enabled.then_some(callback)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{Progress, RunProgress};

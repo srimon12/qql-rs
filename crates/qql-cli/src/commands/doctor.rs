@@ -1,85 +1,76 @@
 //! `qql doctor` — connection, embed probe, collection topology.
 
 use super::edge::{IndexingState, collect_indexing_states};
-#[cfg(feature = "rest")]
-use super::runtime::probe_embed_dim;
-use super::runtime::{
-    classify_backend_failure, dense_vector_sizes, executor, resolve_embed_settings,
-};
+use super::probe::{self, EmbedProbe, EmbedSettings};
+use super::runtime::{Backend, executor};
+use crate::output::ReportedFailure;
 
+/// Check backend health, the embedder, and collection dimensions.
+///
+/// `query` is kept for compatibility (`qql doctor <query>`); it routes to
+/// [`super::check::handle_check`], the real `qql check` subcommand.
 pub async fn handle_doctor(
-    url: &str,
-    use_edge: bool,
+    backend: Backend<'_>,
     query: Option<&str>,
     params: Option<&serde_json::Value>,
     json: bool,
     quiet: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(q) = query {
-        return super::check::handle_check(url, use_edge, q, params, json, quiet).await;
+        return super::check::handle_check(backend, q, params, json, quiet).await;
     }
-    let executor = executor(url, use_edge)?;
+    let use_edge = backend.edge;
+    let url = backend.url;
+    let executor = executor(backend)?;
     let hosts = doctor_host_summary(executor.config(), use_edge);
-    let ping = executor
-        .execute("SHOW COLLECTIONS", qql::executor::OnError::Stop)
-        .await;
-    let mut qdrant_ok = true;
-    let mut qdrant_code: Option<String> = None;
-    let mut qdrant_detail = String::new();
-    let mut qdrant_class = "ok";
-    if let Err(e) = &ping {
-        qdrant_ok = false;
-        qdrant_code = Some(e.code.to_string());
-        qdrant_detail = e.to_string();
-        qdrant_class = classify_backend_failure(&e.code, &e.message);
-    }
+    let ping = probe::ping(&executor).await;
+    let qdrant_ok = ping.is_ok();
 
     // Embed probe: sample request against EMBED_URL, report the real dim.
-    let (endpoint_opt, model, expected_dim, dim_source) = resolve_embed_settings();
-    let mut embed_line = String::from("embed: no EMBED_URL configured, literal vectors only");
-    // Updated only by the REST embed probe; grpc-only builds keep the defaults.
-    #[cfg_attr(not(feature = "rest"), allow(unused_mut))]
-    let mut embed_observed: Option<usize> = None;
-    #[cfg_attr(not(feature = "rest"), allow(unused_mut))]
-    let mut embed_ok = true;
-    #[cfg_attr(not(feature = "rest"), allow(unused_mut))]
-    let mut embed_code: Option<String> = None;
-    if let Some(endpoint) = endpoint_opt.as_deref() {
-        #[cfg(feature = "rest")]
-        {
-            match probe_embed_dim(endpoint, &model, expected_dim).await {
-                Ok(real) => {
-                    embed_observed = Some(real);
-                    if real == expected_dim {
-                        embed_line = format!(
-                            "embed: {endpoint} model={model} dim={real} (matches {dim_source}={expected_dim})"
-                        );
-                    } else {
-                        embed_ok = false;
-                        embed_code = Some("QQL-EMBEDDING-DIM".to_string());
-                        embed_line = format!(
-                            "[QQL-EMBEDDING-DIM] embed: {endpoint} model={model} returned dim={real} but {dim_source}={expected_dim}; fix: set EMBED_DIM={real}"
-                        );
-                    }
-                }
-                Err(e) => {
-                    embed_ok = false;
-                    embed_code = Some(e.code.to_string());
-                    embed_line = format!(
-                        "[{}] embed: probe of {endpoint} failed: {e}; fix: run `ollama serve`, `ollama pull {model}`, and check EMBED_URL",
-                        e.code
-                    );
-                }
-            }
-        }
-        #[cfg(not(feature = "rest"))]
-        {
-            let _ = (endpoint, expected_dim);
-            embed_line =
-                "embed: HTTP embedding probe needs the rest feature; rebuild with --features rest"
-                    .to_string();
-        }
-    }
+    let settings = EmbedSettings::resolve();
+    let EmbedSettings {
+        model,
+        expected_dim,
+        dim_source,
+        ..
+    } = &settings;
+    let embed = probe::probe_embedder(&settings).await;
+    let embed_observed = embed.observed_dim();
+    let (embed_ok, embed_code, embed_line) = match &embed {
+        EmbedProbe::Unconfigured => (
+            true,
+            None,
+            "embed: no EMBED_URL configured, literal vectors only".to_string(),
+        ),
+        EmbedProbe::Matches { endpoint, dim } => (
+            true,
+            None,
+            format!(
+                "embed: {endpoint} model={model} dim={dim} (matches {dim_source}={expected_dim})"
+            ),
+        ),
+        EmbedProbe::Mismatch { endpoint, observed } => (
+            false,
+            Some("QQL-EMBEDDING-DIM".to_string()),
+            format!(
+                "[QQL-EMBEDDING-DIM] embed: {endpoint} model={model} returned dim={observed} but {dim_source}={expected_dim}; fix: set EMBED_DIM={observed}"
+            ),
+        ),
+        EmbedProbe::Failed { endpoint, error } => (
+            false,
+            Some(error.code.to_string()),
+            format!(
+                "[{}] embed: probe of {endpoint} failed: {error}; fix: run `ollama serve`, `ollama pull {model}`, and check EMBED_URL",
+                error.code
+            ),
+        ),
+        EmbedProbe::Unsupported => (
+            true,
+            None,
+            "embed: HTTP embedding probe needs the rest feature; rebuild with --features rest"
+                .to_string(),
+        ),
+    };
 
     // Collection vector size compare against the probed dim.
     let mut dim_mismatches: Vec<String> = Vec::new();
@@ -92,27 +83,15 @@ pub async fn handle_doctor(
                     let Ok(info) = executor.client().get_collection_info(name).await else {
                         continue;
                     };
-                    for (vec_name, size) in dense_vector_sizes(&info) {
-                        if let Some(real) = embed_observed
-                            && size as usize != real
-                        {
-                            let label = if vec_name.is_empty() {
-                                "<default>".to_string()
-                            } else {
-                                vec_name.clone()
-                            };
-                            dim_mismatches.push(format!(
-                                "[QQL-BACKEND-DIMENSION-MISMATCH] collection '{name}' vector '{label}' size={size} != embed dim={real}; fix: set EMBED_DIM={real} or recreate with VECTOR({real}, ...)"
-                            ));
-                        }
+                    if let Some(real) = embed_observed {
+                        dim_mismatches.extend(probe::dimension_mismatches(name, &info, real));
                     }
                 }
-                if names.is_empty() {
-                    collections_note = "collections: none yet".to_string();
+                collections_note = if names.is_empty() {
+                    "collections: none yet".to_string()
                 } else {
-                    collections_note =
-                        format!("collections: {} ({})", names.len(), names.join(", "));
-                }
+                    format!("collections: {} ({})", names.len(), names.join(", "))
+                };
             }
             Err(e) => {
                 collections_note = format!("collections: list failed [{}]: {e}", e.code);
@@ -137,33 +116,21 @@ pub async fn handle_doctor(
     }
 
     let healthy = qdrant_ok && embed_ok && dim_mismatches.is_empty();
-    let target = if use_edge {
-        "the local edge backend".to_string()
-    } else {
-        format!("Qdrant at {url}")
+    let target = backend.label();
+    let failure_line = match &ping {
+        Ok(()) => None,
+        Err(failure) => Some(failure.message(url)),
+    };
+    let problem = match &failure_line {
+        Some(line) => line.clone(),
+        None => format!("{embed_line} {}", dim_mismatches.join("; ")),
     };
 
     if json {
         let message = if healthy {
             format!("Connected to {target}")
-        } else if !qdrant_ok {
-            match qdrant_class {
-                "unreachable" => format!(
-                    "Qdrant unreachable at {url} [{}]: {qdrant_detail}; fix: start Qdrant (docker run -p 6333:6333 qdrant/qdrant:v1.19.0) or set QDRANT_URL",
-                    qdrant_code.clone().unwrap_or_default()
-                ),
-                "auth" => format!(
-                    "Qdrant auth failed at {url} [QQL-BACKEND-AUTH]: {qdrant_detail}; fix: set QDRANT_API_KEY to a valid key"
-                ),
-                _ => format!(
-                    "Doctor failed for {target}: {qdrant_detail} {embed_line} {}",
-                    dim_mismatches.join("; ")
-                ),
-            }
-        } else if !embed_ok || !dim_mismatches.is_empty() {
-            format!("{} {}", embed_line, dim_mismatches.join("; "))
         } else {
-            format!("Connected to {target}")
+            problem.clone()
         };
         println!(
             "{}",
@@ -173,8 +140,8 @@ pub async fn handle_doctor(
                 "message": message,
                 "hosts": hosts,
                 "qdrant_ok": qdrant_ok,
-                "qdrant_error_code": qdrant_code,
-                "embed_endpoint": endpoint_opt,
+                "qdrant_error_code": ping.as_ref().err().map(|f| f.code.clone()),
+                "embed_endpoint": settings.endpoint,
                 "embed_model": model,
                 "embed_expected_dim": expected_dim,
                 "embed_dim_source": dim_source,
@@ -186,19 +153,9 @@ pub async fn handle_doctor(
             })
         );
     } else if !quiet {
-        if qdrant_ok {
-            println!("Connected to {target} (healthy)");
-        } else {
-            match qdrant_class {
-                "unreachable" => println!(
-                    "Qdrant unreachable at {url} [{}]: {qdrant_detail}; fix: start Qdrant (docker run -p 6333:6333 qdrant/qdrant:v1.19.0) or set QDRANT_URL",
-                    qdrant_code.clone().unwrap_or_default()
-                ),
-                "auth" => println!(
-                    "Qdrant auth failed at {url} [QQL-BACKEND-AUTH]: {qdrant_detail}; fix: set QDRANT_API_KEY to a valid key"
-                ),
-                _ => println!("Failed to connect to {target}: {qdrant_detail}"),
-            }
+        match &failure_line {
+            None => println!("Connected to {target} (healthy)"),
+            Some(line) => println!("{line}"),
         }
         println!("{embed_line}");
         for mismatch in &dim_mismatches {
@@ -215,22 +172,17 @@ pub async fn handle_doctor(
         print_doctor_hosts(&hosts);
     }
     executor.close().await?;
-    if quiet && healthy {
+    if healthy {
         return Ok(());
     }
-    if quiet && !healthy {
-        let detail = if !qdrant_ok {
-            qdrant_detail.clone()
-        } else {
-            format!("{embed_line} {}", dim_mismatches.join("; "))
-        };
-        return Err(format!("Doctor failed for {target}: {detail}").into());
+    if quiet && !json {
+        // Nothing was printed: the error carries the details.
+        return Err(format!("Doctor failed for {target}: {problem}").into());
     }
-    if healthy {
-        Ok(())
-    } else {
-        Err(format!("Doctor failed for {target}").into())
-    }
+    // The report (text or JSON) above already carries the details.
+    Err(ReportedFailure::boxed(format!(
+        "Doctor failed for {target}"
+    )))
 }
 
 /// Snapshot of embedding / rerank hosts for doctor UX (no model download).

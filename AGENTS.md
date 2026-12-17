@@ -220,7 +220,7 @@ Three implementations: `RestQdrant`, `GrpcQdrant`, `EdgeQdrant`. The gRPC adapte
 | `BATCH {` mutations `}` | `/points/batch` | POST |
 | *(helper, no QQL statement)* `change_aliases` | `/collections/aliases` | POST |
 
-`QUERY CROSS RERANK` is client-side (no Qdrant route). Shard-key ops execute via `execute_planned`. `OVERWRITE` (payload replace) has no single REST route — it only executes inside `BATCH`. `BATCH` is one statement kind projecting to two routes. DML endpoints below are shown short: the full paths are prefixed with `/collections/{c}` (e.g. `/collections/{c}/points/query`). Mutations and `CREATE INDEX` take effect-control as a `?wait=` query param, not a body field.
+`QUERY CROSS RERANK` is client-side (no Qdrant route). `qql-convert` additionally accepts input-only routes so `qql record` captures from older SDKs convert: legacy `POST /points/{search,recommend,discover}` (+ `/batch`, `/groups`) lower to `QUERY` / `QUERY … GROUP BY` / query `BATCH`, and `PUT /points/payload` lowers to `BATCH { UPDATE … OVERWRITE }`; the planner never emits these routes. Shard-key ops execute via `execute_planned`. `OVERWRITE` (payload replace) has no single REST route — it only executes inside `BATCH`. `BATCH` is one statement kind projecting to two routes. DML endpoints below are shown short: the full paths are prefixed with `/collections/{c}` (e.g. `/collections/{c}/points/query`). Mutations and `CREATE INDEX` take effect-control as a `?wait=` query param, not a body field.
 
 ### gRPC Stack
 
