@@ -237,7 +237,7 @@ pub struct TurboQuantization {
 }
 
 /// OpenAPI `WalConfigDiff` (collection creation only).
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct WalConfig {
     /// Size of a single WAL segment in MB (`wal_capacity_mb`).
     #[serde(rename = "wal_capacity_mb", skip_serializing_if = "Option::is_none")]
@@ -251,7 +251,7 @@ pub struct WalConfig {
 }
 
 /// OpenAPI `StrictModeConfig` (collection creation and update).
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StrictModeConfig {
     /// Whether strict mode is enabled (`enabled`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -322,7 +322,7 @@ pub struct StrictModeConfig {
 }
 
 /// OpenAPI `StrictModeMultivectorConfig`: per-multivector caps by vector name.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StrictModeMultivectorConfig {
     /// Caps keyed by multivector name (`{max_vectors}` each).
     #[serde(flatten)]
@@ -330,7 +330,7 @@ pub struct StrictModeMultivectorConfig {
 }
 
 /// One multivector's strict-mode caps.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StrictModeMultivector {
     /// Max vectors in the multivector (`max_vectors`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -338,7 +338,7 @@ pub struct StrictModeMultivector {
 }
 
 /// OpenAPI `StrictModeSparseConfig`: per-sparse-vector caps by vector name.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StrictModeSparseConfig {
     /// Caps keyed by sparse vector name (`{max_length}` each).
     #[serde(flatten)]
@@ -346,7 +346,7 @@ pub struct StrictModeSparseConfig {
 }
 
 /// One sparse vector's strict-mode caps.
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct StrictModeSparse {
     /// Max sparse vector length (`max_length`).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -420,7 +420,7 @@ pub enum SparseModifier {
 }
 
 /// OpenAPI `SparseIndexParams`: custom sparse index settings.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SparseIndexParams {
     /// Vector count below which full scans are used.
     #[serde(skip_serializing_if = "Option::is_none")]
