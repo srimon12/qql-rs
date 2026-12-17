@@ -30,7 +30,7 @@ mod query;
 #[cfg(test)]
 mod tests;
 mod typed;
-mod values;
+pub(crate) mod values;
 
 pub use execute::execute_planned_grpc;
 pub use execute_read::execute_query_batch_grpc;
