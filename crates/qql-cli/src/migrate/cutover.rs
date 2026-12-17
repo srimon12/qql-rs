@@ -5,6 +5,7 @@ use std::error::Error;
 use qql::client::AliasAction;
 use qql::executor::Executor;
 
+use super::errors::{Class, classify};
 use super::options::MigrateOptions;
 use super::schema::run_sql;
 use crate::dump::format_ident;
@@ -27,7 +28,7 @@ pub async fn cutover_alias(
     ];
     match target.ops().change_aliases(&actions).await {
         Ok(()) => Ok(()),
-        Err(err) if alias_missing(&err.to_string()) => target
+        Err(err) if classify(&err) == Class::NotFound => target
             .ops()
             .change_aliases(&[AliasAction::Create {
                 collection: opts.target_collection.clone(),
@@ -46,11 +47,4 @@ pub async fn drop_source(source: &Executor, collection: &str) -> Result<(), Box<
         &format!("DROP COLLECTION {};", format_ident(collection)),
     )
     .await
-}
-
-fn alias_missing(msg: &str) -> bool {
-    let lower = msg.to_ascii_lowercase();
-    lower.contains("not found")
-        || lower.contains("doesn't exist")
-        || lower.contains("does not exist")
 }

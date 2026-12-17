@@ -18,6 +18,8 @@
 mod checkpoint;
 mod cutover;
 pub(crate) mod discover;
+mod errors;
+mod filter;
 mod options;
 mod pacer;
 mod pipeline;
@@ -26,19 +28,25 @@ mod schema;
 mod verify;
 
 #[cfg(test)]
+mod mem_fake;
+#[cfg(test)]
 mod tests;
 
 use std::error::Error;
+use std::future::Future;
 
 use qql::executor::Executor;
 
 use checkpoint::Phase;
+use options::MigratePlan;
 use schema::build_plan;
 
 pub use checkpoint::default_path as default_checkpoint_path;
+pub(crate) use checkpoint::sync_dir;
 pub use options::{
-    DEFAULT_BATCH_DELAY_MS, DEFAULT_BATCH_SIZE, DEFAULT_BULK_INDEXING_THRESHOLD, DEFAULT_WORKERS,
-    MigrateOptions, MigrateProgress, MigrateStats, MissingShardKey, QuantizeKind, QuantizeSpec,
+    BinaryEncoding, DEFAULT_BATCH_DELAY_MS, DEFAULT_BATCH_SIZE, DEFAULT_BULK_INDEXING_THRESHOLD,
+    DEFAULT_WORKERS, EndpointId, MigrateOptions, MigrateProgress, MigrateStats, MissingShardKey,
+    ProductCompression, QuantizeKind, QuantizeSpec, ShardingMethod, TurboBits,
 };
 
 /// Fail closed for an edge → edge migration before any executor is built.
@@ -71,39 +79,38 @@ pub async fn migrate_collection(
     progress: Option<&(dyn Fn(MigrateProgress) + Sync)>,
 ) -> Result<MigrateStats, Box<dyn Error>> {
     validate_options(&opts)?;
+    run(source, target, &opts, progress).await
+}
 
-    let source_ops = source.ops();
-    if !source_ops
-        .collection_exists(&opts.source_collection)
-        .await?
-    {
-        return Err(format!(
-            "source collection '{}' does not exist",
-            opts.source_collection
+/// Run one phase, cancelling it on Ctrl+C. Phases only persist progress at
+/// checkpointed boundaries, so a cancelled phase resumes cleanly. Ingest has
+/// its own handler (it must restore the optimizer threshold first) and the
+/// optimizer restore itself is never cancelled.
+async fn interruptible<T>(
+    phase: Phase,
+    fut: impl Future<Output = Result<T, Box<dyn Error>>>,
+) -> Result<T, Box<dyn Error>> {
+    tokio::select! {
+        result = fut => result,
+        _ = tokio::signal::ctrl_c() => Err(format!(
+            "migration interrupted (Ctrl+C) during {}; progress is checkpointed, resume with the same command",
+            phase.as_str()
         )
-        .into());
+        .into()),
     }
+}
 
-    let source_info = source_ops
-        .get_collection_info(&opts.source_collection)
-        .await?;
-    let mut plan = build_plan(&source_info, &opts);
-    let filter = match opts.where_clause.as_deref() {
-        Some(clause) => Some(schema::parse_where_filter(&opts.source_collection, clause)?),
-        None => None,
-    };
-    let discovered = discover::discover_shard_keys(source, &opts, filter.clone()).await?;
-    if !discovered.is_empty() {
-        plan.shard_keys = discover::merge_shard_key_statements(
-            plan.shard_keys,
-            &opts.target_collection,
-            &discovered,
-        );
-    }
-    let source_count = verify::exact_count(
-        source,
-        &opts.source_collection,
-        opts.where_clause.as_deref(),
+async fn run(
+    source: &Executor,
+    target: &Executor,
+    opts: &MigrateOptions,
+    progress: Option<&(dyn Fn(MigrateProgress) + Sync)>,
+) -> Result<MigrateStats, Box<dyn Error>> {
+    let filter =
+        filter::optional_where_filter(&opts.source_collection, opts.where_clause.as_deref())?;
+    let (plan, discovered, source_count) = interruptible(
+        Phase::Schema,
+        discover_source(source, opts, filter.as_ref()),
     )
     .await?;
 
@@ -123,7 +130,7 @@ pub async fn migrate_collection(
         });
     }
 
-    let (mut checkpoint, resumed) = load_or_init(&opts, source_count)?;
+    let (mut checkpoint, resumed) = load_or_init(opts, source_count)?;
     checkpoint.source_count = source_count;
 
     if checkpoint.phase == Phase::Schema {
@@ -133,7 +140,14 @@ pub async fn migrate_collection(
             &opts.target_collection,
             &checkpoint,
         );
-        schema::prepare_target(target, &source_info, &opts, &discovered, &mut checkpoint).await?;
+        interruptible(Phase::Schema, async {
+            if !opts.recreate && !opts.resume && !resumed {
+                verify::ensure_target_empty(target, opts).await?;
+            }
+            schema::prepare_target(target, &plan, opts).await
+        })
+        .await?;
+        checkpoint.original_indexing_threshold = plan.original_indexing_threshold;
         checkpoint.phase = Phase::Ingest;
         checkpoint::save(&opts.checkpoint_path, &checkpoint)?;
     }
@@ -145,7 +159,7 @@ pub async fn migrate_collection(
                 result = pipeline::stream_points(
                     source,
                     target,
-                    &opts,
+                    opts,
                     filter,
                     &discovered,
                     &mut checkpoint,
@@ -179,16 +193,18 @@ pub async fn migrate_collection(
             checkpoint.original_indexing_threshold,
         )
         .await;
-        if let Err(restore_err) = restored {
-            if let Err(ingest_err) = &ingest {
+        match (restored, &ingest) {
+            (Err(restore_err), Err(ingest_err)) => {
                 return Err(combine_ingest_restore_errors(ingest_err, &restore_err).into());
             }
-            if ingest.is_ok() {
-                return Err(restore_err);
+            (Err(restore_err), Ok(())) => return Err(restore_err),
+            // Ingest failed: keep the Ingest phase so resume finishes the copy
+            // instead of jumping straight to verify.
+            (Ok(()), Err(_)) => {}
+            (Ok(()), Ok(())) => {
+                checkpoint.phase = Phase::Verify;
+                checkpoint::save(&opts.checkpoint_path, &checkpoint)?;
             }
-        } else {
-            checkpoint.phase = Phase::Verify;
-            checkpoint::save(&opts.checkpoint_path, &checkpoint)?;
         }
     }
     ingest?;
@@ -203,12 +219,21 @@ pub async fn migrate_collection(
             &checkpoint,
         );
         if opts.verify {
-            target_count = Some(verify::verify_counts(target, &opts, source_count).await?);
+            target_count = Some(
+                interruptible(
+                    Phase::Verify,
+                    verify::verify_counts(target, opts, source_count, checkpoint.skipped),
+                )
+                .await?,
+            );
             verified = true;
         } else {
-            target_count = verify::exact_count(target, &opts.target_collection, None)
-                .await
-                .ok();
+            target_count = interruptible(
+                Phase::Verify,
+                verify::exact_count(target, &opts.target_collection, None),
+            )
+            .await
+            .ok();
         }
         checkpoint.phase = if opts.cutover_alias.is_some() {
             Phase::Cutover
@@ -228,10 +253,14 @@ pub async fn migrate_collection(
                 &opts.target_collection,
                 &checkpoint,
             );
-            cutover::cutover_alias(target, &opts, alias).await?;
+            interruptible(Phase::Cutover, cutover::cutover_alias(target, opts, alias)).await?;
             cutover_alias = Some(alias.to_string());
             if opts.drop_source_after_cutover {
-                cutover::drop_source(source, &opts.source_collection).await?;
+                interruptible(
+                    Phase::Cutover,
+                    cutover::drop_source(source, &opts.source_collection),
+                )
+                .await?;
                 source_dropped = true;
             }
         }
@@ -256,7 +285,36 @@ pub async fn migrate_collection(
     })
 }
 
-fn validate_options(opts: &MigrateOptions) -> Result<(), Box<dyn Error>> {
+/// Source-side preflight: existence, plan, shard-key discovery, exact count.
+async fn discover_source(
+    source: &Executor,
+    opts: &MigrateOptions,
+    filter: Option<&qql_plan::types::FilterExpression>,
+) -> Result<(MigratePlan, Vec<qql_core::ast::ShardKey>, u64), Box<dyn Error>> {
+    let source_ops = source.ops();
+    if !source_ops
+        .collection_exists(&opts.source_collection)
+        .await?
+    {
+        return Err(format!(
+            "source collection '{}' does not exist",
+            opts.source_collection
+        )
+        .into());
+    }
+    let source_info = source_ops
+        .get_collection_info(&opts.source_collection)
+        .await?;
+    let mut plan = build_plan(&source_info, opts);
+    let discovered = discover::discover_shard_keys(source, opts, filter.cloned()).await?;
+    plan.shard_keys =
+        discover::merge_shard_key_statements(plan.shard_keys, &opts.target_collection, &discovered);
+    let source_count = verify::exact_count(source, &opts.source_collection, filter).await?;
+    Ok((plan, discovered, source_count))
+}
+
+/// Reject unsafe or contradictory flag combinations before any I/O.
+pub(crate) fn validate_options(opts: &MigrateOptions) -> Result<(), Box<dyn Error>> {
     if opts.batch_size == 0 {
         return Err("batch_size must be >= 1".into());
     }
@@ -266,7 +324,7 @@ fn validate_options(opts: &MigrateOptions) -> Result<(), Box<dyn Error>> {
     if opts.shard_key.is_some() && opts.shard_key_field.is_some() {
         return Err("--shard-key and --shard-key-field cannot be used together".into());
     }
-    if same_backend(opts) && opts.source_collection == opts.target_collection {
+    if opts.same_backend() && opts.source_collection == opts.target_collection {
         return Err(
             "source and target collections must differ when migrating on the same cluster".into(),
         );
@@ -280,13 +338,13 @@ fn validate_options(opts: &MigrateOptions) -> Result<(), Box<dyn Error>> {
     if opts.drop_source_after_cutover && opts.cutover_alias.is_none() {
         return Err("--drop-source-after-cutover requires --cutover".into());
     }
+    if opts.drop_source_after_cutover && !opts.verify {
+        return Err(
+            "--drop-source-after-cutover cannot be combined with --no-verify: the source is only dropped after exact count verification passes"
+                .into(),
+        );
+    }
     Ok(())
-}
-
-fn same_backend(opts: &MigrateOptions) -> bool {
-    let source = checkpoint::normalize_endpoint(&opts.source_url);
-    let target = checkpoint::normalize_endpoint(&opts.target_url);
-    source.eq_ignore_ascii_case(&target)
 }
 
 /// Both ingest and optimizer restore failed. Keep both messages so the
@@ -302,12 +360,11 @@ fn load_or_init(
     opts: &MigrateOptions,
     source_count: u64,
 ) -> Result<(checkpoint::Checkpoint, bool), Box<dyn Error>> {
-    let existing = checkpoint::load(&opts.checkpoint_path)?;
     if opts.restart {
         checkpoint::remove(&opts.checkpoint_path)?;
         return Ok((checkpoint::Checkpoint::new(opts, source_count), false));
     }
-    if let Some(cp) = existing {
+    if let Some(cp) = checkpoint::load(&opts.checkpoint_path)? {
         checkpoint::compatible(&cp, opts)?;
         return Ok((cp, true));
     }
