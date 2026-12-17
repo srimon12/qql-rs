@@ -400,3 +400,23 @@ class TestEdgeExecutor(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+
+
+class TestFmt(unittest.TestCase):
+    def test_fmt_canonicalizes_idempotently(self):
+        out = pyqql_edge.fmt("query text 'machine learning' from docs using dense limit 5")
+        self.assertEqual(out, pyqql_edge.fmt(out), "fmt must be idempotent")
+        self.assertIn("QUERY", out)
+        self.assertIn("FROM docs", out)
+
+    def test_fmt_script_preserves_comments(self):
+        out = pyqql_edge.fmt("-- keep me\ncount from docs;\n\ncount from users;")
+        self.assertIn("-- keep me", out)
+        self.assertEqual(len(pyqql_edge.parse(out)), 2)
+
+    def test_fmt_empty_is_empty(self):
+        self.assertEqual(pyqql_edge.fmt(""), "")
+
+    def test_fmt_invalid_raises_syntax_error(self):
+        with self.assertRaises(pyqql_edge.QqlSyntaxError):
+            pyqql_edge.fmt("SELECT * FROM docs")

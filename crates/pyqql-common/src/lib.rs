@@ -729,6 +729,15 @@ pub fn parse_json(input: &str) -> PyResult<String> {
     serde_json::to_string(&statements).map_err(serialize_error)
 }
 
+/// Format QQL source into canonical form (parity with `qql fmt` and WASM
+/// `formatQuery`): normalized clause order, keyword casing, and whitespace.
+/// Accepts one statement or a semicolon-delimited script and preserves
+/// comments and blank lines. Invalid source raises `QqlSyntaxError`.
+#[pyfunction]
+pub fn fmt(input: &str) -> PyResult<String> {
+    qql_core::fmt::format(input).map_err(qql_py_syntax_error)
+}
+
 /// Full frontend validity gate: parse + plan — the same contract as execution
 /// and the language conformance suite. Empty and whitespace-only scripts are
 /// invalid: `execute` rejects them with `QQL-VALIDATION-EMPTY-SCRIPT`.
