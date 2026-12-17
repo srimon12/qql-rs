@@ -1,19 +1,18 @@
 //! `qql dump` and `qql migrate` handlers.
 
-use super::runtime::{executor, executor_for};
+use super::runtime::{Backend, executor, executor_for};
 use crate::dump;
 use crate::migrate;
 
 pub async fn handle_dump(
-    url: &str,
-    use_edge: bool,
+    backend: Backend<'_>,
     collection: &str,
     output: &str,
     batch_size: u32,
     bulk_threshold_kb: u64,
     progress: Option<&(dyn Fn(dump::DumpProgress) + Sync)>,
 ) -> Result<dump::DumpStats, Box<dyn std::error::Error>> {
-    let executor = executor(url, use_edge)?;
+    let executor = executor(backend)?;
     let result = dump::dump_collection(
         &executor,
         collection,
@@ -27,9 +26,11 @@ pub async fn handle_dump(
     result
 }
 
+#[allow(clippy::too_many_arguments)]
 pub async fn handle_migrate(
     source_url: &str,
     source_edge: bool,
+    source_api_key: Option<String>,
     target_url: &str,
     target_edge: bool,
     target_api_key: Option<String>,
@@ -37,7 +38,7 @@ pub async fn handle_migrate(
     progress: Option<&(dyn Fn(migrate::MigrateProgress) + Sync)>,
 ) -> Result<migrate::MigrateStats, Box<dyn std::error::Error>> {
     migrate::validate_endpoints(source_edge, target_edge)?;
-    let source = executor_for(source_url, source_edge, None)?;
+    let source = executor_for(source_url, source_edge, source_api_key)?;
     let target = executor_for(target_url, target_edge, target_api_key)?;
     let result = migrate::migrate_collection(&source, &target, opts, progress).await;
     let close_source = source.close().await;

@@ -169,8 +169,9 @@ fn unsupported_endpoints_fail_closed() {
     for (method, path) in [
         ("POST", "/collections/docs/aliases"),
         ("GET", "/collections/docs/snapshots"),
-        ("PUT", "/collections/docs/points/payload"),
-        ("POST", "/collections/docs/points/search"),
+        ("POST", "/collections/docs/points/search/matrix/pairs"),
+        ("POST", "/collections/docs/points/discover/groups"),
+        ("GET", "/collections/docs/points/search"),
         ("PUT", "/collections/docs/vectors/dense"),
     ] {
         let input = wrapped(method, path, serde_json::json!({}));

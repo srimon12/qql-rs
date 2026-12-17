@@ -1,75 +1,47 @@
 //! `qql run` / `explain` / `repl`.
 
-use super::runtime::{executor, explain_query_bound, statements_need_embeddings};
-use crate::output;
+use super::runtime::{Backend, executor, explain_source, statements_need_embeddings};
+use crate::input::{self, QuerySource};
+use crate::output::{self, ReportedFailure};
+use crate::params::Bound;
 use crate::progress;
 use crate::script;
 
+/// `qql run <query | file.qql | ->`: a script file runs statement by
+/// statement with progress; inline text and stdin run as one request.
 pub async fn handle_run_smart(
-    url: &str,
-    use_edge: bool,
+    backend: Backend<'_>,
     query_or_file: &str,
     params: Option<&serde_json::Value>,
     stop_on_error: bool,
     json: bool,
     quiet: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let p = std::path::Path::new(query_or_file);
-    let looks_like_path = query_or_file.ends_with(".qql")
-        || ((query_or_file.contains('/') || query_or_file.contains('\\'))
-            && !query_or_file.contains(char::is_whitespace));
-    let is_file = p.is_file() || (!query_or_file.contains('\n') && looks_like_path);
-    if is_file {
-        handle_run_file(
-            url,
-            use_edge,
-            query_or_file,
-            params,
-            stop_on_error,
-            json,
-            quiet,
-        )
-        .await
-    } else {
-        handle_run(url, use_edge, query_or_file, params, json, quiet).await
+    match input::classify(query_or_file) {
+        QuerySource::File(_) => {
+            handle_run_file(backend, query_or_file, params, stop_on_error, json, quiet).await
+        }
+        QuerySource::Inline(query) => handle_run(backend, query, params, json, quiet).await,
+        QuerySource::Stdin => {
+            let query = input::read_stdin()?;
+            handle_run(backend, &query, params, json, quiet).await
+        }
     }
 }
 
-pub async fn handle_run(
-    url: &str,
-    use_edge: bool,
+async fn handle_run(
+    backend: Backend<'_>,
     query: &str,
     params: Option<&serde_json::Value>,
     json: bool,
     quiet: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let executor = executor(url, use_edge)?;
+    let bound = Bound::from_json(params)?;
+    let executor = executor(backend)?;
     check_embedder_availability(&executor, query, params)?;
-    let result = match params {
-        None => executor.execute(query, qql::executor::OnError::Stop).await,
-        Some(serde_json::Value::Object(obj)) => {
-            let mut map = std::collections::HashMap::new();
-            for (k, v) in obj {
-                map.insert(k.clone(), qql_core::ast::Value::from_json(v.clone())?);
-            }
-            executor
-                .execute_with_params(query, &map, qql::executor::OnError::Stop)
-                .await
-        }
-        Some(serde_json::Value::Array(arr)) => {
-            let items: Vec<qql_core::ast::Value> = arr
-                .iter()
-                .cloned()
-                .map(qql_core::ast::Value::from_json)
-                .collect::<Result<_, _>>()?;
-            executor
-                .execute_with_positional_params(query, &items, qql::executor::OnError::Stop)
-                .await
-        }
-        Some(_) => {
-            return Err("--params-file must contain a JSON object or array".into());
-        }
-    };
+    let result = bound
+        .execute(&executor, query, qql::executor::OnError::Stop)
+        .await;
     executor.close().await?;
     let report = result?;
     if !quiet {
@@ -87,7 +59,9 @@ pub async fn handle_run(
 /// counts. `report_ref` names where that report went.
 fn ensure_run_ok(failed: usize, report_ref: &str) -> Result<(), Box<dyn std::error::Error>> {
     if failed > 0 {
-        return Err(format!("run failed; see {report_ref}").into());
+        return Err(ReportedFailure::boxed(format!(
+            "run failed; see {report_ref}"
+        )));
     }
     Ok(())
 }
@@ -128,10 +102,8 @@ fn finish_script(
     )
 }
 
-#[allow(clippy::too_many_arguments)]
-pub async fn handle_run_file(
-    url: &str,
-    use_edge: bool,
+async fn handle_run_file(
+    backend: Backend<'_>,
     path: &str,
     params: Option<&serde_json::Value>,
     stop_on_error: bool,
@@ -148,7 +120,14 @@ pub async fn handle_run_file(
         .map(|p| qql_core::params_json::plan_statement_params(p, statements.len()))
         .transpose()
         .map_err(|e| format!("{}", e))?;
-    let executor = executor(url, use_edge)?;
+    // Convert each distinct binding once, before any statement runs.
+    let bindings: Vec<Bound> = match plan.as_ref() {
+        None => Vec::new(),
+        Some(plan) => (0..statements.len())
+            .map(|index| Bound::from_json(Some(qql_core::params_json::param_for(plan, index))))
+            .collect::<Result<_, _>>()?,
+    };
+    let executor = executor(backend)?;
     for (index, statement) in statements.iter().enumerate() {
         let stmt_params = plan
             .as_ref()
@@ -180,31 +159,9 @@ pub async fn handle_run_file(
         } else {
             qql::executor::OnError::Continue
         };
-        let step = match plan.as_ref() {
+        let step = match bindings.get(index) {
             None => executor.execute(statement, on_err).await,
-            Some(plan) => match qql_core::params_json::param_for(plan, index) {
-                serde_json::Value::Object(obj) => {
-                    let mut map = std::collections::HashMap::new();
-                    for (k, v) in obj {
-                        map.insert(k.clone(), qql_core::ast::Value::from_json(v.clone())?);
-                    }
-                    executor.execute_with_params(statement, &map, on_err).await
-                }
-                serde_json::Value::Array(arr) => {
-                    let items: Vec<qql_core::ast::Value> = arr
-                        .iter()
-                        .cloned()
-                        .map(qql_core::ast::Value::from_json)
-                        .collect::<Result<_, _>>()?;
-                    executor
-                        .execute_with_positional_params(statement, &items, on_err)
-                        .await
-                }
-                _ => {
-                    progress.finish();
-                    return Err("--params-file must contain a JSON object or array".into());
-                }
-            },
+            Some(bound) => bound.execute(&executor, statement, on_err).await,
         };
         match step {
             Ok(report) => {
@@ -262,13 +219,15 @@ pub async fn handle_run_file(
     finish_script(path, ok_count, fail_count, json, quiet)
 }
 
+/// `qql explain`: offline plan for QQL source (inline, file, or stdin —
+/// resolved by the caller via [`crate::input::read_query`]).
 pub fn handle_explain(
     query: &str,
     params: Option<&serde_json::Value>,
     json: bool,
     quiet: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let plan = explain_query_bound(query, params)?;
+    let plan = explain_source(query, params)?;
     if quiet {
         return Ok(());
     }

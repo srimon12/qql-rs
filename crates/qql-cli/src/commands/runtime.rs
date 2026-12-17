@@ -172,29 +172,61 @@ pub(crate) async fn probe_embed_dim(
     embedder.probe_dimension("qql doctor probe").await
 }
 
-/// Explain a query, binding `params` on the AST — the same binding `run`
-/// uses — so placeholders (`:rows`, `:q`, `?`) explain exactly as executed.
-pub(crate) fn explain_query_bound(
-    query: &str,
+/// Explain QQL source offline, binding `params` on the AST — the same
+/// binding `run` uses — so placeholders (`:rows`, `:q`, `?`) explain exactly
+/// as executed.
+///
+/// Always parses through the multi-statement script path (never a guess on
+/// `;`, which also appears inside string literals). A single statement
+/// renders as one plan tree; several get one numbered section each.
+pub(crate) fn explain_source(
+    source: &str,
     params: Option<&serde_json::Value>,
-) -> Result<String, String> {
-    let Some(params) = params else {
-        return explain_query(query);
-    };
-    let mut statements = qql_core::parser::Parser::parse_all(query).map_err(|e| e.to_string())?;
-    for stmt in &mut statements {
-        qql_core::params_json::bind_stmt_with_params(stmt, params).map_err(|e| e.to_string())?;
+) -> Result<String, qql_core::error::QqlError> {
+    let mut statements = qql_core::parser::Parser::parse_all(source)?;
+    if let Some(params) = params {
+        for stmt in &mut statements {
+            qql_core::params_json::bind_stmt_with_params(stmt, params)?;
+        }
     }
-    Ok(qql_core::explain::explain_nodes(&statements))
+    Ok(match statements.as_slice() {
+        [single] => qql_core::explain::explain_node(single),
+        many => qql_core::explain::explain_nodes(many),
+    })
+}
+
+/// Where commands connect: a remote Qdrant URL (with its API key) or the
+/// in-process edge backend.
+///
+/// The CLI resolves `--api-key` / `QDRANT_API_KEY` once and passes it here,
+/// instead of mutating the process environment at runtime.
+#[derive(Debug, Clone, Copy)]
+pub struct Backend<'a> {
+    /// Qdrant REST/gRPC URL (ignored for edge).
+    pub url: &'a str,
+    /// Use the local qdrant-edge backend.
+    pub edge: bool,
+    /// API key for the remote cluster.
+    pub api_key: Option<&'a str>,
+}
+
+impl Backend<'_> {
+    /// Human-readable target for messages.
+    pub(crate) fn label(&self) -> String {
+        if self.edge {
+            "the local edge backend".to_string()
+        } else {
+            format!("Qdrant at {}", self.url)
+        }
+    }
 }
 
 /// Open the interactive REPL against `url` (or the local edge backend).
 pub async fn handle_connect(
-    url: &str,
-    use_edge: bool,
+    backend: Backend<'_>,
     initial_params: Option<&serde_json::Value>,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let executor = executor(url, use_edge)?;
+    let executor = executor(backend)?;
     let initial = executor
         .execute("SHOW COLLECTIONS", qql::executor::OnError::Stop)
         .await;
@@ -202,18 +234,18 @@ pub async fn handle_connect(
         executor.close().await?;
         return Err(error.into());
     }
-    crate::repl::run_repl(url, use_edge, executor, initial_params).await
+    crate::repl::run_repl(backend, executor, initial_params).await
 }
 
-pub fn explain_query_str(query: &str) -> Result<String, String> {
-    explain_query(query)
-}
-
+/// Build an executor for `backend`.
 pub(crate) fn executor(
-    url: &str,
-    use_edge: bool,
+    backend: Backend<'_>,
 ) -> Result<qql::executor::Executor, Box<dyn std::error::Error>> {
-    executor_for(url, use_edge, None)
+    executor_for(
+        backend.url,
+        backend.edge,
+        backend.api_key.map(str::to_owned),
+    )
 }
 
 pub(crate) fn executor_for(
@@ -471,17 +503,4 @@ pub(crate) fn edge_executor() -> Result<qql::executor::Executor, Box<dyn std::er
         )
         .into()),
     }
-}
-
-// ── Explain implementation ────────────────────────────────────
-
-pub(crate) fn explain_query(query: &str) -> Result<String, String> {
-    // Multi-statement input must not silently fall back to single-statement
-    // explain: the parse error belongs to the caller (a confusing
-    // "trailing/inner semicolon" error from the single-statement path hides
-    // the real one).
-    if query.contains(';') {
-        return qql::executor::Executor::explain_all(query).map_err(|e| e.to_string());
-    }
-    qql::executor::Executor::explain(query).map_err(|e| e.to_string())
 }

@@ -18,6 +18,7 @@
 use super::convert::source_is_canonical;
 use super::lint_fix::apply_fixes;
 use super::lint_report::print_report_text;
+use crate::output::{ReportedFailure, UsageError};
 use qql_core::ast::{PayloadSelector, PrefetchSource, QueryExpr, QueryStmt, Stmt};
 use qql_core::lexer::Lexer;
 use qql_core::parser::Parser;
@@ -503,13 +504,12 @@ pub fn handle_lint(
         } else if target_str == "-" {
             // Read from stdin
             return lint_stdin(fix, cli_params, json, quiet);
-        } else if target_str.ends_with(".qql")
-            || ((target_str.contains('/') || target_str.contains('\\'))
-                && !target_str.contains(char::is_whitespace))
-        {
+        } else if crate::input::looks_like_path(target_str) {
             // Looks like a path but does not exist: report it instead of
             // misreading the typo as an inline query.
-            return Err(format!("no such file or directory: '{target_str}'").into());
+            return Err(UsageError::boxed(format!(
+                "no such file or directory: '{target_str}'"
+            )));
         } else {
             // Inline string check
             return lint_string(target_str, fix, cli_params, json, quiet);
@@ -605,7 +605,7 @@ pub fn handle_lint(
         let ok = total_errors == 0;
         println!("{}", lint_json(ok, reports, None));
         if !ok {
-            return Err("lint errors found".into());
+            return Err(ReportedFailure::boxed("lint errors found"));
         }
         return Ok(());
     }
@@ -619,7 +619,9 @@ pub fn handle_lint(
     }
 
     if total_errors > 0 {
-        return Err(format!("lint completed with {} error(s)", total_errors).into());
+        return Err(ReportedFailure::boxed(format!(
+            "lint completed with {total_errors} error(s)"
+        )));
     }
 
     if !quiet {
@@ -664,7 +666,7 @@ fn lint_stdin(
             print!("{}", fixed_content);
         }
         if !valid {
-            return Err("lint found error(s)".into());
+            return Err(ReportedFailure::boxed("lint found error(s)"));
         }
         return Ok(());
     }
@@ -699,7 +701,7 @@ fn lint_stdin(
     }
 
     if !valid {
-        return Err("lint found error(s)".into());
+        return Err(ReportedFailure::boxed("lint found error(s)"));
     }
     if !quiet && !json {
         eprintln!("\x1b[32m✓\x1b[0m <stdin>: clean");
@@ -733,7 +735,7 @@ fn lint_string(
             print!("{}", fixed_content);
         }
         if !valid {
-            return Err("lint found error(s)".into());
+            return Err(ReportedFailure::boxed("lint found error(s)"));
         }
         return Ok(());
     }
@@ -767,7 +769,7 @@ fn lint_string(
         );
     }
     if !valid {
-        return Err("lint found error(s)".into());
+        return Err(ReportedFailure::boxed("lint found error(s)"));
     }
     if !quiet && !json {
         crate::output::print_success("query: clean");
