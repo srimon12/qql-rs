@@ -1,47 +1,57 @@
-//! Post-ingest verification: exact source vs target counts.
+//! Exact counts and post-ingest verification.
 
 use std::error::Error;
 
-use qql::executor::{Executor, OnError};
+use qql::executor::Executor;
+use qql_plan::PlannedOperation;
+use qql_plan::types::{CountRequest, FilterExpression};
 
 use super::options::MigrateOptions;
-use crate::dump::format_ident;
 
-/// Exact `COUNT … WITH (exact = true)`, optionally restricted by `--where`.
+/// Exact `COUNT` through the typed plan IR, optionally restricted by a parsed
+/// `--where` filter.
 pub async fn exact_count(
     exec: &Executor,
     collection: &str,
-    where_clause: Option<&str>,
+    filter: Option<&FilterExpression>,
 ) -> Result<u64, Box<dyn Error>> {
-    let coll = format_ident(collection);
-    let sql = match where_clause {
-        Some(clause) if !clause.trim().is_empty() => {
-            let clause = strip_where(clause);
-            format!("COUNT FROM {coll} WHERE {clause} WITH (exact = true);")
-        }
-        _ => format!("COUNT FROM {coll} WITH (exact = true);"),
+    let op = PlannedOperation::Count {
+        collection: collection.to_string(),
+        request: CountRequest {
+            filter: filter.cloned(),
+            shard_key: None,
+            exact: Some(true),
+        },
     };
-    let report = exec.execute(&sql, OnError::Stop).await?;
-    report
-        .results
-        .first()
-        .and_then(|r| r.count())
-        .ok_or_else(|| format!("COUNT on '{collection}' returned no count").into())
+    let response = exec.ops().execute_planned(&op).await?;
+    match response.data {
+        qql::executor::ExecData::Count(count) => Ok(count),
+        _ => Err(format!("COUNT on '{collection}' returned no count").into()),
+    }
 }
 
-/// Compare filtered source count to target count. Target is unfiltered:
-/// a migration writes only the selected points into a dedicated collection.
+/// Points the target must hold after ingest: the filtered source count minus
+/// points deliberately not written (missing id, `--on-missing-shard-key skip`).
+pub fn expected_target_count(source_count: u64, skipped: usize) -> u64 {
+    source_count.saturating_sub(u64::try_from(skipped).unwrap_or(u64::MAX))
+}
+
+/// Compare the expected count to the target count. The target is unfiltered:
+/// a migration writes only the selected points into a dedicated collection
+/// (a non-empty target is refused up front unless `--recreate`/`--resume`).
 pub async fn verify_counts(
     target: &Executor,
     opts: &MigrateOptions,
     source_count: u64,
+    skipped: usize,
 ) -> Result<u64, Box<dyn Error>> {
+    let expected = expected_target_count(source_count, skipped);
     // `--no-wait` returns before WAL apply; poll briefly so verify is not a race.
     let attempts = if opts.wait { 1 } else { 40 };
     let mut target_count = 0;
     for i in 0..attempts {
         target_count = exact_count(target, &opts.target_collection, None).await?;
-        if target_count == source_count {
+        if target_count == expected {
             return Ok(target_count);
         }
         if i + 1 < attempts {
@@ -49,17 +59,32 @@ pub async fn verify_counts(
         }
     }
     Err(format!(
-        "count mismatch after migrate: source '{}' = {source_count}, target '{}' = {target_count}",
-        opts.source_collection, opts.target_collection
+        "count mismatch after migrate: expected {expected} in target '{}' (source '{}' = {source_count}, skipped {skipped}), found {target_count}",
+        opts.target_collection, opts.source_collection
     )
     .into())
 }
 
-fn strip_where(clause: &str) -> &str {
-    let trimmed = clause.trim();
-    trimmed
-        .strip_prefix("WHERE")
-        .or_else(|| trimmed.strip_prefix("where"))
-        .unwrap_or(trimmed)
-        .trim()
+/// Refuse to merge into a target that already holds points: verification
+/// would compare against foreign data and the merge is silent.
+pub async fn ensure_target_empty(
+    target: &Executor,
+    opts: &MigrateOptions,
+) -> Result<(), Box<dyn Error>> {
+    if !target
+        .ops()
+        .collection_exists(&opts.target_collection)
+        .await?
+    {
+        return Ok(());
+    }
+    let existing = exact_count(target, &opts.target_collection, None).await?;
+    if existing > 0 {
+        return Err(format!(
+            "target collection '{}' already contains {existing} points; pass --recreate to drop it first, --resume to continue a checkpointed run, or choose another --to",
+            opts.target_collection
+        )
+        .into());
+    }
+    Ok(())
 }

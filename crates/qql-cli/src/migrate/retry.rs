@@ -8,7 +8,7 @@
 
 use std::error::Error;
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use qql_core::error::{QqlError, is_retryable, is_retryable_message};
@@ -68,16 +68,43 @@ fn is_retryable_error(err: &(dyn Error + 'static)) -> bool {
 /// Full jitter on exponential backoff: `U(0, min(cap, base*2^attempt))`.
 pub(crate) fn backoff(attempt: u32) -> Duration {
     let exp = BASE_DELAY.saturating_mul(1u32 << attempt.min(6));
-    let cap = exp.min(MAX_DELAY).as_millis() as u64;
+    let cap = u64::try_from(exp.min(MAX_DELAY).as_millis()).unwrap_or(u64::MAX);
     Duration::from_millis(jitter(cap.saturating_add(1)))
 }
 
+/// Process-wide jitter sequence. Every draw advances it, so concurrent
+/// workers that fail in the same instant still get distinct delays instead
+/// of backing off in lockstep (raw `subsec_nanos` collides at coarse clocks).
+static JITTER_STATE: AtomicU64 = AtomicU64::new(0);
+
 fn jitter(cap: u64) -> u64 {
+    const GOLDEN: u64 = 0x9e37_79b9_7f4a_7c15;
+    let seq = JITTER_STATE.fetch_add(GOLDEN, Ordering::Relaxed);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|d| d.subsec_nanos() as u64)
+        .map(|d| d.as_nanos() as u64)
         .unwrap_or(0);
-    nanos % cap.max(1)
+    splitmix64(seq ^ nanos) % cap.max(1)
+}
+
+/// SplitMix64 finalizer: decorrelates nearby seeds.
+fn splitmix64(mut z: u64) -> u64 {
+    z = z.wrapping_add(0x9e37_79b9_7f4a_7c15);
+    z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+    z ^ (z >> 31)
+}
+
+/// Server-requested delay (`Retry-After`, seconds) when the typed error
+/// carries one, capped at [`MAX_DELAY`].
+fn retry_after(err: &(dyn Error + 'static)) -> Option<Duration> {
+    let secs: u64 = err
+        .downcast_ref::<QqlError>()?
+        .field("retry_after")?
+        .trim()
+        .parse()
+        .ok()?;
+    Some(Duration::from_secs(secs).min(MAX_DELAY))
 }
 
 /// Retry `op` on transient errors. Non-retryable failures propagate
@@ -113,9 +140,10 @@ where
                 return Ok(value);
             }
             Err(err) if is_retryable_error(err.as_ref()) => {
+                let delay = retry_after(err.as_ref()).unwrap_or_else(|| backoff(attempt));
                 last = Some(err);
                 if attempt + 1 < MAX_ATTEMPTS {
-                    tokio::time::sleep(backoff(attempt)).await;
+                    tokio::time::sleep(delay).await;
                     if circuit.is_open() {
                         return Err(
                             "migrate circuit open: too many consecutive transient failures (HTTP 429/5xx or transport)"
@@ -128,7 +156,7 @@ where
         }
     }
     circuit.record_exhausted();
-    Err(last.expect("retry loop records at least one error"))
+    Err(last.unwrap_or_else(|| "migrate retry exhausted without an error".into()))
 }
 
 #[cfg(test)]
@@ -168,6 +196,31 @@ mod tests {
     }
 
     #[test]
+    fn concurrent_backoffs_do_not_move_in_lockstep() {
+        let delays: std::collections::HashSet<_> = (0..32).map(|_| super::backoff(6)).collect();
+        assert!(
+            delays.len() > 8,
+            "32 back-to-back draws must spread out, got {} distinct",
+            delays.len()
+        );
+    }
+
+    #[test]
+    fn retry_after_field_overrides_backoff() {
+        let err: Box<dyn std::error::Error> =
+            QqlError::backend("QQL-BACKEND-HTTP", "slow down", None)
+                .with_status(429)
+                .with_field("retry_after", "3")
+                .into();
+        assert_eq!(
+            super::retry_after(err.as_ref()),
+            Some(std::time::Duration::from_secs(3))
+        );
+        let plain: Box<dyn std::error::Error> = "boom".into();
+        assert_eq!(super::retry_after(plain.as_ref()), None);
+    }
+
+    #[test]
     fn backoff_stays_within_cap() {
         assert!(super::backoff(0) <= std::time::Duration::from_millis(100));
         for attempt in 0..8 {
@@ -188,7 +241,7 @@ mod tests {
         let circuit = Circuit::default();
         let attempts = AtomicU32::new(0);
         let start = tokio::time::Instant::now();
-        super::retry(&circuit, Some(pacer.as_ref()), || async {
+        super::retry(&circuit, Some(&pacer), || async {
             if attempts.fetch_add(1, Ordering::SeqCst) == 0 {
                 Err(QqlError::transport("QQL-TRANSPORT", "connection reset", None).into())
             } else {

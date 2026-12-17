@@ -390,7 +390,7 @@ fn parse_shard_key_list_sorts_and_dedupes_typed_keys() {
 }
 
 #[test]
-fn extract_scroll_page_returns_typed_hits_and_falls_back_cursor() {
+fn extract_scroll_page_returns_typed_hits() {
     let hits = vec![
         qql::executor::SearchHit {
             id: PlanPointId::Number(1),
@@ -412,17 +412,10 @@ fn extract_scroll_page_returns_typed_hits_and_falls_back_cursor() {
         telemetry: None,
         batch_error: None,
     };
-    let (points, next) = extract_scroll_page(&response);
+    let points = extract_scroll_page(&response).expect("every hit serializes");
     assert_eq!(points.len(), 2);
     assert_eq!(points[0]["id"], 1);
     assert_eq!(points[1]["id"], "a");
-    // `ExecData::Hits` carries no `next_page_offset`; the cursor falls back to
-    // the last point id, and the inclusive repeat is dropped on the next page.
-    assert!(next.is_none());
-    assert_eq!(
-        next_scroll_cursor(next, &points),
-        Some(PlanPointId::String("a".into()))
-    );
 }
 
 #[test]
@@ -432,22 +425,7 @@ fn extract_empty_page() {
         telemetry: None,
         batch_error: None,
     };
-    let (points, next) = extract_scroll_page(&response);
-    assert!(points.is_empty());
-    assert!(next.is_none());
-}
-
-#[test]
-fn next_scroll_cursor_falls_back_to_last_id() {
-    let points = vec![json!({"id": 7}), json!({"id": 8})];
-    assert_eq!(
-        next_scroll_cursor(None, &points),
-        Some(PlanPointId::Number(8))
-    );
-    assert_eq!(
-        next_scroll_cursor(Some(PlanPointId::Number(9)), &points),
-        Some(PlanPointId::Number(9))
-    );
+    assert!(extract_scroll_page(&response).expect("empty").is_empty());
 }
 
 #[test]
@@ -485,15 +463,9 @@ async fn scroll_pages_batch_size_one_streams_every_point() {
         }
     }
     assert_eq!(seen, [1, 2, 3], "batch_size=1 must not truncate the stream");
-    // Every fetch probes one point past the batch size.
-    assert!(
-        ops.limits
-            .lock()
-            .expect("limits")
-            .iter()
-            .all(|limit| *limit == 2),
-        "scroll must probe batch_size + 1"
-    );
+    // First fetch is exactly batch_size; after a last-seen cursor one extra
+    // point covers the inclusive-offset repeat.
+    assert_eq!(*ops.limits.lock().expect("limits"), vec![1, 2, 2, 2]);
 }
 
 #[tokio::test]
@@ -1087,4 +1059,67 @@ async fn empty_dump_still_restores_indexing_threshold() {
         )),
         "restore ALTER must be written even with zero points: {text}"
     );
+}
+
+#[tokio::test]
+async fn scroll_pages_fetch_exactly_batch_size_and_return_at_most_batch_size() {
+    use super::scroll_fake::FakeScrollOps;
+
+    let points: Vec<_> = (1..=250).map(|id| json!({"id": id})).collect();
+    let ops = FakeScrollOps::new(points);
+    let mut pages = ScrollPages::new(&ops, "docs", 100);
+    let mut sizes = Vec::new();
+    let mut seen = Vec::new();
+    while let Some(page) = pages.next().await.expect("scroll") {
+        sizes.push(page.len());
+        seen.extend(page.iter().map(|p| p["id"].as_u64().expect("id")));
+    }
+    assert_eq!(sizes, [100, 100, 50]);
+    assert_eq!(seen, (1..=250).collect::<Vec<_>>(), "no gaps, no repeats");
+    assert_eq!(
+        ops.limits.lock().expect("limits")[0],
+        100,
+        "--batch-size 100 fetches 100 points, not 101"
+    );
+}
+
+#[tokio::test]
+async fn scroll_cursor_is_last_seen_and_resume_skips_it() {
+    use super::ScrollCursor;
+    use super::scroll_fake::FakeScrollOps;
+
+    let points: Vec<_> = (1..=5).map(|id| json!({"id": id})).collect();
+    let ops = FakeScrollOps::new(points.clone());
+    let mut pages = ScrollPages::new(&ops, "docs", 2);
+    pages.next().await.expect("scroll").expect("page");
+    assert_eq!(
+        pages.cursor(),
+        Some(&ScrollCursor::LastSeen(PlanPointId::Number(2)))
+    );
+
+    // A checkpointed last-seen cursor resumes after the point, not at it.
+    let ops = FakeScrollOps::new(points.clone());
+    let mut resumed = ScrollPages::new(&ops, "docs", 2)
+        .resume(Some(ScrollCursor::LastSeen(PlanPointId::Number(2))));
+    let page = resumed.next().await.expect("scroll").expect("page");
+    let ids: Vec<_> = page.iter().map(|p| p["id"].as_u64().expect("id")).collect();
+    assert_eq!(ids, [3, 4]);
+
+    // A server-style next offset is inclusive: no repeat to drop.
+    let ops = FakeScrollOps::new(points);
+    let mut inclusive = ScrollPages::new(&ops, "docs", 2)
+        .resume(Some(ScrollCursor::NextOffset(PlanPointId::Number(2))));
+    let page = inclusive.next().await.expect("scroll").expect("page");
+    let ids: Vec<_> = page.iter().map(|p| p["id"].as_u64().expect("id")).collect();
+    assert_eq!(ids, [2, 3]);
+    assert_eq!(ops.limits.lock().expect("limits")[0], 2);
+}
+
+#[test]
+fn checkpoint_cursor_serializes_with_explicit_semantics() {
+    let cursor = super::ScrollCursor::LastSeen(PlanPointId::Number(7));
+    let json = serde_json::to_value(&cursor).expect("serialize");
+    assert_eq!(json, json!({"last_seen": 7}));
+    let back: super::ScrollCursor = serde_json::from_value(json).expect("deserialize");
+    assert_eq!(back, cursor);
 }
