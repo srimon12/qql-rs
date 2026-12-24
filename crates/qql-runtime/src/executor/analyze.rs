@@ -182,6 +182,54 @@ impl Executor {
         }
     }
 
+    /// Analyze one parameterized statement with positional parameters (`?`),
+    /// mirroring [`Executor::execute_with_positional_params`].
+    pub async fn explain_analyze_with_positional_params(
+        &self,
+        query: &str,
+        params: &[Value],
+        on_error: OnError,
+    ) -> Result<AnalyzeReport, QqlError> {
+        self.ensure_open()?;
+        let _ = on_error;
+        let start = Instant::now();
+        let mut statements = parser::Parser::parse_all(query)?;
+        let mut stmt = if statements.len() == 1 {
+            statements.pop().expect("single stmt")
+        } else if statements.is_empty() {
+            return Err(QqlError::validation(
+                "QQL-VALIDATION-EMPTY-SCRIPT",
+                "no statements to analyze; the query string is empty or contains only comments",
+                None,
+            ));
+        } else {
+            return Err(QqlError::validation(
+                "QQL-VALIDATION-MULTI-STMT",
+                "explain_analyze accepts a single statement; analyze each statement separately",
+                None,
+            ));
+        };
+        qql_core::params::bind_stmt(&mut stmt, |_| None, params)?;
+        let parse_ms = elapsed_ms(start);
+        if let Some(secs) = self.request_timeout() {
+            match tokio::time::timeout(
+                std::time::Duration::from_secs(secs),
+                self.analyze_stmt(stmt, parse_ms),
+            )
+            .await
+            {
+                Ok(res) => res,
+                Err(_) => Err(QqlError::transport(
+                    "QQL-TIMEOUT",
+                    format!("operation timed out after {secs}s"),
+                    None,
+                )),
+            }
+        } else {
+            self.analyze_stmt(stmt, parse_ms).await
+        }
+    }
+
     /// Analyze an already-parsed statement (no parse phase; `parse_ms` is
     /// `0.0`). Used by bindings that normalize `Stmt` inputs.
     pub async fn explain_analyze_node(

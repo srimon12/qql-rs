@@ -101,10 +101,14 @@ enum Command {
         #[arg(long)]
         stop_on_error: bool,
     },
-    /// Explain a QQL query (show execution plan offline)
+    /// Explain a QQL query (offline plan, or live timings with --analyze)
     Explain {
         /// QQL statement(s), a path to a .qql file, or `-` for stdin
         query: String,
+        /// Execute the single statement and report phase timings, server time, and usage.
+        /// WARNING: executes write/DDL statements against the backend (Qdrant has no rollback).
+        #[arg(long)]
+        analyze: bool,
         /// Parameter in key=value format (can be specified multiple times)
         #[arg(long = "param", short = 'p')]
         params: Vec<String>,
@@ -825,6 +829,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         }
         Command::Explain {
             query,
+            analyze,
             params,
             params_file,
             json,
@@ -832,7 +837,18 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
         } => {
             let exec_params = params::collect(&params, params_file.as_deref())?;
             let (source, _label) = input::read_query(&query)?;
-            commands::handle_explain(&source, exec_params.as_ref(), json, quiet)
+            if analyze {
+                commands::handle_explain_analyze(
+                    backend,
+                    &source,
+                    exec_params.as_ref(),
+                    json,
+                    quiet,
+                )
+                .await
+            } else {
+                commands::handle_explain(&source, exec_params.as_ref(), json, quiet)
+            }
         }
         Command::Repl {
             params,

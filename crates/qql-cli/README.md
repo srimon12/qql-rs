@@ -58,7 +58,7 @@ Binary: `target/release/qql` (or `~/.cargo/bin/qql` for installs).
 | `qql lint [path]` | Offline syntax + plan check, `--fix` autofix, `--json` for CI |
 | `qql run "…"` | One statement (`--json`, `--quiet`, `--param`, `--params-file`) |
 | `qql run file.qql` | Script: one-line human summary by default, full `ScriptResponse` JSON with `--json` (`--stop-on-error`) |
-| `qql explain "…" \| file \| -` | Plan without Qdrant; file/stdin parsed as a script |
+| `qql explain [--analyze] "…" \| file \| -` | Offline plan tree; `--analyze` executes one statement and reports phase timings, server time, and usage (WARNING: mutates data for writes/DDL) |
 | `qql repl` | REPL (alias: `connect`) |
 | `qql check "<query>" \| file \| -` | 5-stage query triage (format, plan, embedder, topology, backend); `qql doctor "<query>"` is a hidden compatibility alias |
 | `qql doctor [--json]` | Health + embed host snapshot (connectivity, embedder dimensions, indexing lag) |
@@ -84,6 +84,7 @@ qql run script.qql          # prints "Ran script script.qql (N succeeded, M fail
 qql run --json script.qql   # machine-readable ScriptResponse for CI
 qql explain "QUERY TEXT 'ml' FROM docs USING HYBRID LIMIT 5"
 qql explain queries.qql
+qql explain --analyze "QUERY TEXT 'ml' FROM docs USING dense LIMIT 5"
 qql doctor --json
 
 # Guide: /docs/operations/cluster-migration/ (migrate)

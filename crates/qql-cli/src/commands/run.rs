@@ -251,6 +251,76 @@ pub fn handle_explain(
     Ok(())
 }
 
+/// `qql explain --analyze`: execute one statement against the backend and
+/// report the static plan, client phase timings, server time, and usage.
+pub async fn handle_explain_analyze(
+    backend: Backend<'_>,
+    query: &str,
+    params: Option<&serde_json::Value>,
+    json: bool,
+    quiet: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let bound = Bound::from_json(params)?;
+    let executor = executor(backend)?;
+    if let Err(error) = check_embedder_availability(&executor, query, params) {
+        let _ = executor.close().await;
+        return Err(error);
+    }
+    let result = bound
+        .explain_analyze(&executor, query, qql::executor::OnError::Stop)
+        .await;
+    executor.close().await?;
+    let report = result?;
+    if quiet {
+        return Ok(());
+    }
+    if json {
+        println!("{}", serde_json::to_string_pretty(&report)?);
+    } else {
+        print_analyze_report(&report);
+    }
+    Ok(())
+}
+
+/// Human-readable output for `EXPLAIN ANALYZE`, shared by CLI and REPL.
+pub(crate) fn print_analyze_report(report: &qql::executor::AnalyzeReport) {
+    println!("{}", report.plan);
+    let p = &report.phases;
+    println!();
+    println!(
+        "Phases: parse={:.2}ms  prepare+plan={:.2}ms  dispatch={:.2}ms  decode={:.2}ms  total={:.2}ms",
+        p.parse_ms, p.prepare_plan_ms, p.dispatch_ms, p.decode_ms, p.total_ms
+    );
+    if let Some(secs) = report.server_time_s {
+        println!("Server time: {:.2}ms", secs * 1000.0);
+    }
+    if let Some(usage) = &report.usage {
+        if let Some(hw) = &usage.hardware {
+            println!(
+                "Hardware: cpu={}  payload_io=r:{}/w:{}  index_io=r:{}/w:{}  vector_io=r:{}/w:{}",
+                hw.cpu,
+                hw.payload_io_read,
+                hw.payload_io_write,
+                hw.payload_index_io_read,
+                hw.payload_index_io_write,
+                hw.vector_io_read,
+                hw.vector_io_write
+            );
+        }
+        if let Some(inf) = &usage.inference
+            && !inf.models.is_empty()
+        {
+            let mut models: Vec<_> = inf.models.iter().collect();
+            models.sort_by_key(|(name, _)| *name);
+            let summary: Vec<String> = models
+                .into_iter()
+                .map(|(name, m)| format!("{name}={} tokens", m.tokens))
+                .collect();
+            println!("Inference: {}", summary.join("  "));
+        }
+    }
+}
+
 /// Fail fast when a statement needs a client-side embedder and none is
 /// configured. Statements are bound first so a placeholder carrying a
 /// precomputed vector does not read as a text input.
