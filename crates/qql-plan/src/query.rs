@@ -601,7 +601,15 @@ mod tests {
                 "QQL-PLAN-PREFETCH-PARAMS",
             ),
             (
+                "QUERY CROSS RERANK TEXT 'q' MODEL 'm' ON FIELD body FROM docs PREFETCH (QUERY TEXT 'c' FROM docs PARAMS (with_prefetch_scores = false) LIMIT 5) LIMIT 10;",
+                "QQL-PLAN-PREFETCH-PARAMS",
+            ),
+            (
                 "BATCH { QUERY [0.1] FROM docs LIMIT 1; } PARAMS (with_prefetch_scores = true)",
+                "QQL-VALIDATION-BATCH-PARAMS",
+            ),
+            (
+                "BATCH { DELETE FROM docs WHERE id = 1; } PARAMS (with_prefetch_scores = true)",
                 "QQL-VALIDATION-BATCH-PARAMS",
             ),
         ] {

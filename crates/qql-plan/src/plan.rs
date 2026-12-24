@@ -899,11 +899,13 @@ fn plan_batch(batch: &qql_core::ast::BatchStmt) -> Result<PlannedOperation, QqlE
                 ));
             }
             if let Some(params) = batch.params.as_ref()
-                && (params.timeout.is_some() || params.consistency.is_some())
+                && (params.timeout.is_some()
+                    || params.consistency.is_some()
+                    || params.with_prefetch_scores.is_some())
             {
                 return Err(QqlError::validation(
                     "QQL-VALIDATION-BATCH-PARAMS",
-                    "PARAMS timeout / consistency have no representation on mutation batches",
+                    "PARAMS timeout / consistency / with_prefetch_scores have no representation on mutation batches",
                     None,
                 ));
             }

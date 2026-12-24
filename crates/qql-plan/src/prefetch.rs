@@ -63,20 +63,7 @@ pub fn lower_prefetch_with_ctes(
             None,
         ));
     }
-    // Per-request read opts have no prefetch-stage representation either:
-    // they would be silently dropped (unlike body `PARAMS`, which lower).
-    if let Some(params) = source_query.params.as_ref()
-        && (params.timeout.is_some()
-            || params.consistency.is_some()
-            || params.on_error.is_some()
-            || params.with_prefetch_scores.is_some())
-    {
-        return Err(QqlError::validation(
-            "QQL-PLAN-PREFETCH-PARAMS",
-            "PREFETCH sources cannot carry PARAMS timeout / consistency / on_error / with_prefetch_scores",
-            None,
-        ));
-    }
+    reject_prefetch_source_params(source_query.params.as_ref())?;
 
     let (query, using, nested_prefetch, source_filter, source_params, source_limit, source_score) = {
         let (variant, using, nested) = build_query_with_prefetch(source_query, source_scope)?;
@@ -127,6 +114,27 @@ pub fn lower_prefetch_with_ctes(
         }),
         prefetch: nested_prefetch,
     })
+}
+
+/// Per-request read opts have no prefetch-stage representation: they would be
+/// silently dropped (unlike body `PARAMS`, which lower). Shared by inline/CTE
+/// `PREFETCH` sources and client-side `CROSS RERANK` candidate stages.
+pub(crate) fn reject_prefetch_source_params(
+    params: Option<&qql_core::ast::SearchParams>,
+) -> Result<(), QqlError> {
+    if let Some(params) = params
+        && (params.timeout.is_some()
+            || params.consistency.is_some()
+            || params.on_error.is_some()
+            || params.with_prefetch_scores.is_some())
+    {
+        return Err(QqlError::validation(
+            "QQL-PLAN-PREFETCH-PARAMS",
+            "PREFETCH sources cannot carry PARAMS timeout / consistency / on_error / with_prefetch_scores",
+            None,
+        ));
+    }
+    Ok(())
 }
 
 /// Build the wire query variant for a statement, plus its `USING` target and

@@ -114,6 +114,20 @@ fn query_with_prefetch_scores_decodes_top_level_field() {
         matches!(err, ConvertError::InvalidField { ref path, .. } if path == "body.params.with_prefetch_scores"),
         "{err:?}"
     );
+    // Groups use a different endpoint body and reject the field.
+    let err = convert_err(&wrapped(
+        "POST",
+        "/collections/docs/points/query/groups",
+        serde_json::json!({
+            "query": {"nearest": [0.1]},
+            "group_by": "city",
+            "with_prefetch_scores": true,
+        }),
+    ));
+    assert!(
+        matches!(err, ConvertError::InvalidField { ref path, .. } if path == "body.with_prefetch_scores"),
+        "{err:?}"
+    );
 }
 
 #[test]

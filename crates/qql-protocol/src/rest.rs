@@ -23,7 +23,8 @@ use qql_plan::{
 };
 
 use crate::response::{
-    BackendResponse, ExecData, FacetHit, GroupedSearchResult, SearchHit, score_from_wire,
+    BackendResponse, ExecData, FacetHit, GroupedSearchResult, PrefetchResult, SearchHit,
+    score_from_wire,
 };
 use crate::schema::CollectionInfo;
 use crate::telemetry::ServerTelemetry;
@@ -713,8 +714,6 @@ mod tests {
 
     #[test]
     fn parse_hit_prefetch_results_strictly() {
-        use crate::response::PrefetchResult;
-
         // Absent/null top-level prefetch: None, and absent from serialized hit.
         let response = parse_planned(
             &planned("SCROLL FROM docs LIMIT 1"),

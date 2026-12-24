@@ -78,6 +78,9 @@ pub(crate) fn plan_cross_rerank(
                 None => outer.clone(),
             });
         }
+        // Candidate stages are prefetch sources: request-level read opts have
+        // no representation there either.
+        crate::prefetch::reject_prefetch_source_params(sub.params.as_ref())?;
         // Candidate stages are planned through the same lowering as any query,
         // minus the unbound-param gate: the outer statement already ran it
         // (the param census recurses into CROSS RERANK prefetch sources), and

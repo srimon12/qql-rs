@@ -1655,7 +1655,7 @@ fn typed_scored_point_decodes_prefetch_tree() {
         ..Default::default()
     };
     assert_eq!(
-        scored_point_to_hit(unscored)
+        scored_point_to_hit(unscored.clone())
             .expect("point converts")
             .prefetch,
         None

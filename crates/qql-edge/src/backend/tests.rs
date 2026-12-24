@@ -1230,8 +1230,8 @@ fn with_prefetch_scores_executes_on_edge() {
 
         let query = plan_one(
             "QUERY FUSION RRF FROM docs \
-             PREFETCH (QUERY [1.0, 0.0, 0.0] USING dense LIMIT 3, \
-                       QUERY [0.0, 1.0, 0.0] USING dense LIMIT 3) \
+             PREFETCH (QUERY [1.0, 0.0, 0.0] USING dense LIMIT 1, \
+                       QUERY [0.0, 1.0, 0.5] USING dense LIMIT 2) \
              PARAMS (with_prefetch_scores = true) LIMIT 3",
         );
         let response = backend
@@ -1241,20 +1241,43 @@ fn with_prefetch_scores_executes_on_edge() {
         let ExecData::Hits(hits) = &response.data else {
             panic!("expected typed hits, got {:?}", response.data);
         };
-        assert!(!hits.is_empty());
+        assert_eq!(hits.len(), 3);
         for hit in hits {
             let prefetch = hit
                 .prefetch
                 .as_ref()
                 .expect("prefetch scores present for every hit");
             assert_eq!(prefetch.len(), 2);
-            assert!(prefetch.iter().all(Option::is_some));
+            match hit.id {
+                PlanPointId::Number(1) => {
+                    assert!(
+                        matches!(&prefetch[0], Some(result) if result.score == Some(1.0)),
+                        "id 1 prefetch 0: {prefetch:?}"
+                    );
+                    assert!(prefetch[1].is_none(), "id 1 missing from prefetch 1");
+                }
+                PlanPointId::Number(2) => {
+                    assert!(prefetch[0].is_none(), "id 2 missing from prefetch 0");
+                    assert!(
+                        matches!(&prefetch[1], Some(result) if result.score == Some(1.0)),
+                        "id 2 prefetch 1: {prefetch:?}"
+                    );
+                }
+                PlanPointId::Number(3) => {
+                    assert!(prefetch[0].is_none(), "id 3 missing from prefetch 0");
+                    assert!(
+                        matches!(&prefetch[1], Some(result) if result.score.is_some_and(|score| score > 0.0)),
+                        "id 3 prefetch 1: {prefetch:?}"
+                    );
+                }
+                ref other => panic!("unexpected hit id {other:?}"),
+            }
         }
 
         let disabled = plan_one(
             "QUERY FUSION RRF FROM docs \
-             PREFETCH (QUERY [1.0, 0.0, 0.0] USING dense LIMIT 3, \
-                       QUERY [0.0, 1.0, 0.0] USING dense LIMIT 3) LIMIT 3",
+             PREFETCH (QUERY [1.0, 0.0, 0.0] USING dense LIMIT 1, \
+                       QUERY [0.0, 1.0, 0.5] USING dense LIMIT 2) LIMIT 3",
         );
         let response = backend
             .execute_planned(&disabled)
