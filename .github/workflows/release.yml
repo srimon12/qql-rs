@@ -526,7 +526,7 @@ jobs:
             exit 1
           fi
           # vscode:prepublish runs the extension tests, lint, typecheck, compile.
-          npx --no-install @vscode/vsce package -o qql-lang.vsix
+          ./node_modules/.bin/vsce package -o qql-lang.vsix
 
       - uses: actions/upload-artifact@v7
         with:
@@ -952,6 +952,6 @@ jobs:
           set -euo pipefail
           # Trusted Publishing exchanges the GitHub OIDC id-token for a
           # short-lived Marketplace credential; no PAT is stored or used.
-          npx --no-install @vscode/vsce publish \
+          ./node_modules/.bin/vsce publish \
             --oidc \
             --packagePath ../../dist/qql-lang.vsix
