@@ -149,9 +149,6 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             exe: ""
-          - os: macos-15
-            target: aarch64-apple-darwin
-            exe: ""
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             exe: ".exe"
@@ -231,9 +228,6 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             manylinux: "2_28"
-          - os: macos-15
-            target: aarch64-apple-darwin
-            manylinux: auto
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             manylinux: auto
@@ -279,9 +273,6 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             manylinux: "2_28"
-          - os: macos-15
-            target: aarch64-apple-darwin
-            manylinux: auto
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             manylinux: auto
@@ -327,9 +318,6 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             rustflags: ""
-          - os: macos-15
-            target: aarch64-apple-darwin
-            rustflags: "-C link-arg=-undefined -C link-arg=dynamic_lookup"
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             rustflags: ""
@@ -382,9 +370,6 @@ jobs:
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             rustflags: ""
-          - os: macos-15
-            target: aarch64-apple-darwin
-            rustflags: "-C link-arg=-undefined -C link-arg=dynamic_lookup"
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             rustflags: ""
@@ -422,9 +407,192 @@ jobs:
           path: crates/nqql-edge/index.*.node
           if-no-files-found: error
 
+  # All macOS arm64 artifacts are built sequentially in one job. GitHub's
+  # macos-15 arm64 pool is capacity-constrained; starting five concurrent macos
+  # jobs caused three of them to queue for 15 minutes and get auto-cancelled
+  # before acquiring a runner (v0.6.0 release run 51602235933). Keep every
+  # macOS build serialized here so at most one arm64 runner is requested.
+  build-macos-arm64:
+    name: Build macOS arm64 artifacts
+    needs: gate
+    runs-on: macos-15
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-auditable@0.7.8
+
+      - name: Build standard qql CLI
+        run: cargo auditable build --locked --release -p qql-cli --target aarch64-apple-darwin
+
+      - name: Package standard CLI archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="qql-${{ needs.gate.outputs.version }}-aarch64-apple-darwin"
+          mkdir -p "dist/$archive"
+          cp "target/aarch64-apple-darwin/release/qql" "dist/$archive/"
+          cp LICENSE README.md "dist/$archive/"
+          tar -C dist -czf "dist/$archive.tar.gz" "$archive"
+
+      - name: Smoke test standard CLI binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="qql-${{ needs.gate.outputs.version }}-aarch64-apple-darwin"
+          bin="dist/$archive/qql"
+          chmod +x "$bin"
+          "$bin" version
+          "$bin" explain "QUERY [0.1, 0.2, 0.3] FROM docs LIMIT 1"
+
+      - name: Build full qql CLI (with local edge + fastembed)
+        run: cargo auditable build --locked --release -p qql-cli --features full --target aarch64-apple-darwin
+
+      - name: Package full CLI archive
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="qql-full-${{ needs.gate.outputs.version }}-aarch64-apple-darwin"
+          mkdir -p "dist/$archive"
+          cp "target/aarch64-apple-darwin/release/qql" "dist/$archive/"
+          cp LICENSE README.md "dist/$archive/"
+          tar -C dist -czf "dist/$archive.tar.gz" "$archive"
+
+      - name: Smoke test full CLI binary
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="qql-full-${{ needs.gate.outputs.version }}-aarch64-apple-darwin"
+          bin="dist/$archive/qql"
+          chmod +x "$bin"
+          "$bin" version
+          "$bin" explain "QUERY [0.1, 0.2, 0.3] FROM docs LIMIT 1"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: cli-aarch64-apple-darwin
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+      - name: Clean build outputs before Python wheels
+        run: |
+          rm -rf dist target
+
+      - name: Build pyqql
+        uses: PyO3/maturin-action@v1
+        with:
+          target: aarch64-apple-darwin
+          manylinux: auto
+          rust-toolchain: stable
+          command: build
+          args: --release --locked --out dist --manifest-path crates/pyqql/Cargo.toml
+
+      - name: Smoke test pyqql wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --force-reinstall dist/*.whl
+          python3 -c "import pyqql; print(pyqql.parse('SHOW COLLECTIONS'))"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: python-core-aarch64-apple-darwin
+          path: dist/*.whl
+          if-no-files-found: error
+
+      - name: Clean build outputs before pyqql-edge wheel
+        run: |
+          rm -rf dist target
+
+      - name: Build pyqql-edge
+        uses: PyO3/maturin-action@v1
+        with:
+          target: aarch64-apple-darwin
+          manylinux: auto
+          rust-toolchain: stable
+          command: build
+          args: --release --locked --out dist --manifest-path crates/pyqql-edge/Cargo.toml
+
+      - name: Smoke test pyqql-edge wheel
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m pip install --force-reinstall dist/*.whl
+          python3 -c "import pyqql_edge; print(pyqql_edge.parse('SHOW COLLECTIONS'))"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: python-edge-aarch64-apple-darwin
+          path: dist/*.whl
+          if-no-files-found: error
+
+      - name: Clean build outputs before Node addons
+        run: |
+          rm -rf dist target
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Install nqql build dependencies
+        working-directory: crates/nqql
+        run: npm install --no-package-lock --omit=optional --no-audit --no-fund
+
+      - name: Build nqql
+        working-directory: crates/nqql
+        shell: bash
+        env:
+          RUSTFLAGS: "-C link-arg=-undefined -C link-arg=dynamic_lookup"
+        run: npx napi build --platform --no-js --release --dts native.d.ts --target aarch64-apple-darwin
+
+      - name: Smoke test nqql addon
+        working-directory: crates/nqql
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="$(ls index.*.node | head -n 1)"
+          node -e "const b=require('./$file');const s=b.parseAllJson?b.parseAllJson('SHOW COLLECTIONS'):JSON.stringify(b.parseAll('SHOW COLLECTIONS'));console.log(s.slice(0,120))"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: node-core-aarch64-apple-darwin
+          path: crates/nqql/index.*.node
+          if-no-files-found: error
+
+      - name: Clean build outputs before nqql-edge addon
+        run: rm -rf target
+
+      - name: Install nqql-edge build dependencies
+        working-directory: crates/nqql-edge
+        run: npm install --no-package-lock --omit=optional --no-audit --no-fund
+
+      - name: Build nqql-edge
+        working-directory: crates/nqql-edge
+        shell: bash
+        env:
+          RUSTFLAGS: "-C link-arg=-undefined -C link-arg=dynamic_lookup"
+        run: npx napi build --platform --no-js --release --dts native.d.ts --target aarch64-apple-darwin
+
+      - name: Smoke test nqql-edge addon
+        working-directory: crates/nqql-edge
+        shell: bash
+        run: |
+          set -euo pipefail
+          file="$(ls index.*.node | head -n 1)"
+          node -e "const b=require('./$file');const s=b.parseAllJson?b.parseAllJson('SHOW COLLECTIONS'):JSON.stringify(b.parseAll('SHOW COLLECTIONS'));console.log(s.slice(0,120))"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: node-edge-aarch64-apple-darwin
+          path: crates/nqql-edge/index.*.node
+          if-no-files-found: error
+
   package-node:
     name: Package npm native bindings
-    needs: [gate, build-node-core, build-node-edge]
+    needs: [gate, build-node-core, build-node-edge, build-macos-arm64]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -607,6 +775,7 @@ jobs:
         build-cli,
         build-python-core,
         build-python-edge,
+        build-macos-arm64,
         package-node,
         build-wasm,
         sbom-rust,
