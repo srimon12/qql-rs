@@ -19,16 +19,16 @@ mod checkpoint;
 mod cutover;
 pub(crate) mod discover;
 mod errors;
-mod filter;
+pub(crate) mod filter;
 mod options;
-mod pacer;
+pub(crate) mod pacer;
 mod pipeline;
-mod retry;
+pub(crate) mod retry;
 mod schema;
 mod verify;
 
 #[cfg(test)]
-mod mem_fake;
+pub(crate) mod mem_fake;
 #[cfg(test)]
 mod tests;
 
@@ -42,7 +42,8 @@ use options::MigratePlan;
 use schema::build_plan;
 
 pub use checkpoint::default_path as default_checkpoint_path;
-pub(crate) use checkpoint::sync_dir;
+pub(crate) use checkpoint::{sync_dir, write_atomic};
+pub(crate) use options::parse_shard_key_literal;
 pub use options::{
     BinaryEncoding, DEFAULT_BATCH_DELAY_MS, DEFAULT_BATCH_SIZE, DEFAULT_BULK_INDEXING_THRESHOLD,
     DEFAULT_WORKERS, EndpointId, MigrateOptions, MigrateProgress, MigrateStats, MissingShardKey,
@@ -305,7 +306,7 @@ async fn discover_source(
     let source_info = source_ops
         .get_collection_info(&opts.source_collection)
         .await?;
-    let mut plan = build_plan(&source_info, opts);
+    let mut plan = build_plan(&source_info, opts)?;
     let discovered = discover::discover_shard_keys(source, opts, filter.cloned()).await?;
     plan.shard_keys =
         discover::merge_shard_key_statements(plan.shard_keys, &opts.target_collection, &discovered);

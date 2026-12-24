@@ -11,13 +11,16 @@ use crate::backend::{
 };
 use crate::qdrant_grpc::qdrant;
 
-use qql_plan::types::MemoryPlacement;
+use qql_plan::types::{MemoryPlacement, VectorDatatype};
 use qql_plan::{
     BinaryQuantization, HnswConfig, MaxOptimizationThreads, OptimizersConfig, ProductQuantization,
-    QuantizationConfig, ScalarQuantization, TurboQuantization,
+    QuantizationConfig, ScalarQuantization, SparseIndexParams, StrictModeConfig,
+    StrictModeMultivector, StrictModeMultivectorConfig, StrictModeSparse, StrictModeSparseConfig,
+    TurboQuantization, WalConfig,
 };
 
 use super::memory::memory_to_str;
+use crate::grpc_route::values::qdrant_value_to_json;
 
 /// Map a proto `CollectionInfo` into the shared typed metadata: status,
 /// counts, and the vector/index schema (no JSON round-trip).
@@ -85,33 +88,17 @@ pub(crate) fn schema_from_grpc_collection(info: &qdrant::CollectionInfo) -> Coll
                             qdrant::Modifier::Idf => "idf".to_string(),
                             qdrant::Modifier::None => "none".to_string(),
                         });
-                    let index = p.index.as_ref().map(|i| {
-                        let mut map = serde_json::Map::new();
-                        if let Some(v) = i.full_scan_threshold {
-                            map.insert("full_scan_threshold".into(), serde_json::json!(v));
-                        }
-                        if let Some(v) = i.on_disk {
-                            map.insert("on_disk".into(), serde_json::Value::Bool(v));
-                        }
-                        if let Some(v) = i.datatype
-                            && let Ok(dt) = qdrant::Datatype::try_from(v)
-                        {
-                            // Normalize protobuf enum names to QQL/OpenAPI forms.
-                            let name = match dt {
-                                qdrant::Datatype::Float32 => "float32",
-                                qdrant::Datatype::Uint8 => "uint8",
-                                qdrant::Datatype::Float16 => "float16",
-                                qdrant::Datatype::Turbo4 => "turbo4",
-                                qdrant::Datatype::Turbo8 => "turbo8",
-                                qdrant::Datatype::Turbo16 => "turbo16",
-                                qdrant::Datatype::Default => "default",
-                            };
-                            map.insert("datatype".into(), serde_json::Value::String(name.into()));
-                        }
-                        if let Some(name) = i.memory.and_then(memory_to_str) {
-                            map.insert("memory".into(), serde_json::Value::String(name.into()));
-                        }
-                        map
+                    let index = p.index.as_ref().map(|i| SparseIndexParams {
+                        full_scan_threshold: i.full_scan_threshold,
+                        on_disk: i.on_disk,
+                        memory: i
+                            .memory
+                            .and_then(memory_to_str)
+                            .and_then(MemoryPlacement::parse),
+                        datatype: i
+                            .datatype
+                            .and_then(|v| qdrant::Datatype::try_from(v).ok())
+                            .and_then(|dt| VectorDatatype::parse(datatype_to_str(dt))),
                     });
                     specs.push(SparseVectorSpec {
                         name: name.clone(),
@@ -138,7 +125,16 @@ pub(crate) fn schema_from_grpc_collection(info: &qdrant::CollectionInfo) -> Coll
                     .and_then(|p| p.memory)
                     .and_then(memory_to_str)
                     .map(str::to_string),
-                replication_factor: params.replication_factor.map(|n| n as u64),
+                id_tracker_memory: params
+                    .id_tracker
+                    .as_ref()
+                    .and_then(|p| p.memory)
+                    .and_then(memory_to_str)
+                    .map(str::to_string),
+                replication_factor: params.replication_factor.map(u64::from),
+                write_consistency_factor: params.write_consistency_factor.map(u64::from),
+                read_fan_out_factor: params.read_fan_out_factor.map(u64::from),
+                read_fan_out_delay_ms: params.read_fan_out_delay_ms,
                 rescoring_strategy: config
                     .rescoring_strategy
                     .and_then(|value| qdrant::RescoringStrategy::try_from(value).ok())
@@ -159,17 +155,29 @@ pub(crate) fn schema_from_grpc_collection(info: &qdrant::CollectionInfo) -> Coll
         if let Some(quant) = &config.quantization_config {
             schema.quantization = quantization_config_to_spec(quant);
         }
+        schema.wal = config.wal_config.as_ref().map(wal_config_to_spec);
+        schema.strict_mode = config
+            .strict_mode_config
+            .as_ref()
+            .map(strict_mode_config_to_spec);
+        if !config.metadata.is_empty() {
+            let mut metadata: Vec<(&String, &qdrant::Value)> = config.metadata.iter().collect();
+            metadata.sort_by(|a, b| a.0.cmp(b.0));
+            schema.metadata = Some(
+                metadata
+                    .into_iter()
+                    .map(|(k, v)| (k.clone(), qdrant_value_to_json(v)))
+                    .collect(),
+            );
+        }
     }
 
     for (field, meta) in &info.payload_schema {
+        // Unknown proto types stay visible (`unknowntype` / `unknown(<n>)`) so
+        // DDL emission fails loudly instead of rebuilding the field as keyword.
         let data_type = qdrant::PayloadSchemaType::try_from(meta.data_type)
-            .ok()
             .map(|t| t.as_str_name().to_ascii_lowercase())
-            .unwrap_or_else(|| "keyword".into());
-        let data_type = match data_type.as_str() {
-            "unknowntype" => "keyword".to_string(),
-            other => other.to_string(),
-        };
+            .unwrap_or_else(|_| format!("unknown({})", meta.data_type));
 
         let (params_map, is_tenant) = payload_index_params_from_proto(meta.params.as_ref());
         schema.payload_indexes.push(PayloadIndexSpec {
@@ -185,15 +193,16 @@ pub(crate) fn schema_from_grpc_collection(info: &qdrant::CollectionInfo) -> Coll
 }
 
 fn vector_params_to_spec(name: Option<String>, p: &qdrant::VectorParams) -> VectorSpec {
+    // `UnknownDistance` / out-of-range values stay visible so DDL emission
+    // rejects them instead of assuming Cosine.
     let distance = qdrant::Distance::try_from(p.distance)
-        .ok()
         .map(|d| d.as_str_name().to_string())
-        .unwrap_or_else(|| "Cosine".into());
-    let hnsw = p.hnsw_config.as_ref().map(hnsw_diff_to_map);
+        .unwrap_or_else(|_| format!("unknown({})", p.distance));
+    let hnsw = p.hnsw_config.as_ref().map(hnsw_diff_to_spec);
     let quantization = p
         .quantization_config
         .as_ref()
-        .and_then(quantization_config_to_json);
+        .and_then(quantization_config_to_spec);
     let multivector = p.multivector_config.as_ref().map(|m| {
         let mut map = serde_json::Map::new();
         if let Ok(c) = qdrant::MultiVectorComparator::try_from(m.comparator) {
@@ -207,18 +216,7 @@ fn vector_params_to_spec(name: Option<String>, p: &qdrant::VectorParams) -> Vect
     let datatype = p
         .datatype
         .and_then(|v| qdrant::Datatype::try_from(v).ok())
-        .map(|dt| {
-            match dt {
-                qdrant::Datatype::Float32 => "float32",
-                qdrant::Datatype::Uint8 => "uint8",
-                qdrant::Datatype::Float16 => "float16",
-                qdrant::Datatype::Turbo4 => "turbo4",
-                qdrant::Datatype::Turbo8 => "turbo8",
-                qdrant::Datatype::Turbo16 => "turbo16",
-                qdrant::Datatype::Default => "default",
-            }
-            .to_string()
-        });
+        .map(|dt| datatype_to_str(dt).to_string());
     let memory = p.memory.and_then(memory_to_str).map(str::to_string);
     VectorSpec {
         name,
@@ -230,6 +228,85 @@ fn vector_params_to_spec(name: Option<String>, p: &qdrant::VectorParams) -> Vect
         on_disk: p.on_disk,
         datatype,
         memory,
+    }
+}
+
+/// Proto `Datatype` → OpenAPI lowercase name.
+fn datatype_to_str(dt: qdrant::Datatype) -> &'static str {
+    match dt {
+        qdrant::Datatype::Float32 => "float32",
+        qdrant::Datatype::Uint8 => "uint8",
+        qdrant::Datatype::Float16 => "float16",
+        qdrant::Datatype::Turbo4 => "turbo4",
+        qdrant::Datatype::Turbo8 => "turbo8",
+        qdrant::Datatype::Turbo16 => "turbo16",
+        qdrant::Datatype::Default => "default",
+    }
+}
+
+/// Proto `WalConfigDiff` → typed plan WAL config.
+fn wal_config_to_spec(wal: &qdrant::WalConfigDiff) -> WalConfig {
+    WalConfig {
+        capacity_mb: wal.wal_capacity_mb,
+        segments_ahead: wal.wal_segments_ahead,
+        retain_closed: wal.wal_retain_closed,
+    }
+}
+
+/// Proto `StrictModeConfig` → typed plan strict-mode config (all proto fields).
+fn strict_mode_config_to_spec(sm: &qdrant::StrictModeConfig) -> StrictModeConfig {
+    StrictModeConfig {
+        enabled: sm.enabled,
+        max_query_limit: sm.max_query_limit.map(u64::from),
+        max_timeout: sm.max_timeout.map(u64::from),
+        unindexed_filtering_retrieve: sm.unindexed_filtering_retrieve,
+        unindexed_filtering_update: sm.unindexed_filtering_update,
+        require_tenant_filter: sm.require_tenant_filter,
+        search_max_hnsw_ef: sm.search_max_hnsw_ef.map(u64::from),
+        search_allow_exact: sm.search_allow_exact,
+        search_max_oversampling: sm.search_max_oversampling.map(f32_to_f64),
+        upsert_max_batchsize: sm.upsert_max_batchsize,
+        search_max_batchsize: sm.search_max_batchsize,
+        max_collection_vector_size_bytes: sm.max_collection_vector_size_bytes,
+        read_rate_limit: sm.read_rate_limit.map(u64::from),
+        write_rate_limit: sm.write_rate_limit.map(u64::from),
+        max_collection_payload_size_bytes: sm.max_collection_payload_size_bytes,
+        max_points_count: sm.max_points_count,
+        filter_max_conditions: sm.filter_max_conditions,
+        condition_max_size: sm.condition_max_size,
+        multivector_config: sm
+            .multivector_config
+            .as_ref()
+            .map(|mv| StrictModeMultivectorConfig {
+                vectors: mv
+                    .multivector_config
+                    .iter()
+                    .map(|(name, cap)| {
+                        (
+                            name.clone(),
+                            StrictModeMultivector {
+                                max_vectors: cap.max_vectors,
+                            },
+                        )
+                    })
+                    .collect(),
+            }),
+        sparse_config: sm.sparse_config.as_ref().map(|sp| StrictModeSparseConfig {
+            vectors: sp
+                .sparse_config
+                .iter()
+                .map(|(name, cap)| {
+                    (
+                        name.clone(),
+                        StrictModeSparse {
+                            max_length: cap.max_length,
+                        },
+                    )
+                })
+                .collect(),
+        }),
+        max_payload_index_count: sm.max_payload_index_count,
+        max_resident_memory_percent: sm.max_resident_memory_percent.map(u64::from),
     }
 }
 
@@ -409,268 +486,148 @@ fn quantization_config_to_spec(q: &qdrant::QuantizationConfig) -> Option<Quantiz
         None => None,
     }
 }
-
-/// Proto `HnswConfigDiff` → per-vector HNSW override map.
-///
-/// Sanctioned JSON exception (not response-IR): [`VectorSpec::hnsw`] is
-/// deliberately `serde_json::Map` (see `crate::backend` "Deliberate JSON") —
-/// per-vector config fragments Qdrant owns and dump re-emits verbatim — so
-/// the gRPC projection fills that JSON-typed field directly. Typed request
-/// configs still lower via `hnsw_diff_to_spec`; this map only feeds schema
-/// metadata, never a query/response envelope.
-fn hnsw_diff_to_map(diff: &qdrant::HnswConfigDiff) -> serde_json::Map<String, serde_json::Value> {
-    let mut map = serde_json::Map::new();
-    if let Some(v) = diff.m {
-        map.insert("m".into(), serde_json::Value::from(v));
-    }
-    if let Some(v) = diff.ef_construct {
-        map.insert("ef_construct".into(), serde_json::Value::from(v));
-    }
-    if let Some(v) = diff.full_scan_threshold {
-        map.insert("full_scan_threshold".into(), serde_json::Value::from(v));
-    }
-    if let Some(v) = diff.max_indexing_threads {
-        map.insert("max_indexing_threads".into(), serde_json::Value::from(v));
-    }
-    if let Some(v) = diff.on_disk {
-        map.insert("on_disk".into(), serde_json::Value::Bool(v));
-    }
-    if let Some(v) = diff.payload_m {
-        map.insert("payload_m".into(), serde_json::Value::from(v));
-    }
-    if let Some(v) = diff.inline_storage {
-        map.insert("inline_storage".into(), serde_json::Value::Bool(v));
-    }
-    if let Some(name) = diff.memory.and_then(memory_to_str) {
-        map.insert("memory".into(), serde_json::Value::String(name.into()));
-    }
-    if let Some(name) = diff.indexing_algorithm.and_then(indexing_algorithm_to_str) {
-        map.insert(
-            "indexing_algorithm".into(),
-            serde_json::Value::String(name.into()),
-        );
-    }
-    if let Some(name) = diff.indexing_effort.and_then(indexing_effort_to_str) {
-        map.insert(
-            "indexing_effort".into(),
-            serde_json::Value::String(name.into()),
-        );
-    }
-    map
-}
-
-/// Convert protobuf quantization into the OpenAPI REST fragment
-/// (`{ "scalar": { "type": "int8", … } }`, `{ "turbo": { "bits": "bits1_5", … } }`, …)
-/// so gRPC, REST, and edge share one dump shape.
-///
-/// Sanctioned JSON exception (not response-IR): [`VectorSpec::quantization`]
-/// is deliberately `serde_json::Value` (see `crate::backend` "Deliberate
-/// JSON") so REST, gRPC, and edge share one dump shape. Typed DDL configs
-/// still lower via `quantization_config_to_spec`; this JSON only feeds schema
-/// metadata, never a query/response envelope.
-fn quantization_config_to_json(q: &qdrant::QuantizationConfig) -> Option<serde_json::Value> {
-    use qdrant::quantization_config::Quantization;
-
-    let memory = |map: &mut serde_json::Map<String, serde_json::Value>, value: Option<i32>| {
-        if let Some(name) = value.and_then(memory_to_str) {
-            map.insert("memory".into(), serde_json::Value::String(name.into()));
-        }
-    };
-    match &q.quantization {
-        Some(Quantization::Scalar(sq)) => {
-            let mut map = serde_json::Map::new();
-            // OpenAPI `ScalarQuantizationConfig` requires `type`, always `int8`.
-            map.insert("type".into(), serde_json::json!("int8"));
-            if let Some(v) = sq.quantile {
-                map.insert("quantile".into(), serde_json::json!(v));
-            }
-            if let Some(v) = sq.always_ram {
-                map.insert("always_ram".into(), serde_json::Value::Bool(v));
-            }
-            memory(&mut map, sq.memory);
-            Some(serde_json::json!({ "scalar": map }))
-        }
-        Some(Quantization::Product(pq)) => {
-            let mut map = serde_json::Map::new();
-            if let Ok(c) = qdrant::CompressionRatio::try_from(pq.compression) {
-                map.insert(
-                    "compression".into(),
-                    serde_json::Value::String(c.as_str_name().to_string()),
-                );
-            }
-            if let Some(v) = pq.always_ram {
-                map.insert("always_ram".into(), serde_json::Value::Bool(v));
-            }
-            memory(&mut map, pq.memory);
-            Some(serde_json::json!({ "product": map }))
-        }
-        Some(Quantization::Binary(bq)) => {
-            let mut map = serde_json::Map::new();
-            if let Some(v) = bq.always_ram {
-                map.insert("always_ram".into(), serde_json::Value::Bool(v));
-            }
-            if let Some(enc) = bq.encoding
-                && let Ok(e) = qdrant::BinaryQuantizationEncoding::try_from(enc)
-            {
-                let qql_enc = match e {
-                    qdrant::BinaryQuantizationEncoding::OneBit => "one_bit",
-                    qdrant::BinaryQuantizationEncoding::TwoBits => "two_bits",
-                    qdrant::BinaryQuantizationEncoding::OneAndHalfBits => "one_and_half_bits",
-                };
-                map.insert("encoding".into(), serde_json::Value::String(qql_enc.into()));
-            }
-            if let Some(ref qe) = bq.query_encoding
-                && let Some(qdrant::binary_quantization_query_encoding::Variant::Setting(s)) =
-                    qe.variant
-                && let Ok(setting) =
-                    qdrant::binary_quantization_query_encoding::Setting::try_from(s)
-            {
-                let name = match setting {
-                    qdrant::binary_quantization_query_encoding::Setting::Binary => "binary",
-                    qdrant::binary_quantization_query_encoding::Setting::Scalar4Bits => {
-                        "scalar4bits"
-                    }
-                    qdrant::binary_quantization_query_encoding::Setting::Scalar8Bits => {
-                        "scalar8bits"
-                    }
-                    qdrant::binary_quantization_query_encoding::Setting::Default => "default",
-                };
-                map.insert(
-                    "query_encoding".into(),
-                    serde_json::Value::String(name.into()),
-                );
-            }
-            memory(&mut map, bq.memory);
-            Some(serde_json::json!({ "binary": map }))
-        }
-        Some(Quantization::Turboquant(tq)) => {
-            let mut map = serde_json::Map::new();
-            if let Some(v) = tq.always_ram {
-                map.insert("always_ram".into(), serde_json::Value::Bool(v));
-            }
-            if let Some(bits) = tq.bits
-                && let Ok(b) = qdrant::TurboQuantBitSize::try_from(bits)
-            {
-                // OpenAPI `TurboQuantBitSize` is the string enum, not a number.
-                let label = match b {
-                    qdrant::TurboQuantBitSize::Bits1 => "bits1",
-                    qdrant::TurboQuantBitSize::Bits15 => "bits1_5",
-                    qdrant::TurboQuantBitSize::Bits2 => "bits2",
-                    qdrant::TurboQuantBitSize::Bits4 => "bits4",
-                    qdrant::TurboQuantBitSize::Bits8 => "bits8",
-                };
-                map.insert("bits".into(), serde_json::Value::String(label.into()));
-            }
-            memory(&mut map, tq.memory);
-            Some(serde_json::json!({ "turbo": map }))
-        }
-        None => None,
-    }
-}
-
-/// Extract dump-relevant index options from protobuf params (best-effort).
+/// Protobuf payload index params → the OpenAPI `PayloadSchemaParams` map the
+/// REST reader produces (every proto field, so dump/migrate re-emit them).
 fn payload_index_params_from_proto(
     params: Option<&qdrant::PayloadIndexParams>,
 ) -> (serde_json::Map<String, serde_json::Value>, Option<bool>) {
-    let mut map = serde_json::Map::new();
-    let mut is_tenant = None;
-    let Some(params) = params else {
-        return (map, is_tenant);
-    };
     use qdrant::payload_index_params::IndexParams;
-    match &params.index_params {
-        Some(IndexParams::KeywordIndexParams(p)) => {
+    let mut map = IndexParamMap::default();
+    let mut is_tenant = None;
+    let Some(index_params) = params.and_then(|p| p.index_params.as_ref()) else {
+        return (map.0, is_tenant);
+    };
+    match index_params {
+        IndexParams::KeywordIndexParams(p) => {
             is_tenant = p.is_tenant;
-            if let Some(v) = p.on_disk {
-                map.insert("on_disk".into(), serde_json::Value::Bool(v));
-            }
-            if p.prefix.is_some() {
-                map.insert("prefix".into(), serde_json::Value::Bool(true));
-            }
             // REST carries `is_tenant` inside an index's params too; keep both
             // readers byte-identical.
-            if let Some(v) = p.is_tenant {
-                map.insert("is_tenant".into(), serde_json::Value::Bool(v));
-            }
-            if let Some(v) = p.memory.and_then(memory_to_str) {
-                map.insert("memory".into(), serde_json::Value::String(v.into()));
-            }
+            map.bool("is_tenant", p.is_tenant);
+            map.bool("on_disk", p.on_disk);
+            map.bool("enable_hnsw", p.enable_hnsw);
+            map.bool("prefix", p.prefix.is_some().then_some(true));
+            map.memory(p.memory);
+            map.string("nested", p.nested.as_deref());
         }
-        Some(IndexParams::UuidIndexParams(p)) => {
+        IndexParams::UuidIndexParams(p) => {
             is_tenant = p.is_tenant;
-            if let Some(v) = p.on_disk {
-                map.insert("on_disk".into(), serde_json::Value::Bool(v));
-            }
-            if let Some(v) = p.is_tenant {
-                map.insert("is_tenant".into(), serde_json::Value::Bool(v));
-            }
+            map.bool("is_tenant", p.is_tenant);
+            map.bool("on_disk", p.on_disk);
+            map.bool("enable_hnsw", p.enable_hnsw);
+            map.memory(p.memory);
+            map.string("nested", p.nested.as_deref());
         }
-        Some(IndexParams::TextIndexParams(p)) => {
-            if let Some(v) = p.lowercase {
-                map.insert("lowercase".into(), serde_json::Value::Bool(v));
-            }
-            if let Some(v) = p.on_disk {
-                map.insert("on_disk".into(), serde_json::Value::Bool(v));
-            }
+        IndexParams::TextIndexParams(p) => {
             if let Ok(tok) = qdrant::TokenizerType::try_from(p.tokenizer) {
                 let name = tok.as_str_name().to_ascii_lowercase();
                 if name != "unknowntokenizer" {
-                    map.insert("tokenizer".into(), serde_json::Value::String(name));
+                    map.string("tokenizer", Some(&name));
                 }
             }
-            if let Some(v) = p.min_token_len {
-                map.insert("min_token_len".into(), serde_json::Value::from(v));
+            map.bool("lowercase", p.lowercase);
+            map.u64("min_token_len", p.min_token_len);
+            map.u64("max_token_len", p.max_token_len);
+            map.bool("on_disk", p.on_disk);
+            map.bool("phrase_matching", p.phrase_matching);
+            map.bool("ascii_folding", p.ascii_folding);
+            map.bool("enable_hnsw", p.enable_hnsw);
+            map.memory(p.memory);
+            map.string("nested", p.nested.as_deref());
+            if let Some(stopwords) = &p.stopwords {
+                let mut set = serde_json::Map::new();
+                if !stopwords.languages.is_empty() {
+                    set.insert("languages".into(), stopwords.languages.clone().into());
+                }
+                if !stopwords.custom.is_empty() {
+                    set.insert("custom".into(), stopwords.custom.clone().into());
+                }
+                map.0
+                    .insert("stopwords".into(), serde_json::Value::Object(set));
             }
-            if let Some(v) = p.max_token_len {
-                map.insert("max_token_len".into(), serde_json::Value::from(v));
+            if let Some(stemmer) = p.stemmer.as_ref().and_then(|s| s.stemming_params.as_ref()) {
+                use qdrant::stemming_algorithm::StemmingParams;
+                let value = match stemmer {
+                    StemmingParams::Snowball(snowball) => {
+                        serde_json::json!({"type": "snowball", "language": snowball.language})
+                    }
+                    StemmingParams::Disabled(_) => serde_json::json!({"type": "none"}),
+                };
+                map.0.insert("stemmer".into(), value);
             }
-        }
-        Some(IndexParams::IntegerIndexParams(p)) => {
-            if let Some(v) = p.on_disk {
-                map.insert("on_disk".into(), serde_json::Value::Bool(v));
-            }
-            if let Some(v) = p.is_principal {
-                map.insert("is_principal".into(), serde_json::Value::Bool(v));
-            }
-            if let Some(v) = p.memory.and_then(memory_to_str) {
-                map.insert("memory".into(), serde_json::Value::String(v.into()));
-            }
-        }
-        Some(IndexParams::FloatIndexParams(p)) => {
-            if let Some(v) = p.on_disk {
-                map.insert("on_disk".into(), serde_json::Value::Bool(v));
-            }
-            if let Some(v) = p.memory.and_then(memory_to_str) {
-                map.insert("memory".into(), serde_json::Value::String(v.into()));
-            }
-        }
-        Some(IndexParams::DatetimeIndexParams(p)) => {
-            if let Some(v) = p.on_disk {
-                map.insert("on_disk".into(), serde_json::Value::Bool(v));
-            }
-            if let Some(v) = p.memory.and_then(memory_to_str) {
-                map.insert("memory".into(), serde_json::Value::String(v.into()));
-            }
-        }
-        Some(IndexParams::GeoIndexParams(p)) => {
-            if let Some(v) = p.on_disk {
-                map.insert("on_disk".into(), serde_json::Value::Bool(v));
-            }
-            if let Some(v) = p.memory.and_then(memory_to_str) {
-                map.insert("memory".into(), serde_json::Value::String(v.into()));
+            if let Some(scoring) = &p.scoring {
+                let kind = qdrant::TextScoringType::try_from(scoring.r#type)
+                    .map(|t| t.as_str_name().to_ascii_lowercase())
+                    .unwrap_or_else(|_| format!("unknown({})", scoring.r#type));
+                map.0
+                    .insert("scoring".into(), serde_json::json!({ "type": kind }));
             }
         }
-        Some(IndexParams::BoolIndexParams(p)) => {
-            if let Some(v) = p.on_disk {
-                map.insert("on_disk".into(), serde_json::Value::Bool(v));
-            }
-            if let Some(v) = p.memory.and_then(memory_to_str) {
-                map.insert("memory".into(), serde_json::Value::String(v.into()));
-            }
+        IndexParams::IntegerIndexParams(p) => {
+            map.bool("lookup", p.lookup);
+            map.bool("range", p.range);
+            map.bool("is_principal", p.is_principal);
+            map.bool("on_disk", p.on_disk);
+            map.bool("enable_hnsw", p.enable_hnsw);
+            map.memory(p.memory);
+            map.string("nested", p.nested.as_deref());
         }
-        None => {}
+        IndexParams::FloatIndexParams(p) => {
+            map.bool("is_principal", p.is_principal);
+            map.bool("on_disk", p.on_disk);
+            map.bool("enable_hnsw", p.enable_hnsw);
+            map.memory(p.memory);
+            map.string("nested", p.nested.as_deref());
+        }
+        IndexParams::DatetimeIndexParams(p) => {
+            map.bool("is_principal", p.is_principal);
+            map.bool("on_disk", p.on_disk);
+            map.bool("enable_hnsw", p.enable_hnsw);
+            map.memory(p.memory);
+            map.string("nested", p.nested.as_deref());
+        }
+        IndexParams::GeoIndexParams(p) => {
+            map.bool("on_disk", p.on_disk);
+            map.bool("enable_hnsw", p.enable_hnsw);
+            map.memory(p.memory);
+            map.string("nested", p.nested.as_deref());
+        }
+        IndexParams::BoolIndexParams(p) => {
+            map.bool("on_disk", p.on_disk);
+            map.bool("enable_hnsw", p.enable_hnsw);
+            map.memory(p.memory);
+            map.string("nested", p.nested.as_deref());
+        }
     }
-    (map, is_tenant)
+    (map.0, is_tenant)
+}
+
+/// Builder for one payload index's OpenAPI params map (unset keys omitted).
+#[derive(Default)]
+struct IndexParamMap(serde_json::Map<String, serde_json::Value>);
+
+impl IndexParamMap {
+    fn bool(&mut self, key: &str, value: Option<bool>) {
+        if let Some(value) = value {
+            self.0.insert(key.into(), serde_json::Value::Bool(value));
+        }
+    }
+
+    fn u64(&mut self, key: &str, value: Option<u64>) {
+        if let Some(value) = value {
+            self.0.insert(key.into(), serde_json::Value::from(value));
+        }
+    }
+
+    fn string(&mut self, key: &str, value: Option<&str>) {
+        if let Some(value) = value {
+            self.0
+                .insert(key.into(), serde_json::Value::String(value.into()));
+        }
+    }
+
+    fn memory(&mut self, value: Option<i32>) {
+        self.string("memory", value.and_then(memory_to_str));
+    }
 }
 
 #[cfg(test)]
@@ -919,5 +876,199 @@ mod tests {
         assert_eq!(from_rest["optimizers"]["prevent_unoptimized"], true);
         assert_eq!(from_rest["quantization"]["turbo"]["memory"], "cached",);
         assert_eq!(from_rest["params"]["rescoring_strategy"], "by_shard");
+    }
+
+    /// Qdrant 1.20.3 collection fields (params, WAL, strict mode, metadata,
+    /// full text-index params) read identically over gRPC and REST.
+    #[test]
+    fn grpc_and_rest_agree_on_1_20_3_collection_fields() {
+        use std::collections::HashMap;
+
+        let rest = serde_json::json!({
+            "config": {
+                "params": {
+                    "vectors": {"size": 4, "distance": "Dot"},
+                    "shard_number": 1,
+                    "on_disk_payload": false,
+                    "write_consistency_factor": 2,
+                    "read_fan_out_factor": 3,
+                    "read_fan_out_delay_ms": 25,
+                    "id_tracker": {"memory": "pinned"},
+                },
+                "wal_config": {"wal_capacity_mb": 64, "wal_segments_ahead": 1, "wal_retain_closed": 2},
+                "strict_mode_config": {
+                    "enabled": true,
+                    "require_tenant_filter": true,
+                    "max_query_limit": 50,
+                    "search_max_oversampling": 1.5,
+                    "multivector_config": {"colbert": {"max_vectors": 32}},
+                },
+                "metadata": {"team": "search", "v": 2},
+            },
+            "payload_schema": {
+                "body": {"data_type": "text", "params": {
+                    "type": "text",
+                    "tokenizer": "word",
+                    "lowercase": true,
+                    "stopwords": {"languages": ["english"], "custom": ["foo"]},
+                    "stemmer": {"type": "snowball", "language": "english"},
+                    "scoring": {"type": "bm25"},
+                    "phrase_matching": true,
+                    "nested": "offers",
+                }},
+                "n": {"data_type": "integer", "params": {
+                    "type": "integer", "lookup": true, "range": false, "enable_hnsw": false,
+                }},
+            },
+        });
+        let text = qdrant::TextIndexParams {
+            tokenizer: qdrant::TokenizerType::Word as i32,
+            lowercase: Some(true),
+            stopwords: Some(qdrant::StopwordsSet {
+                languages: vec!["english".into()],
+                custom: vec!["foo".into()],
+            }),
+            stemmer: Some(qdrant::StemmingAlgorithm {
+                stemming_params: Some(qdrant::stemming_algorithm::StemmingParams::Snowball(
+                    qdrant::SnowballParams {
+                        language: "english".into(),
+                    },
+                )),
+            }),
+            scoring: Some(qdrant::TextScoringParams {
+                r#type: qdrant::TextScoringType::Bm25 as i32,
+            }),
+            phrase_matching: Some(true),
+            nested: Some("offers".into()),
+            ..Default::default()
+        };
+        let integer = qdrant::IntegerIndexParams {
+            lookup: Some(true),
+            range: Some(false),
+            enable_hnsw: Some(false),
+            ..Default::default()
+        };
+        let index = |data_type: qdrant::PayloadSchemaType, params| qdrant::PayloadSchemaInfo {
+            data_type: data_type as i32,
+            params: Some(qdrant::PayloadIndexParams {
+                index_params: Some(params),
+            }),
+            ..Default::default()
+        };
+        use qdrant::payload_index_params::IndexParams;
+        let value = |kind| qdrant::Value { kind: Some(kind) };
+        let proto = qdrant::CollectionInfo {
+            config: Some(qdrant::CollectionConfig {
+                params: Some(qdrant::CollectionParams {
+                    vectors_config: Some(qdrant::VectorsConfig {
+                        config: Some(qdrant::vectors_config::Config::Params(
+                            qdrant::VectorParams {
+                                size: 4,
+                                distance: qdrant::Distance::Dot as i32,
+                                ..Default::default()
+                            },
+                        )),
+                    }),
+                    shard_number: 1,
+                    write_consistency_factor: Some(2),
+                    read_fan_out_factor: Some(3),
+                    read_fan_out_delay_ms: Some(25),
+                    id_tracker: Some(qdrant::IdTrackerParams {
+                        memory: Some(qdrant::Memory::Pinned as i32),
+                    }),
+                    ..Default::default()
+                }),
+                wal_config: Some(qdrant::WalConfigDiff {
+                    wal_capacity_mb: Some(64),
+                    wal_segments_ahead: Some(1),
+                    wal_retain_closed: Some(2),
+                }),
+                strict_mode_config: Some(qdrant::StrictModeConfig {
+                    enabled: Some(true),
+                    require_tenant_filter: Some(true),
+                    max_query_limit: Some(50),
+                    search_max_oversampling: Some(1.5),
+                    multivector_config: Some(qdrant::StrictModeMultivectorConfig {
+                        multivector_config: HashMap::from([(
+                            "colbert".to_string(),
+                            qdrant::StrictModeMultivector {
+                                max_vectors: Some(32),
+                            },
+                        )]),
+                    }),
+                    ..Default::default()
+                }),
+                metadata: HashMap::from([
+                    (
+                        "team".to_string(),
+                        value(qdrant::value::Kind::StringValue("search".into())),
+                    ),
+                    ("v".to_string(), value(qdrant::value::Kind::IntegerValue(2))),
+                ]),
+                ..Default::default()
+            }),
+            payload_schema: HashMap::from([
+                (
+                    "body".to_string(),
+                    index(
+                        qdrant::PayloadSchemaType::Text,
+                        IndexParams::TextIndexParams(text),
+                    ),
+                ),
+                (
+                    "n".to_string(),
+                    index(
+                        qdrant::PayloadSchemaType::Integer,
+                        IndexParams::IntegerIndexParams(integer),
+                    ),
+                ),
+            ]),
+            ..Default::default()
+        };
+
+        let from_rest = crate::backend::schema_from_rest_result(&rest);
+        let from_grpc = schema_from_grpc_collection(&proto);
+        assert_eq!(from_grpc, from_rest);
+        assert_eq!(
+            from_rest.params.id_tracker_memory.as_deref(),
+            Some("pinned")
+        );
+        assert_eq!(
+            from_rest
+                .strict_mode
+                .as_ref()
+                .and_then(|s| s.require_tenant_filter),
+            Some(true)
+        );
+        assert_eq!(from_rest.wal.as_ref().and_then(|w| w.capacity_mb), Some(64));
+    }
+
+    /// Unknown proto distance / payload types stay visible instead of being
+    /// rewritten to Cosine / keyword.
+    #[test]
+    fn grpc_unknown_types_are_not_defaulted() {
+        use std::collections::HashMap;
+
+        let spec = vector_params_to_spec(
+            None,
+            &qdrant::VectorParams {
+                size: 4,
+                distance: 99,
+                ..Default::default()
+            },
+        );
+        assert_eq!(spec.distance, "unknown(99)");
+        let proto = qdrant::CollectionInfo {
+            payload_schema: HashMap::from([(
+                "x".to_string(),
+                qdrant::PayloadSchemaInfo {
+                    data_type: 99,
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+        let schema = schema_from_grpc_collection(&proto);
+        assert_eq!(schema.payload_indexes[0].data_type, "unknown(99)");
     }
 }

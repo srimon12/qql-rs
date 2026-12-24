@@ -1,9 +1,10 @@
 //! First-class collection dump → `.qql` script exporter.
 //!
 //! Emits:
-//! 1. `CREATE COLLECTION` from typed vector schema (sizes, distances, sparse)
-//! 2. `CREATE INDEX` from typed payload index specs
-//! 3. `CREATE SHARD KEY` for every custom shard key (sharded collections only)
+//! 1. `CREATE COLLECTION` from the typed schema, through the AST
+//!    ([`crate::schema_ddl`])
+//! 2. `CREATE INDEX` from typed payload index specs (same path)
+//! 3. `CREATE SHARD KEY` for every dumped custom shard key
 //! 4. `ALTER COLLECTION` raising `indexing_threshold` so replay does not build
 //!    HNSW segment-by-segment (same handshake as `qql migrate`)
 //! 5. Batched `UPSERT` with real `vector:` values (not re-embed stubs),
@@ -11,14 +12,13 @@
 //! 6. A trailing `ALTER COLLECTION` restoring the source `indexing_threshold`
 //!
 //! Scroll uses cursor pagination and `with_vector: true` so every page
-//! includes stored vectors. Output is streamed to disk to bound memory.
+//! includes stored vectors. Output is streamed (to a file atomically, or to
+//! stdout for `-`) to bound memory. `--where` and `--shard-key` narrow the
+//! dumped points; the schema prelude is always complete.
 
 mod cursor;
 mod escape;
-mod indexes;
 mod point;
-mod quant;
-mod schema;
 mod script;
 #[cfg(test)]
 pub(crate) mod scroll_fake;
@@ -37,15 +37,54 @@ use qql_plan::types::{FilterExpression, PayloadSelectorReq, ScrollRequest, Vecto
 use serde::{Deserialize, Serialize};
 
 use crate::bulk::restore_optimizers_statement;
+use crate::migrate::filter::optional_where_filter;
+use crate::migrate::parse_shard_key_literal;
 use point::write_upsert_batch;
 
 pub(crate) use cursor::{extract_scroll_page, json_to_plan_point_id};
 pub(crate) use escape::format_ident;
-pub(crate) use indexes::generate_index_statements;
 pub(crate) use point::point_to_upsert_object;
-pub(crate) use schema::generate_create_statement;
 pub(crate) use script::generate_prelude;
 // ── Public API ──────────────────────────────────────────────────
+
+/// Output path that streams the dump to stdout.
+pub const STDOUT_PATH: &str = "-";
+
+/// What to dump and where.
+#[derive(Debug, Clone)]
+pub struct DumpOptions<'a> {
+    /// Source collection.
+    pub collection: &'a str,
+    /// Output file, or [`STDOUT_PATH`] (`-`) to stream to stdout.
+    pub output: &'a str,
+    /// Points per scroll page / `UPSERT` batch.
+    pub batch_size: u32,
+    /// `indexing_threshold` (KB) the replay raises while loading.
+    pub bulk_threshold_kb: u64,
+    /// Optional QQL `WHERE` predicate narrowing dumped points.
+    pub where_clause: Option<&'a str>,
+    /// Optional custom shard key: dump only that shard's points.
+    pub shard_key: Option<&'a str>,
+}
+
+impl<'a> DumpOptions<'a> {
+    /// Full-collection dump with default batching.
+    pub fn new(collection: &'a str, output: &'a str) -> Self {
+        Self {
+            collection,
+            output,
+            batch_size: 100,
+            bulk_threshold_kb: crate::bulk::DEFAULT_BULK_INDEXING_THRESHOLD,
+            where_clause: None,
+            shard_key: None,
+        }
+    }
+
+    /// Whether the dump streams to stdout.
+    pub fn to_stdout(&self) -> bool {
+        self.output == STDOUT_PATH
+    }
+}
 
 /// Result summary of a dump run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,29 +103,38 @@ pub struct DumpProgress {
     pub batches: usize,
 }
 
-/// Dump a collection to a `.qql` script file atomically.
+/// Validated dump scope: typed filter and the shard keys to stream.
+struct DumpScope {
+    filter: Option<FilterExpression>,
+    /// Shard keys whose points are dumped (empty = auto-sharded, one stream).
+    shard_keys: Vec<ShardKey>,
+    notes: Vec<String>,
+}
+
+/// Dump a collection to a `.qql` script.
 ///
-/// Output is streamed to a temporary file (`.tmp`) and renamed to `output_path`
-/// on successful completion. If an error occurs, any pre-existing file at `output_path`
-/// is preserved untouched, and the temporary file is removed.
+/// File output is streamed to a temporary file (`.tmp`) and renamed to the
+/// output path on success; on error any pre-existing file is preserved and the
+/// temporary file is removed. `-` streams to stdout (no atomicity: a failed
+/// dump leaves a truncated stream and a non-zero exit).
 pub async fn dump_collection(
     executor: &Executor,
-    collection: &str,
-    output_path: &str,
-    batch_size: u32,
-    bulk_threshold_kb: u64,
+    opts: &DumpOptions<'_>,
     progress: Option<&(dyn Fn(DumpProgress) + Sync)>,
 ) -> Result<DumpStats, Box<dyn Error>> {
-    let tmp_path = format!("{}.tmp", output_path);
-    let res = dump_collection_inner(
-        executor,
-        collection,
-        &tmp_path,
-        batch_size,
-        bulk_threshold_kb,
-        progress,
-    )
-    .await;
+    validate(opts)?;
+    // Parse --where before any backend call so a typo fails fast.
+    let filter = optional_where_filter(opts.collection, opts.where_clause)?;
+    if opts.to_stdout() {
+        let mut out = BufWriter::new(std::io::stdout());
+        let stats = write_dump(executor, opts, filter, &mut out, progress).await?;
+        out.flush()?;
+        return Ok(stats);
+    }
+
+    let output_path = opts.output;
+    let tmp_path = format!("{output_path}.tmp");
+    let res = write_dump_file(executor, opts, filter, &tmp_path, progress).await;
     match res {
         Ok(stats) => {
             // The .tmp sits next to the output, so rename is atomic. A failed
@@ -116,26 +164,97 @@ pub async fn dump_collection(
     }
 }
 
-async fn dump_collection_inner(
-    executor: &Executor,
-    collection: &str,
-    output_path: &str,
-    batch_size: u32,
-    bulk_threshold_kb: u64,
-    progress: Option<&(dyn Fn(DumpProgress) + Sync)>,
-) -> Result<DumpStats, Box<dyn Error>> {
-    if batch_size == 0 {
+fn validate(opts: &DumpOptions<'_>) -> Result<(), Box<dyn Error>> {
+    if opts.batch_size == 0 {
         return Err("batch_size must be >= 1".into());
     }
-    if bulk_threshold_kb == 0 {
+    if opts.bulk_threshold_kb == 0 {
         return Err("bulk-threshold-kb must be >= 1".into());
     }
+    if opts.output.trim().is_empty() {
+        return Err("dump output path is empty (use '-' for stdout)".into());
+    }
+    if opts.shard_key.is_some_and(|key| key.trim().is_empty()) {
+        return Err("--shard-key is empty".into());
+    }
+    Ok(())
+}
 
+async fn write_dump_file(
+    executor: &Executor,
+    opts: &DumpOptions<'_>,
+    filter: Option<FilterExpression>,
+    path: &str,
+    progress: Option<&(dyn Fn(DumpProgress) + Sync)>,
+) -> Result<DumpStats, Box<dyn Error>> {
+    if let Some(parent) = Path::new(path).parent()
+        && !parent.as_os_str().is_empty()
+    {
+        fs::create_dir_all(parent)?;
+    }
+    let mut out = BufWriter::new(File::create(path)?);
+    let stats = write_dump(executor, opts, filter, &mut out, progress).await?;
+    out.flush()?;
+    out.get_ref().sync_all()?;
+    Ok(stats)
+}
+
+/// Resolve which shard keys to stream and the header notes for a scoped dump.
+async fn resolve_scope(
+    ops: &dyn QdrantOps,
+    opts: &DumpOptions<'_>,
+    filter: Option<FilterExpression>,
+) -> Result<DumpScope, Box<dyn Error>> {
+    let collection = opts.collection;
+    // Every batch on a custom-sharded collection carries its `SHARD` key:
+    // an unrouted replay against a `custom` collection fails with
+    // "Shard key not specified". Auto-sharded collections dump as one stream.
+    let mut shard_keys = list_shard_keys(ops, collection).await?;
+    let mut notes = Vec::new();
+    if let Some(raw) = opts.shard_key {
+        let wanted = parse_shard_key_literal(raw);
+        if shard_keys.is_empty() {
+            return Err(format!(
+                "--shard-key {wanted} needs a custom-sharded collection; '{collection}' has no shard keys"
+            )
+            .into());
+        }
+        if !shard_keys.contains(&wanted) {
+            let known: Vec<String> = shard_keys.iter().map(ToString::to_string).collect();
+            return Err(format!(
+                "shard key {wanted} not found on '{collection}' (known: {})",
+                known.join(", ")
+            )
+            .into());
+        }
+        notes.push(format!("Partial dump: shard key {wanted} only"));
+        shard_keys = vec![wanted];
+    }
+    if let Some(clause) = opts.where_clause {
+        notes.push(format!(
+            "Partial dump: WHERE {}",
+            crate::migrate::filter::where_predicate(clause)
+        ));
+    }
+    Ok(DumpScope {
+        filter,
+        shard_keys,
+        notes,
+    })
+}
+
+async fn write_dump<W: Write>(
+    executor: &Executor,
+    opts: &DumpOptions<'_>,
+    filter: Option<FilterExpression>,
+    out: &mut W,
+    progress: Option<&(dyn Fn(DumpProgress) + Sync)>,
+) -> Result<DumpStats, Box<dyn Error>> {
+    let collection = opts.collection;
     let ops = executor.ops();
 
-    let exists = ops.collection_exists(collection).await?;
-    if !exists {
-        return Err(format!("collection '{}' does not exist", collection).into());
+    if !ops.collection_exists(collection).await? {
+        return Err(format!("collection '{collection}' does not exist").into());
     }
 
     let info = ops.get_collection_info(collection).await?;
@@ -145,30 +264,23 @@ async fn dump_collection_inner(
         .as_ref()
         .and_then(|optimizers| optimizers.indexing_threshold);
 
-    // Every batch on a custom-sharded collection carries its `SHARD` key:
-    // an unrouted replay against a `custom` collection fails with
-    // "Shard key not specified". Auto-sharded collections dump as one stream.
-    let shard_keys = list_shard_keys(ops, collection).await?;
+    let scope = resolve_scope(ops, opts, filter).await?;
 
-    if let Some(parent) = Path::new(output_path).parent()
-        && !parent.as_os_str().is_empty()
-    {
-        fs::create_dir_all(parent)?;
-    }
-
-    let file = File::create(output_path)?;
-    let mut out = BufWriter::new(file);
-
-    write!(
-        out,
-        "{}",
-        generate_prelude(collection, &info, &shard_keys, bulk_threshold_kb)
+    // Build the whole prelude first: a schema QQL cannot express fails
+    // before a single byte is written.
+    let prelude = generate_prelude(
+        collection,
+        &info,
+        &scope.shard_keys,
+        opts.bulk_threshold_kb,
+        &scope.notes,
     )?;
+    out.write_all(prelude.as_bytes())?;
 
-    let shards: Vec<Option<&ShardKey>> = if shard_keys.is_empty() {
+    let shards: Vec<Option<&ShardKey>> = if scope.shard_keys.is_empty() {
         vec![None]
     } else {
-        shard_keys.iter().map(Some).collect()
+        scope.shard_keys.iter().map(Some).collect()
     };
 
     let mut written = 0usize;
@@ -176,8 +288,9 @@ async fn dump_collection_inner(
     let mut batches = 0usize;
 
     for shard in shards {
-        let mut pages =
-            ScrollPages::new(ops, collection, batch_size).shard(shard.map(PlanShardKey::from));
+        let mut pages = ScrollPages::new(ops, collection, opts.batch_size)
+            .filter(scope.filter.clone())
+            .shard(shard.map(PlanShardKey::from));
         while let Some(points) = pages.next().await? {
             let mut records = Vec::with_capacity(points.len());
             for point in &points {
@@ -188,7 +301,7 @@ async fn dump_collection_inner(
             }
 
             if !records.is_empty() {
-                write_upsert_batch(&mut out, collection, &records, shard)?;
+                write_upsert_batch(out, collection, &records, shard)?;
                 written += records.len();
                 batches += 1;
 
@@ -205,9 +318,9 @@ async fn dump_collection_inner(
     }
 
     writeln!(out)?;
-    writeln!(out, "-- Written: {}", written)?;
-    writeln!(out, "-- Skipped: {}", skipped)?;
-    writeln!(out, "-- Batches: {}", batches)?;
+    writeln!(out, "-- Written: {written}")?;
+    writeln!(out, "-- Skipped: {skipped}")?;
+    writeln!(out, "-- Batches: {batches}")?;
     writeln!(out)?;
     writeln!(
         out,
@@ -218,8 +331,6 @@ async fn dump_collection_inner(
         "{};",
         restore_optimizers_statement(collection, original_threshold)
     )?;
-    out.flush()?;
-    out.get_ref().sync_all()?;
 
     Ok(DumpStats {
         written,

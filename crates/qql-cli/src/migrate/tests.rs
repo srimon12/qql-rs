@@ -16,7 +16,7 @@ use super::schema::{
 };
 use super::validate_endpoints;
 use crate::bulk::DEFAULT_INDEXING_THRESHOLD;
-use crate::dump::generate_create_statement;
+use crate::schema_ddl::create_collection_sql;
 
 fn sample_info() -> CollectionInfo {
     CollectionInfo {
@@ -50,11 +50,12 @@ fn sample_info() -> CollectionInfo {
                 on_disk_payload: None,
                 payload_memory: None,
                 replication_factor: Some(1),
-                rescoring_strategy: None,
+                ..CollectionParamsSpec::default()
             },
             hnsw: None,
             optimizers: None,
             quantization: None,
+            ..CollectionSchema::default()
         },
     }
 }
@@ -111,7 +112,7 @@ fn overrides_reshard_and_custom_sharding() {
 fn fast_bulk_plan_suppresses_then_restores_indexing() {
     let info = sample_info();
     let opts = base_opts();
-    let plan = build_plan(&info, &opts);
+    let plan = build_plan(&info, &opts).expect("plan");
     qql_core::parser::Parser::parse(&format!("{};", plan.create)).expect("create parses");
     assert!(
         plan.create.contains(&format!(
@@ -134,7 +135,7 @@ fn scalar_quantize_create_parses() {
     let mut info = sample_info();
     let spec = QuantizeSpec::new(QuantizeKind::Scalar);
     info.schema.quantization = Some(quantize_config(&spec));
-    let stmt = generate_create_statement("docs", &info);
+    let stmt = create_collection_sql("docs", &info.schema).expect("create");
     assert!(stmt.contains("WITH QUANTIZATION ("));
     assert!(stmt.contains("type = 'scalar'"));
     qql_core::parser::Parser::parse(&format!("{};", stmt)).expect("scalar quantize CREATE");
@@ -149,7 +150,7 @@ fn binary_and_turbo_quantize_create_parse() {
     ] {
         let mut info = sample_info();
         info.schema.quantization = Some(quantize_config(&QuantizeSpec::new(kind)));
-        let stmt = generate_create_statement("docs", &info);
+        let stmt = create_collection_sql("docs", &info.schema).expect("create");
         assert!(
             stmt.contains(&format!("type = '{}'", kind.as_str())),
             "{stmt}"
@@ -468,7 +469,7 @@ fn tenant_index_is_promoted_in_plan() {
     let info = sample_info();
     let mut opts = base_opts();
     opts.shard_key_field = Some("tenant_id".into());
-    let plan = build_plan(&info, &opts);
+    let plan = build_plan(&info, &opts).expect("plan");
     assert!(
         plan.indexes
             .iter()
@@ -819,7 +820,7 @@ fn tenant_promotion_flips_explicit_false() {
     info.schema.payload_indexes[0].is_tenant = Some(false);
     let mut opts = base_opts();
     opts.shard_key_field = Some("tenant_id".into());
-    let plan = build_plan(&info, &opts);
+    let plan = build_plan(&info, &opts).expect("plan");
     let idx = &plan.indexes[0];
     assert!(idx.tenant);
     assert!(
