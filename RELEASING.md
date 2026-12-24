@@ -216,10 +216,10 @@ server-side branch rules are therefore mandatory.
 9. Open a pull request into `dev` and let CI pass.
 10. Run the `Release` workflow manually from `dev`.
 
-A manual Release run builds and packages every artifact but has no publishing
-jobs. Download and inspect:
+A manual Release run builds and packages every artifact but skips every
+publishing job. Download and inspect:
 
-- seven `.crate` archives;
+- eight `.crate` archives;
 - Standard and Full CLI archives for each supported target;
 - both Python wheels for each supported target;
 - root and platform npm tarballs;
@@ -227,8 +227,9 @@ jobs. Download and inspect:
 - the VS Code extension VSIX (`qql-lang.vsix`);
 - the Rust workspace and VS Code CycloneDX SBOMs and `SHA256SUMS`.
 
-The manual run also executes the release security audit, SBOM generation, and
-artifact attestation jobs without any publishing jobs.
+The manual run also executes the `preflight` gate and cargo-deny audit, per-OS
+build matrix, SBOM generation, packaging, and artifact attestation without any
+publishing jobs.
 
 Install the artifacts in clean temporary projects before approving the release.
 
@@ -252,11 +253,11 @@ Install the artifacts in clean temporary projects before approving the release.
    ```
 
    Tags are immutable. Pushing an already-existing tag fails in git; never use
-   `git push --force` or move a published tag. The release gate additionally
+   `git push --force` or move a published tag. The release preflight additionally
    rejects a duplicate or force-pushed tag and any tag whose GitHub Release
    already exists before builds or publishes start.
 
-Only the tag push can publish. The release gate verifies that:
+Only the tag push can publish. The `preflight` job verifies that:
 
 - the tag is new and not already released;
 - the tag version matches every package, including the VS Code extension;
@@ -324,8 +325,8 @@ Attestations; no GPG or cosign keys are used.
   `npm audit signatures` in a project that installed the packages.
 - **VS Code**: the Marketplace publication uses Trusted Publishing (OIDC, no
   PAT) and uploads the exact attested `qql-lang.vsix`.
-- **Release audit gate**: before any registry job runs, the `audit` job runs
-  `cargo deny check advisories bans licenses sources` against `deny.toml`;
+- **Release audit gate**: before any registry job runs, the `preflight` job
+  runs `cargo deny check advisories bans licenses sources` against `deny.toml`;
   failure blocks all publishing. CLI binaries are built with `cargo-auditable`
   to embed dependency metadata for offline inspection.
 - **Checksums**: `SHA256SUMS` covers the CLI archives and both SBOM files
