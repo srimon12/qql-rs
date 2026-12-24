@@ -1,53 +1,67 @@
 ---
 title: "Dump and restore"
-description: "Export a collection to a replayable .qql script with qql dump and restore it with qql run."
+description: "Export a collection to a replayable .qql script with qql dump and stream it back with qql restore."
 sidebar:
   order: 1
 ---
 
-`qql dump` exports one collection as schema plus points in a plain `.qql`
-script. Restore is a replay: `qql run` runs the file statement by
-statement. Nothing in the file is a stub. Vectors are literal values, so the
-script replans and replays on any cluster that accepts the schema.
+`qql dump` exports one collection as typed schema plus points in a plain
+`.qql` script. `qql restore` streams that file back in (parse once, fail closed
+on DDL errors, retry transient UPSERT failures, resumable), and `qql run` can
+still replay it as a plain script. Nothing in the file is a stub. Vectors are
+literal values, so the script replans and replays on any cluster that accepts
+the schema.
 
 ## Command shape
 
 {% terminal title="Dump a collection" %}
 qql dump docs docs.qql
-qql dump docs docs.qql --batch-size 100
-qql dump docs docs.qql --json
+qql dump docs docs.qql --batch-size 100 --where "status = 'active'"
+qql dump docs docs.qql --shard-key acme --json
+qql dump docs - > docs.qql
 {% /terminal %}
 
 | Flag | Purpose |
 |---|---|
 | `--batch-size N` | Points per emitted `UPSERT` batch (default `100`, must be at least `1`) |
 | `--bulk-threshold-kb N` | Optimizer `indexing_threshold` (KB) during replay (default `2000000`, must be at least `1`) |
+| `--where <filter>` | Dump only points matching a QQL filter; schema prelude stays complete |
+| `--shard-key <key>` | Dump only that custom shard key's points (all-digit keys are numeric) |
 | `--json` | Print a JSON summary instead of a human-readable line |
 | `-q`, `--quiet` | Suppress progress output |
 | `--url <URL>` | Source endpoint (global flag, defaults to `http://localhost:6333`) |
 | `--edge` | Dump from the configured in-process edge backend (global flag) |
 
-Dumping a missing collection fails before any file is written.
+Dumping a missing collection fails before any file is written. `-` streams the
+script to stdout for piping; the progress/summary line moves to stderr and a
+partial stream is not atomic.
 
 ## Atomic output guarantee
 
-The dump streams to `<output>.tmp` and only renames it to the final path
-after the last page is written (copy fallback on cross-device renames). A
-failed dump leaves any pre-existing file at the output path untouched and
-removes the temporary file. Treat the output path as all or nothing: either
-it holds a finished script with a footer, or it was never replaced.
+The dump streams to `<output>.tmp` (same directory) and only renames it to the
+final path after the last page is written. A failed dump leaves any
+pre-existing file at the output path untouched and removes the temporary file.
+If the final rename itself fails, the error reports the complete dump kept at
+`<output>.tmp`. Treat the output path as all or nothing: either it holds a
+finished script with a footer, or it was never replaced.
 
 ## Emitted file layout
 
 Every file has the same six parts in order:
 
-1. `CREATE COLLECTION` rebuilt from the typed vector schema, with
-   `WITH PARAMS`, `WITH HNSW`, `WITH OPTIMIZERS`, and `WITH QUANTIZATION`
-   blocks as reported by the source. Qdrant reports `0` for unset
+1. `CREATE COLLECTION` rebuilt from the typed `CollectionSchema` through the
+   OpenAPI body → fail-closed decoder → AST → canonical formatter path, with
+   per-vector HNSW / quantization / sparse config and `WITH PARAMS`,
+   `WITH HNSW`, `WITH OPTIMIZERS`, `WITH QUANTIZATION`, `WITH WAL`,
+   `WITH STRICT_MODE`, and `WITH METADATA` blocks as reported by the source
+   (including `rescoring_strategy` on Qdrant 1.21). Unrepresentable schema
+   values fail closed instead of guessing. Qdrant reports `0` for unset
    positive-only tuning keys (`ef_construct`, `max_indexing_threads`,
    `payload_m`, and similar); those zeros are omitted because `key = 0`
    does not parse.
-2. One `CREATE INDEX` per payload index on the source.
+2. One `CREATE INDEX` per payload index on the source, including full text
+   index parameters (`tokenizer`, `scoring`, `stopwords`, `stemmer`, `nested`,
+   and the rest of the typed params).
 3. One `CREATE SHARD KEY` per custom shard key (custom-sharded collections
    only).
 4. One `ALTER COLLECTION` raising `indexing_threshold` to
@@ -56,8 +70,8 @@ Every file has the same six parts in order:
 5. One `UPSERT` per batch of points, each carrying its `SHARD` key on
    custom-sharded collections.
 6. A trailing `ALTER COLLECTION` restoring the source `indexing_threshold`
-   (or Qdrant 1.19's default of `10000` KB when the source reports none),
-   followed by a `-- Written / Skipped / Batches` footer.
+   (or `10000` KB when the source reports none), followed by a
+   `-- Written / Skipped / Batches` footer.
 
 {% qqlExample title="Dumped schema header" %}
 ```sql
@@ -81,8 +95,9 @@ ALTER COLLECTION docs WITH OPTIMIZERS (indexing_threshold = 10000);
 If a replay stops early, the bulk `ALTER` is still active on the target.
 `qql run` prints the trailing restore statement in its error output; run that
 line, or read the source value with `SHOW COLLECTION` and restore it by hand.
-Dump has no checkpoint, so an interrupted replay resumes only by running the
-file again from the start.
+`qql restore` checkpoints progress so an interrupted load can `--resume`
+without re-upserting applied statements; plain `qql run` replay starts over
+from the beginning.
 
 {% qqlExample title="Dumped shard keys" %}
 ```sql
@@ -114,20 +129,50 @@ per page, so the drop is a no-op on backends with exclusive offsets.
 
 ## Restore
 
-Restore replays the file with the script runner. `--stop-on-error` halts at
-the first failing statement instead of continuing through the rest of the
-file.
+`qql restore <dump.qql|->` is the streaming loader for dumps. It reads the
+file (or stdin for `-`) one chunk at a time, parses once, accepts only dump
+statements (`CREATE COLLECTION`, `CREATE INDEX`, `CREATE SHARD KEY`,
+`ALTER COLLECTION`, `UPSERT`), and stops on the first DDL failure instead of
+continuing through the rest of the file.
 
 {% terminal title="Restore a dump" %}
-qql run docs.qql --stop-on-error
+qql restore docs.qql
+qql restore docs.qql --to docs_v2 --recreate
+qql restore docs.qql --resume --workers 4 --max-rps 50
+qql restore - < docs.qql
+qql restore docs.qql --json
 {% /terminal %}
 
-The runner prints a JSON summary with `ok`, `command`, `path`,
-`succeeded`, `failed`, and `message` fields. Replay the schema statements
-first by keeping the file order: collection, then indexes, then shard keys,
-then point batches. Point batches for one shard key stay grouped under
-their `SHARD` clause, so a partial replay that keeps whole statements is
-still routed correctly.
+| Flag | Purpose |
+|---|---|
+| `--to <collection>` | Restore into this collection by rewriting the parsed AST's collection (the dumped name is never emitted) |
+| `--recreate` | Drop an existing target collection first (conflicts with `--resume`) |
+| `--resume` | Continue from the checkpoint (needs a dump file; stdin cannot be re-read) |
+| `--checkpoint <path>` | Checkpoint path (default `<file>.restore-checkpoint.json`; stdin checkpoints only when set explicitly) |
+| `--workers N` | Concurrent UPSERT batches (default `1`, must be `>= 1`) |
+| `--max-rps N` | Cap UPSERT requests per second across workers (`0` = unlimited) |
+| `--json` | Emit one JSON object with `ok`, `operation: "restore"`, `message`, and `RestoreStats` fields (`source_collection`, `target_collection`, `statements`, `ddl`, `batches`, `points`, `resumed`) |
+| `-q`, `--quiet` | Suppress the human summary |
+
+A fresh restore fails when the target collection already exists: pass
+`--recreate` to replace it, `--to <name>` to restore elsewhere, or `--resume`
+to continue an interrupted restore. Dumps mixing collections fail closed, and
+`--to` rewrites every statement's collection together.
+
+UPSERT batches retry transient transport failures and HTTP 408 / 425 / 429 /
+5xx with jittered backoff and a circuit breaker. After each DDL statement and
+each upsert window an atomic checkpoint records how many statements applied,
+so `--resume` skips them. A stale-file guard rejects resuming when the dump
+size changed; a mismatched `--to` target fails closed. Point batches for one
+shard key stay grouped under their `SHARD` clause, so a partial load that
+keeps whole statements is still routed correctly.
+
+For a plain replay or a hand-edited script, `qql run docs.qql --stop-on-error`
+still works; it prints a one-line human summary, or `ScriptResponse` JSON with
+`--json` (`ok`, `command`, `path`, `succeeded`, `failed`, `message`). The bulk
+`indexing_threshold` `ALTER` is restored by the script's last line on a clean
+replay; if replay stops early, the runner names that trailing statement, or run
+it by hand.
 
 {% qqlExample title="Verify the restore" %}
 ```sql
@@ -175,10 +220,12 @@ you pick, replay in similar-sized windows.
 
 ## Sharded round-trip replay
 
-On a custom-sharded collection the dump scrolls each shard key separately
-and routes every emitted batch with its key. Replaying that file against a
-fresh `custom` collection (create the collection and the `CREATE SHARD KEY`
-lines first) restores exact counts per shard. Replaying a sharded file
-without routing fails with `Shard key not specified`, which is the backend
-telling you the target collection expects a key you did not send. Keep the
-emitted `SHARD` clauses intact and the round trip preserves the layout.
+On a custom-sharded collection the dump scrolls each shard key separately,
+emits `CREATE SHARD KEY` lines in the prelude, and routes every emitted batch
+with its key. Replaying that file into a fresh target (or creating the shard
+keys first when the collection already exists) restores exact counts per
+shard. Replaying a sharded file without routing fails with `Shard key not
+specified`, which is the backend telling you the target collection expects a
+key you did not send. Keep the emitted `SHARD` clauses intact and the round
+trip preserves the layout. Use `qql migrate` when you want the tool to drive
+both ends and verify counts.

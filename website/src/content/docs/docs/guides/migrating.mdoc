@@ -445,12 +445,14 @@ No migration needed. These additions replace common workarounds.
   `fetchall`, `nextset`, iteration, `description`, and `rowcount`. `commit()`
   is a documented no-op; `rollback()` raises `NotSupportedError`.
 - **CLI**: `--param key=value` / `--params-file <path>` on `qql run` and
-  `qql explain`, a `\param` REPL command, `qql doctor "<query>"` (alias `check`) staged triage, `qql
-  migrate` for cluster-to-cluster moves, and sharded `qql dump` output that
+  `qql explain`, a `\param` REPL command, `qql check "<query>"` staged triage
+  (`qql doctor "<query>"` remains a compatibility alias; bare `qql doctor`
+  reports cluster health), `qql migrate` for cluster-to-cluster moves,
+  `qql dump` / `qql restore` for backup scripts, and sharded dump output that
   round-trips `CREATE SHARD KEY` plus per-shard `SHARD`-routed upserts.
 - **Embedder parity**: Python `HttpEmbedder` gains the multi, image, and rerank
   endpoint groups; WASM gains `setHttpMultiEmbedder`, `setHttpImageEmbedder`,
   and `setHttpReranker` with core fallback semantics. In 0.4.0, sparse encoding ran client-side on every host; that client-side
   BM25 engine and its `bm25*` options were later removed, and sparse BM25 is
-  now delegated to Qdrant server inference or `qdrant-edge` (Qdrant 1.20.3 /
-  Edge 0.9.0 cleanup).
+  now delegated to Qdrant server inference or `qdrant-edge` (Qdrant 1.20.3
+  cleanup).

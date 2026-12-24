@@ -60,7 +60,7 @@ QUERY 'zero downtime deployment' FROM runbooks USING bm25 LIMIT 10;
 
 ## Native full-text BM25 (`AS TEXT`)
 
-Qdrant Server `1.20+` and `qdrant-edge` `0.9.0+` score BM25 natively over a
+Qdrant Server `1.20+` and `qdrant-edge` `0.10.0` score BM25 natively over a
 payload **text index**. There is no sparse vector, no client tokenizer, and
 nothing is embedded: QQL sends a Qdrant `TextQuery` and the engine owns
 tokenization, IDF, and `avg_len`. Enable it by creating the text index with
@@ -118,7 +118,7 @@ LIMIT 10;
 `MMR`, and `AS MULTI` do not apply (`QQL-PLAN-VECTOR-KIND`), and
 `bm25_k` / `bm25_b` are rejected on any other query
 (`QQL-VALIDATION-SEARCH-PARAM`). Native BM25 needs Qdrant Server `1.20+` (or
-Edge `0.9.0+`) and a text index created with `scoring = 'bm25'`; on older
+Edge `0.10.0`) and a text index created with `scoring = 'bm25'`; on older
 servers use the sparse `Qdrant/bm25` path above.
 
 ### Native text index or sparse `bm25`?
@@ -128,7 +128,7 @@ servers use the sparse `Qdrant/bm25` path above.
 | Where it lives | Payload text index (`scoring = 'bm25'`) | Sparse vector (`modifier = 'idf'`) |
 | Query | `QUERY TEXT '...' USING <field> AS TEXT` | `QUERY '...' USING bm25` |
 | Tuning | `PARAMS (bm25_k, bm25_b)`; index `tokenizer` / `stopwords` / `stemmer` | Server model defaults |
-| Needs | Qdrant Server `1.20+` / Edge `0.9.0+` | Qdrant Server `1.15+` / Edge `EdgeBm25` |
+| Needs | Qdrant Server `1.20+` / Edge `0.10.0` | Qdrant Server `1.15+` / Edge `EdgeBm25` |
 
 Both are server-side or engine-side: QQL ships no BM25 tokenizer or scorer.
 
@@ -151,10 +151,42 @@ LIMIT 10;
 {% /qqlExample %}
 
 Weighted DBSF lowers to `{"dbsf": {"weights": [...]}}` on REST and
-`Query.dbsf` on gRPC and requires Qdrant Server `1.20.3`+. `qdrant-edge`
-`0.9.0` DBSF is unweighted, so the same statement fails closed with
-`QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS`; use RRF weights offline. `rrf_k` applies
-to RRF only. See [Fusion weights](/docs/language/queries/#fusion-weights).
+`Query.dbsf` on gRPC and requires Qdrant Server `1.20.3`+. Edge does not map
+per-prefetch DBSF weights to the engine yet, so the same statement fails closed
+with `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS`; use RRF weights offline. `rrf_k`
+applies to RRF only. See [Fusion weights](/docs/language/queries/#fusion-weights).
+
+## Inspect per-stage scores (Qdrant 1.21)
+
+Add `with_prefetch_scores = true` to the fusion query's `PARAMS` to see how
+each candidate stage ranked a hit. It is a request-level `PARAMS` boolean (not
+a `WITH` clause); put it on member queries inside a query `BATCH`, never on the
+`BATCH` header. `GROUP BY`, `CROSS RERANK`, `PREFETCH` sources, `QUERY POINTS`,
+and `true` without a prefetch fail closed.
+
+{% qqlExample title="Hybrid fusion with per-stage scores" %}
+```sql
+WITH
+  semantic AS (QUERY 'zero downtime deployment' USING dense LIMIT 100),
+  lexical AS (QUERY TEXT 'zero downtime deployment' USING body AS TEXT LIMIT 100)
+QUERY FUSION RRF
+FROM runbooks
+PREFETCH (semantic, lexical)
+PARAMS (rrf_k = 40, weights = [0.6, 0.4], with_prefetch_scores = true)
+LIMIT 10;
+```
+{% /qqlExample %}
+
+Each hit returns `prefetch` as an array aligned to the request prefetch tree:
+`[{ "score": 0.81 }, { "score": 12.4 }]`. A `null` element means the point was
+absent from that prefetch; `{"score": null}` means it was present in a stage
+without scores (sample, order-by, no query). Nested prefetches add a nested
+`prefetch` array; leaves omit it. Values are raw stage scores before parent
+rescoring (with DBSF, the fused top-level score is normalized, the stage scores
+are not), and `0.0` is valid. Omitting the option omits the field. Qdrant
+Server `1.21+`, the REST and gRPC transports, and `qdrant-edge` 0.10 all return
+the same tree; SDK `ScoredPoint.prefetch` exposes it. Full rules and validation
+codes: [Prefetch scores](/docs/language/queries/#prefetch-scores-qdrant-121).
 
 ## RRF or DBSF?
 

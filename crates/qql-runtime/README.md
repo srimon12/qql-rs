@@ -57,9 +57,17 @@ batches). Implementations: `RestQdrant`, `GrpcQdrant`, `EdgeQdrant` (other crate
 
 | Backend | Port (typical) | Notes |
 |---------|----------------|--------|
-| REST | 6333 | OpenAPI **1.19.0** JSON body (`openapi.json`) |
-| gRPC | 6334 | tonic + public protos in `proto/` (1.19.0 pin) |
-| Edge | n/a | qdrant-edge **0.8** (IDF + ACORN + GROUP BY yes; quotas / SHARD / LOOKUP FROM no) |
+| REST | 6333 | OpenAPI **1.21.0** JSON body (`openapi.json`) |
+| gRPC | 6334 | tonic + public protos in `proto/` (1.21.0 pin) |
+| Edge | n/a | qdrant-edge **0.10.0** (with_prefetch_scores + IDF + ACORN + GROUP BY yes; quotas / SHARD / LOOKUP FROM / max_sparse_dims / rescoring_strategy no) |
+
+Qdrant 1.21 additions flow through the same typed plan: `with_prefetch_scores`
+is a top-level `QueryRequest` / `QueryPoints.with_prefetch_scores` selector and
+hits carry the normalized `PrefetchResult` tree on REST, gRPC, and edge;
+`max_sparse_dims` rides `SearchParams`; `rescoring_strategy` rides collection
+create/update. `qql_core::error::is_retryable_status` includes HTTP 408, 425,
+429, and 5xx; the bundled snapshot protos carry Qdrant 1.21's optional `wait`
+fields (no QQL snapshot create/delete RPC is exposed).
 
 API key: REST header `api-key`; gRPC `ApiKeyInterceptor`.
 

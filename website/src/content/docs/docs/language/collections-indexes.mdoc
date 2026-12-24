@@ -65,7 +65,7 @@ individual dense vectors (`WITH HNSW`, `WITH VECTOR`, `WITH QUANTIZATION`,
 | `HNSW` | `m`, `ef_construct`, `full_scan_threshold`, `max_indexing_threads`, `on_disk`, `payload_m`, `inline_storage`, `memory` (`cold`/`cached`/`pinned`), `indexing_algorithm` (`auto`/`hnsw`), `indexing_effort` (`low`/`medium`/`high`/`xhigh`) |
 | `VECTOR` | `on_disk`, `memory` (`cold`/`cached` only, dense `pinned` is rejected), `datatype` (`float32`/`float16`/`uint8`/`turbo4`/`turbo8`/`turbo16`) |
 | `OPTIMIZERS` | `deleted_threshold`, `vacuum_min_vector_number`, `default_segment_number`, `max_segment_size`, `memmap_threshold`, `indexing_threshold`, `flush_interval_sec`, `max_optimization_threads`, `prevent_unoptimized` |
-| `PARAMS` | `replication_factor`, `write_consistency_factor`, `on_disk_payload`, `payload_memory` (`cold`/`cached` only), `id_tracker_memory` (`cold`/`cached`/`pinned`), `shard_number`, `sharding_method`, `shard_keys`, `read_fan_out_factor`, `read_fan_out_delay_ms` |
+| `PARAMS` | `replication_factor`, `write_consistency_factor`, `on_disk_payload`, `payload_memory` (`cold`/`cached` only), `id_tracker_memory` (`cold`/`cached`/`pinned`), `shard_number`, `sharding_method`, `shard_keys`, `read_fan_out_factor`, `read_fan_out_delay_ms`, `rescoring_strategy` (`auto`/`by_segment`/`by_shard`) |
 | `QUANTIZATION` | `type` (`scalar`/`binary`/`product`/`turbo`), `disabled`, `always_ram`, `quantile`, `bits` (turbo: `1`/`1.5`/`2`/`4`/`8`), `compression`, `encoding`, `query_encoding`, `memory` |
 | `WAL` | `wal_capacity_mb`, `wal_segments_ahead`, `wal_retain_closed` (create only) |
 | `STRICT_MODE` | `enabled`, `max_query_limit`, `max_timeout`, `search_allow_exact`, `search_max_oversampling`, `require_tenant_filter` (boolean, Qdrant 1.20+), and the remaining `StrictModeConfig` keys |
@@ -224,9 +224,9 @@ ALTER COLLECTION docs WITH VECTOR dense (HNSW (indexing_effort = 'high'));
 {% /qqlExample %}
 
 {% aside type="caution" title="Not available on Edge" %}
-`qdrant-edge` `0.9.0` has no PiPNN builder. Setting `indexing_algorithm` or
-`indexing_effort` on the in-process backend fails closed with
-`QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM` instead of silently building a
+`qql-edge` does not map PiPNN build controls to `qdrant-edge` yet. Setting
+`indexing_algorithm` or `indexing_effort` on the in-process backend fails closed
+with `QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM` instead of silently building a
 different graph.
 {% /aside %}
 
@@ -236,8 +236,8 @@ Dense `WITH VECTOR (datatype = ...)` accepts `'float32'`, `'float16'`,
 `'uint8'`, and the TurboQuant storage types `'turbo4'`, `'turbo8'`, and
 `'turbo16'` (short aliases `f32`, `f16`, `u8`, `t4`, `t8`, `t16`). Sparse
 vectors accept only `float32`, `float16`, and `uint8`; a Turbo datatype on a
-sparse vector fails closed. `datatype` is create-only, with no per-vector
-`ALTER` form.
+sparse vector fails closed at plan time with `QQL-PLAN-COLLECTION-CONFIG`.
+`datatype` is create-only, with no per-vector `ALTER` form.
 
 TurboQuant *quantization* is separate from the Turbo *datatype*. With
 `WITH QUANTIZATION (type = 'turbo', ...)`, `bits` accepts `1`, `1.5`, `2`, `4`,
@@ -256,9 +256,10 @@ ALTER COLLECTION products WITH QUANTIZATION (type = 'turbo', bits = 4, always_ra
 ```
 {% /qqlExample %}
 
-`turbo8` and `turbo16` map to `qdrant-edge` `0.9.0` storage datatypes, so
-they also work on the in-process backend. Whole-collection `ALTER ... WITH
-QUANTIZATION` is a remote-only operation (see the capability note below).
+`turbo4`, `turbo8`, and `turbo16` map to `qdrant-edge` `0.10.0` storage
+datatypes on dense vectors, so they also work on the in-process backend.
+Whole-collection `ALTER ... WITH QUANTIZATION` is a remote-only operation (see
+the capability note below).
 
 ### Memory placement for the ID tracker
 
@@ -300,6 +301,33 @@ WITH STRICT_MODE (enabled = true, require_tenant_filter = true);
 ALTER COLLECTION tenants WITH STRICT_MODE (require_tenant_filter = false);
 ```
 {% /qqlExample %}
+
+## Qdrant 1.21 collection options
+
+`rescoring_strategy` controls how quantized rescoring splits work across the
+segments of a shard. It is a plain `key = value` entry in `WITH PARAMS (...)`
+on `CREATE COLLECTION` and `ALTER COLLECTION`, so there is no new DDL syntax:
+
+| Value | Behavior |
+|---|---|
+| `'auto'` | Let Qdrant choose the recommended strategy (default) |
+| `'by_segment'` | Each segment rescores `oversampling` times its own result count |
+| `'by_shard'` | Oversampling applies to the shard after merging segment candidates |
+
+{% qqlExample title="Set and update the rescoring strategy" %}
+```sql
+CREATE COLLECTION docs (dense VECTOR(4, COSINE))
+WITH PARAMS (rescoring_strategy = 'by_shard');
+
+ALTER COLLECTION docs WITH PARAMS (rescoring_strategy = 'by_segment');
+```
+{% /qqlExample %}
+
+Any other value fails with `QQL-VALIDATION-CONFIG`. REST sends the top-level
+`rescoring_strategy` field, gRPC sends the matching enum, `SHOW COLLECTION`
+and `qql convert` / `qql dump` round-trip it, and edge rejects it on create
+(`QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS`) and alter
+(`QQL-EDGE-UNSUPPORTED-ALTER-PARAMS`).
 
 ## Index the filter paths you use
 
@@ -384,7 +412,7 @@ LIMIT 10;
 ```
 {% /qqlExample %}
 
-On `qdrant-edge` `0.9.0` the path is wired to the payload index JSON path; an
+On `qdrant-edge` `0.10.0` the path is wired to the payload index JSON path; an
 unparsable path fails `QQL-EDGE-CONFIG`.
 
 ## Inspect resources with SHOW
@@ -447,7 +475,7 @@ DROP SHARD KEY 'acme' ON COLLECTION research;
 Shard-key DDL and cluster quotas are Qdrant remote capabilities. The in-process
 edge backend supports grouped queries and `ALTER COLLECTION` for global HNSW /
 optimizers and per-vector `HNSW` diffs, but not PiPNN keys (`indexing_algorithm` /
-`indexing_effort`), `STRICT_MODE`, shard keys,
+`indexing_effort`), `STRICT_MODE`, shard keys, `rescoring_strategy`,
 `ALTER COLLECTION … WITH PARAMS` / `QUANTIZATION` (including `id_tracker_memory`),
 other per-vector fields, or `SHOW QUOTAS` / `SET QUOTA`. Quotas are also
 unavailable over gRPC.

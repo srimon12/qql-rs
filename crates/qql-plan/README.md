@@ -84,7 +84,7 @@ diffs lower onto typed PATCH `vectors` / `sparse_vectors` maps
 (`QQL-PARSE-VECTOR-DIFF` / `QQL-PLAN-VECTOR-DIFF` for `datatype` and
 duplicates).
 
-### Qdrant 1.19 lowering notes
+### Qdrant 1.19–1.21 lowering notes
 
 | Surface | Plan behavior |
 |---------|----------------|
@@ -92,6 +92,10 @@ duplicates).
 | `PARAMS (idf = …)` | `'global'` or `WHERE <filter>`; empty lowered corpus → `QQL-PLAN-IDF`. |
 | `MATCH PREFIX` / `SLICE` | `MatchValue::Prefix` / `SliceCondition` on the filter IR. |
 | `memory` / `payload_memory` / `datatype` / keyword `prefix` | Forwarded on collection, vector, HNSW, quantization, and index REST bodies. |
+| `PARAMS (with_prefetch_scores = …)` | Top-level `QueryRequest` field / gRPC `QueryPoints.with_prefetch_scores`; validated against `GROUP BY`, `CROSS RERANK`, `PREFETCH` sources, `QUERY POINTS`, `BATCH` headers, and `true` without prefetch. |
+| `PARAMS (max_sparse_dims = N)` | `SearchParams.max_sparse_dims`; positive integer, rejects `exact = true` (`QQL-VALIDATION-SEARCH-PARAM` / `QQL-PLAN-PARAMS`). |
+| `WITH PARAMS (rescoring_strategy = …)` | Top-level `rescoring_strategy` enum on create/update collection bodies (`QQL-PLAN-COLLECTION-CONFIG` on invalid hand-built value). |
+| 1.21 guards | `GEO_DISTANCE` origin bounds (`QQL-PLAN-GEO-COORDS`), non-finite vectors (`QQL-PLAN-NON-FINITE-VECTOR`), `SCROLL LIMIT 0` (`QQL-PLAN-SCROLL-LIMIT`), sparse Turbo datatype (`QQL-PLAN-COLLECTION-CONFIG`). |
 
 ```rust
 let op = plan(&Parser::parse(

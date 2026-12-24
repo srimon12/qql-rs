@@ -40,7 +40,7 @@ inference.
 
 For keyword relevance over a payload field, skip the sparse slot entirely:
 create a text index with `scoring = 'bm25'` and query it with
-`QUERY TEXT '…' USING <field> AS TEXT`. Edge (`qdrant-edge` `0.9.0+`) runs
+`QUERY TEXT '…' USING <field> AS TEXT`. Edge (`qdrant-edge` `0.10.0`) runs
 Qdrant's native `TextQuery` BM25 over that index, with optional
 `PARAMS (bm25_k, bm25_b)`; no embedding model is involved.
 {% /aside %}

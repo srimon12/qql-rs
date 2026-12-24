@@ -4,11 +4,11 @@ Node N-API bindings for **local** QQL: qdrant-edge + FastEmbed, no remote Qdrant
 
 ## Proposition
 
-Same language as `@veristamp/nqql`, executed in-process (qdrant-edge **0.8**).
+Same language as `@veristamp/nqql`, executed in-process (qdrant-edge **0.10**).
 Cluster features (custom `SHARD`, `GROUP BY … LOOKUP FROM`, **`SHOW QUOTAS` /
 `SET QUOTA`**, …) return explicit `QQL-EDGE-UNSUPPORTED-*` errors. Sparse
-`PARAMS (idf = …)`, ACORN search params, `GROUP BY`, and HNSW/optimizer
-`ALTER COLLECTION` are supported offline.
+`PARAMS (idf = …)`, ACORN search params, `PARAMS (with_prefetch_scores)`,
+`GROUP BY`, and HNSW/optimizer `ALTER COLLECTION` are supported offline.
 
 ## Install
 

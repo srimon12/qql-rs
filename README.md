@@ -99,7 +99,7 @@ What the language layer adds:
 - **Typed plan.** The planner emits one transport-neutral `PlannedOperation`. REST, gRPC, and the edge engine are projections of it, so every transport executes the same plan.
 - **Standalone runtimes.** PyO3, N-API, and wasm-bindgen bindings, plus the Rust crate, talk to Qdrant directly.
 - **Fail-closed isolation.** `inject_filter` rewrites the AST with a tenant predicate and rejects statements it cannot rewrite.
-- **Qdrant 1.19 surface.** Quotas, memory placement, `MATCH PREFIX`, `SLICE`, sparse `idf`, and `turbo4`, on the backends that support each.
+- **Qdrant 1.19–1.21 surface.** Quotas, memory placement, `MATCH PREFIX`, `SLICE`, sparse `idf`, and `turbo4`; native text BM25 (`AS TEXT`), `MATCH SUBSTRING`, PiPNN, `turbo8`/`turbo16`, nested indexes, weighted fusion; and 1.21 `with_prefetch_scores`, `max_sparse_dims`, and `rescoring_strategy`, on the backends that support each.
 
 ## Quickstart
 
@@ -381,14 +381,14 @@ qql record --listen 127.0.0.1:6335 --target http://127.0.0.1:6333 --qql-out app_
 
 - [VS Code and Cursor extension](https://marketplace.visualstudio.com/items?itemName=srimon12.qql-lang): syntax highlighting, live WASM diagnostics, plan hovers, CodeLens, and completions for `.qql` files.
 - [Web playground](https://qql.veristamp.in/playground/): run queries and inspect compiled plans in the browser, using the WASM build.
-- [Agent skill](skills/qql-skill/README.md): reference map for coding agents (`npx skills add srimon12/qql-rs --skill qql-skill`).
+- [Agent skill](skills/qql-skill/SKILL.md): reference map for coding agents (`npx skills add srimon12/qql-rs --skill qql-skill`).
 
 ## Documentation
 
 | Guide | Covers |
 |-------|--------|
 | [Documentation site](https://qql.veristamp.in/docs/) | Rendered guides for the language, SDKs, and operations |
-| [Documentation index](docs/README.md) | Architecture, typed pipeline, Qdrant 1.19 language highlights |
+| [Documentation index](docs/README.md) | Architecture, typed pipeline, Qdrant 1.19–1.21 language highlights |
 | [Syntax reference](docs/syntax.md) | `QUERY`, `HYBRID`, `RERANK`, `BATCH`, `FUSION`, `FACET`, DML, DDL |
 | [Filters and operators](docs/filters.md) | `WHERE`, `IN`, ranges, geo predicates, `MATCH PREFIX`, `SLICE` |
 | [Parameters](docs/parameters.md) | `:name` and `?` binding, prepared statements |
@@ -404,11 +404,11 @@ qql record --listen 127.0.0.1:6335 --target http://127.0.0.1:6333 --qql-out app_
 
 ## Compatibility
 
-- Qdrant server: `>= 1.19.0` (quotas, `memory` tiers, `MATCH PREFIX`, `SLICE`, sparse `idf`, `turbo4`)
+- Qdrant server: API pinned to `v1.21.0`, minimum `1.19.0`. 1.19 features (`SHOW QUOTAS` / `SET QUOTA`, memory tiers, `MATCH PREFIX`, `SLICE`, sparse `idf`, `turbo4`) need 1.19+; 1.20 features (native BM25 `AS TEXT`, `MATCH SUBSTRING`, PiPNN, Turbo datatypes, nested indexes) need 1.20+; 1.21 features (`with_prefetch_scores`, `max_sparse_dims`, `rescoring_strategy`) need 1.21.0.
 - Python: `3.10+`
 - Node.js: `18+`
 - Rust: `1.100.1+` (2024 edition)
-- Edge: qdrant-edge `0.8`, no server. Cluster-only features such as custom `SHARD`, quotas, and `GROUP BY ... LOOKUP FROM` return `QQL-EDGE-UNSUPPORTED-*` codes; use remote Qdrant for those.
+- Edge: qdrant-edge `0.10.0`, no server. Cluster-only features such as custom `SHARD`, quotas, `rescoring_strategy`, `max_sparse_dims`, and `GROUP BY ... LOOKUP FROM` fail closed (`QQL-EDGE-UNSUPPORTED-*` / `QQL-EDGE-QUERY`); use remote Qdrant for those.
 
 ---
 

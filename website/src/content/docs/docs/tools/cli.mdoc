@@ -38,6 +38,16 @@ QQL resolves server endpoints and credentials using the following hierarchy (hig
 3. **User configuration**: `~/.qql/config.json` (managed via `qql setup` or `qql config set`).
 4. **Default fallback**: `http://localhost:6333` with no API key.
 
+## Output, errors, and exit codes
+
+`--json` prints exactly one JSON document on stdout. Failures use the envelope
+`{"ok": false, "error": {"kind": "runtime"|"usage", "exit_code": 1|2, "message": ..., "code"?: ...}}`;
+without `--json`, errors print `Error: ...` on stderr. Exit codes are `0` on
+success, `1` for runtime/validation failures (including a stale
+`convert --check` file or failed `check` stage), and `2` for usage errors
+(bad flags, unreadable input paths, malformed `--param`, `fmt --write` with
+stdin). Help and `version` keep clap's output.
+
 ## Three-tier mental model
 
 CLI operations are organized into three distinct tiers:
@@ -45,8 +55,8 @@ CLI operations are organized into three distinct tiers:
 | Tier | Focus | Connectivity | Primary commands |
 |---|---|---|---|
 | **Tier 1: Offline & CI** | Source text, syntax, AST, formatting | 100% offline (no backend needed) | `qql lint`, `qql fmt`, `qql explain`, `qql convert` |
-| **Tier 2: Live Query** | Single statement execution and triage | Requires target backend | `qql run`, `qql doctor "<query>"` (`check`) |
-| **Tier 3: Cluster & Tooling** | Cluster health, config, data migration, REPL | Requires target backend | `qql setup`, `qql config`, `qql doctor`, `qql repl`, `qql dump`, `qql migrate` |
+| **Tier 2: Live Query** | Single statement execution and triage | Requires target backend | `qql run`, `qql check "<query>"` |
+| **Tier 3: Cluster & Tooling** | Cluster health, config, capture, data movement, REPL | Requires target backend | `qql setup`, `qql config`, `qql doctor`, `qql record`, `qql repl`, `qql dump`, `qql restore`, `qql migrate` |
 
 {% qqlExample title="Executable input" %}
 ```sql
@@ -63,7 +73,7 @@ qql explain "QUERY 'quantum' FROM papers USING dense LIMIT 5"
 qql run "SHOW COLLECTIONS"
 qql run search.qql
 qql run "QUERY TEXT :q FROM docs LIMIT :lim" -p q=database -p lim=5
-qql doctor "QUERY [0.1, 0.2, 0.3] FROM docs LIMIT 1"
+qql check "QUERY [0.1, 0.2, 0.3] FROM docs LIMIT 1"
 
 # Tier 3: Setup, cluster diagnostics, and interactive shell
 qql setup
@@ -79,7 +89,7 @@ These commands perform static analysis, formatting, and AST transformations comp
 
 ### `qql lint`
 
-Static analysis and plan verification for QQL scripts. Scans a file or recursively walks a directory (defaults to current directory if omitted).
+Static analysis and plan verification for QQL scripts. Scans a file, recursively walks a directory (the current tree when interactive with no target), or reads stdin when piped.
 
 - **Syntax Error Recovery**: Parses all statements in a file, recovering past errors to report every syntax mistake in one run.
 - **Plan Validation**: Compiles statements through the query planner to catch structural, naming, and clause conflicts.
@@ -108,10 +118,10 @@ qql lint --json
 
 ### `qql fmt`
 
-Format QQL source into canonical style. Reads from a file or from stdin.
+Format QQL source into canonical style. Reads from a file or from stdin (`-`).
 
-- `--check`: Exits with code `1` if the file requires formatting without writing changes.
-- `--write`: Re-formats the file in place.
+- `--check`: Exits with code `1` if the source requires formatting without writing changes.
+- `--write`: Re-formats the file in place atomically (temp file + rename). With stdin (or `-`) it is a usage error (exit `2`); omit `--write` to print formatted stdin to stdout.
 
 {% terminal title="Format QQL source" %}
 # Format and print to stdout
@@ -129,13 +139,15 @@ qql fmt --write query.qql
 
 Inspect the hierarchical execution plan tree offline without sending requests to Qdrant.
 
-- Accepts inline query strings.
+- Accepts an inline query string, a `.qql` file path, or `-` for stdin. File/stdin input is parsed as a script (multiple statements are labeled); a path-shaped argument that does not exist is a usage error.
 - `--param key=value` (or `-p`): Binds named parameters (`:key`).
 - `--params-file <path>`: Binds parameters from a JSON file.
 - `--json`: Emits the plan tree as structured JSON.
 
 {% terminal title="Inspect execution plan" %}
 qql explain "QUERY 'quantum' FROM papers USING dense LIMIT 5"
+qql explain queries.qql
+qql explain - < query.qql
 qql explain "QUERY TEXT :q FROM docs LIMIT :lim" -p q=search -p lim=10
 qql explain --json "QUERY [0.1, 0.2, 0.3] FROM docs LIMIT 1"
 {% /terminal %}
@@ -144,13 +156,15 @@ qql explain --json "QUERY [0.1, 0.2, 0.3] FROM docs LIMIT 1"
 
 Convert Qdrant REST JSON payloads to idiomatic QQL statements.
 
-- `qql convert [file.json]`: Reads JSON from a file or stdin and renders canonical QQL. Use `--collection <name>` for bare request bodies.
+- `qql convert [file]`: Reads wrapped requests, HTTP snippets, curl commands, JSONL captures, or a bare body from a file or stdin (`-`) and renders canonical QQL. Use `--collection <name>` for bare request bodies. `--out <path>` writes atomically; `--check` validates conversion without printing, or with `--out` fails (exit `1`) when the existing file is out of date.
+- **Legacy input routes**: pre-Query-API `POST /collections/{c}/points/{search,recommend,discover}` (plus `/batch` and `/groups`) and `PUT /collections/{c}/points/payload` are accepted as input-only and lowered to canonical `QUERY` / `BATCH` statements. `with_prefetch_scores` decodes from the top-level REST body.
 - **curl paste**: `--var NAME=value` (repeatable) expands `$NAME`, `${NAME}`, and uppercase `<NAME>`; `$$` is a literal `$`; `-d` / `--data*` / `--json` resolve `@file` bodies (regular files, 64 MiB cap, working-directory paths). Unsafe values fail with `UnsafeVariableValue`.
-- `qql record`: Transparent proxy that records live application traffic to JSONL and produces converted QQL scripts.
+- `qql record [--listen 127.0.0.1:6335] [--target http://127.0.0.1:6333] [--out capture.jsonl] [--qql-out capture.qql]`: Transparent proxy that records successful application traffic to JSONL and optionally produces converted QQL. Its default listen address avoids Qdrant's REST `6333` and gRPC `6334`; non-2xx responses are forwarded unchanged but not recorded.
 
 {% terminal title="Convert REST JSON" %}
 qql convert search.json
 cat payload.json | qql convert --collection docs
+qql convert --collection docs capture.jsonl --out docs.qql --check
 {% /terminal %}
 
 See [Operations > Convert REST JSON](/docs/operations/convert/) for full details and examples.
@@ -186,24 +200,30 @@ qql run migrations/seed.qql --stop-on-error
 qql run --json "COUNT FROM docs"
 {% /terminal %}
 
-### `qql doctor "<query>"` (alias: `qql check "<query>"`)
+### `qql check "<query>"` (also `file` or `-`)
 
-When a query fails or produces unexpected results, `qql doctor "<query>"` (or `qql check "<query>"`) provides staged triage in 5 sequential steps:
+When a query fails or produces unexpected results, `qql check "<query>"`
+provides staged triage in 5 sequential steps. `qql doctor "<query>"` remains a
+hidden compatibility alias and routes to the same handler.
 
 1. **Format Check**: Verifies query syntax and canonical formatting.
 2. **Offline Explain**: Validates planner AST lowering.
 3. **Embedder Probe**: Tests embedder endpoint reachability and dimension when `USING` text embedding.
-4. **Vector Topology Check**: Validates vector names and dimensions against the live collection schema.
+4. **Vector Topology Check**: Validates vector names and dimensions against the live collection schema (plus an `edge-indexing` stage on `--edge`).
 5. **Backend Doctor**: Tests backend connectivity and authentication.
 
+`check` accepts `-p`/`--param`, `--params-file`, `--json`, and `--quiet`.
+`--json` emits one document `{ok, operation: "check", stages: [...]}` on stdout.
+
 {% aside type="caution" title="Offline lint vs. live query triage" %}
-`qql lint` is 100% offline and verifies syntax and plan structure without needing a backend. In contrast, `qql doctor "<query>"` / `qql check "<query>"` verifies live cluster and embedder state. If your Qdrant cluster is unreachable, `qql doctor "<query>"` will exit non-zero at the connectivity stage even for a syntactically valid query.
+`qql lint` is 100% offline and verifies syntax and plan structure without needing a backend. In contrast, `qql check "<query>"` verifies live cluster and embedder state. If your Qdrant cluster is unreachable, `check` exits non-zero at the backend stage even for a syntactically valid query.
 {% /aside %}
 
 {% terminal title="Triage a query" %}
-qql doctor "QUERY [0.1, 0.2, 0.3] FROM docs LIMIT 1"
-qql doctor "QUERY 'neural search' FROM docs USING dense LIMIT 5"
-qql check --json "QUERY [0.1, 0.2] FROM docs LIMIT 1"
+qql check "QUERY [0.1, 0.2, 0.3] FROM docs LIMIT 1"
+qql check "QUERY 'neural search' FROM docs USING dense LIMIT 5"
+qql check --json query.qql
+qql check - < query.qql
 {% /terminal %}
 
 ---
@@ -258,6 +278,7 @@ Run cluster-wide health diagnostics without requiring a query.
 - Probes configured text embedding endpoints (`EMBED_URL`).
 - Inspects all collections and checks for dimension mismatches against the embedder.
 - `--json`: Emits diagnostic results as machine-readable JSON.
+- Passing a query (`qql doctor "<query>"`) still routes to `qql check` as a hidden compatibility alias; prefer `qql check`.
 
 {% terminal title="Cluster health check" %}
 qql doctor
@@ -292,12 +313,13 @@ QUERY 'quantum' FROM papers LIMIT 10;
 qql> \q
 {% /terminal %}
 
-### `qql dump` & `qql migrate`
+### `qql dump`, `qql restore` & `qql migrate`
 
 Data movement utilities for collections.
 
-- `qql dump <collection> <output.qql>`: Exports collection schema and points into a portable `.qql` script (`--batch-size N`, default 100; `--bulk-threshold-kb N`, default 2000000). See [Dump and restore](/docs/operations/backup-restore/).
-- `qql migrate <collection>`: Copies schema and points directly to another collection or remote cluster.
+- `qql dump <collection> <output.qql|->`: Exports collection schema (typed schema DDL) and points into a portable `.qql` script (`--batch-size N`, default 100; `--bulk-threshold-kb N`, default 2000000; `--where <filter>`; `--shard-key <key>`; `-` streams to stdout; `--json` summary). File output is atomic. See [Dump and restore](/docs/operations/backup-restore/).
+- `qql restore <dump.qql|->`: Streams a dump back into a collection (`--to <collection>`, `--recreate`, `--resume`, `--checkpoint <path>`, `--workers N`, `--max-rps N`, `--json`, `-q`); stops on the first DDL failure, retries transient UPSERT errors, and checkpoints by default to `<file>.restore-checkpoint.json`.
+- `qql migrate <collection>`: Copies schema and points directly to another collection or remote cluster; retries transient transport and HTTP 408/425/429/5xx errors.
 
 {% terminal title="Preview, run, and resume a migration" %}
 qql migrate docs --to docs_copy --dry-run

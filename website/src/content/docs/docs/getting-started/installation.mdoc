@@ -7,11 +7,12 @@ sidebar:
 
 ## Prerequisites
 
-QQL targets Qdrant 1.19.0 or newer. Pin the server version when running it
-in Docker:
+QQL targets Qdrant 1.21 (OpenAPI and protobufs pinned to `v1.21.0`), with a
+minimum server of 1.19.0: 1.19 features work on 1.19+, 1.20 features need 1.20+,
+and 1.21 features need 1.21.0. Pin the server version when running it in Docker:
 
 {% terminal title="Qdrant" %}
-docker run --rm -p 6333:6333 -p 6334:6334 qdrant/qdrant:v1.19.0
+docker run --rm -p 6333:6333 -p 6334:6334 qdrant/qdrant:v1.21.0
 {% /terminal %}
 
 Text embedding (any `USING` step) needs an OpenAI-compatible endpoint. With
@@ -102,7 +103,8 @@ cargo build --release --workspace
 
 The default binary (`qql`) — including the prebuilt archives fetched by the
 installer above — is lightweight (~15MB), containing REST, gRPC, the built-in
-`qql record` proxy, `qql convert`, `qql migrate`, `qql dump`, and REPL.
+`qql record` proxy, `qql convert`, `qql migrate`, `qql dump`, `qql restore`,
+and REPL.
 `edge` (ONNX/FastEmbed models and in-process database) is packaged in the
 `qql-full-*` archive or installed with `--features full`:
 

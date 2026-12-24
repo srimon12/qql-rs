@@ -20,18 +20,21 @@ Two commands do the work:
 
 `qql record` is a transparent proxy. Point an application at its listen
 address instead of Qdrant and change nothing else; every request is forwarded
-to the real server unchanged, and each bodied `/collections/` request is
-appended to a JSONL capture.
+to the real server unchanged, and each successful bodied `/collections/` or
+`/quotas` request is appended to a JSONL capture. Non-2xx upstream responses
+are forwarded unchanged but never recorded; non-JSON bodies are forwarded but
+skipped.
 
 `qql record` is built directly into the `qql` CLI:
 
 {% terminal title="Record once, convert after" %}
-# Qdrant stays where it is (default :6333); the app moves to :6334.
-qql record --listen 127.0.0.1:6334 --target http://127.0.0.1:6333 \
+# Qdrant stays where it is (default :6333); the app moves to :6335.
+qql record --listen 127.0.0.1:6335 --target http://127.0.0.1:6333 \
   --out capture.jsonl --qql-out capture.qql
 
 # Then, with no recorder running:
 qql convert --collection docs capture.jsonl
+qql convert --collection docs capture.jsonl --out docs.qql --check
 {% /terminal %}
 
 With `--qql-out`, each captured request is converted as it arrives, so
@@ -41,7 +44,8 @@ forwarding.
 
 Defaults are chosen so a bare `qql record` works with a local Qdrant: Qdrant
 keeps serving on `127.0.0.1:6333`, and the recorder listens on
-`127.0.0.1:6334` so the application only needs its base URL changed:
+`127.0.0.1:6335` (not Qdrant's gRPC `6334`) so the application only needs its
+base URL changed:
 
 ```bash
 qql record
@@ -101,6 +105,11 @@ echo '{"ids": [1, "7c9e6679-7425-40de-944b-e07fc1f90ae7"]}' | qql convert --coll
 Without `--collection`, a bare body fails with `MissingCollection` rather
 than inventing a collection name.
 
+`--out <path>` writes the converted QQL atomically (temp file + rename)
+instead of printing it. `--check` converts without printing; with `--out`, it
+exits `1` when the existing file differs from the fresh conversion (CI drift
+check) and leaves the file untouched.
+
 ## curl commands, variables, and file bodies
 
 A pasted `curl` command works directly, including `-X`, `-d` / `--data*` /
@@ -151,15 +160,26 @@ the same statements the runtime plans, including every clause QQL supports.
 
 | Request | QQL |
 |---|---|
-| `POST .../points/query`, `.../query/groups` | `QUERY` (including formula, fusion, prefetch, and grouped forms) |
-| `POST .../points/scroll`, `.../points/count`, `.../facet` | `SCROLL`, `COUNT`, `FACET` |
+| `POST .../points/query`, `.../query/groups` | `QUERY` (including formula, fusion, prefetch, `with_prefetch_scores`, and grouped forms) |
+| `POST .../points/query/batch` | query `BATCH { ... }` |
+| Legacy `POST .../points/{search,recommend,discover}` (+ `/batch`, `/groups`) | input-only: equivalent `QUERY`, grouped `QUERY`, or query `BATCH` |
+| `POST .../points/scroll`, `.../points/count`, `.../points/facet` | `SCROLL`, `COUNT`, `FACET` |
 | `POST .../points`, `.../points/delete` | `QUERY POINTS`, `DELETE` |
 | `POST .../points/payload`, `payload/clear`, `payload/delete` | `UPDATE … SET PAYLOAD`, `CLEAR PAYLOAD`, `DELETE PAYLOAD` |
+| Legacy `PUT .../points/payload` (replace) | input-only: one-member `BATCH { UPDATE … SET PAYLOAD … OVERWRITE }` |
 | `PUT .../points/vectors`, `POST .../points/vectors/delete` | `UPDATE … SET VECTOR`, `DELETE VECTOR` |
-| `PUT .../points` | `UPSERT` |
-| `PUT|PATCH|DELETE /collections/{name}` | `CREATE COLLECTION`, `ALTER COLLECTION`, `DROP COLLECTION` |
+| `PUT .../points`, `POST .../points/batch` | `UPSERT`, mutation `BATCH { ... }` |
+| `PUT` / `PATCH` / `DELETE /collections/{name}` | `CREATE COLLECTION`, `ALTER COLLECTION`, `DROP COLLECTION` |
 | `PUT .../index`, `DELETE .../index/{field}` | `CREATE INDEX`, `DROP INDEX` |
 | shard keys, quotas, `SHOW` metadata | `CREATE` / `DROP SHARD KEY`, `SET QUOTA`, `SHOW …` |
+
+Legacy routes are **input-only**: they lower to canonical Query-API statements,
+so emitted QQL never plans back to a legacy endpoint. Bodies are rewritten
+strictly against the Query API schema (unknown fields fail closed). Qdrant
+1.21 fields decode too: `SearchParams.max_sparse_dims` and top-level
+`rescoring_strategy` on collection create/alter, plus top-level
+`with_prefetch_scores` on queries. `with_prefetch_scores` inside `params` or
+on `/query/groups` fails closed with `InvalidField`.
 
 Filter conversion is structural: `must` → `AND`, `should` → `OR`,
 `must_not` → `NOT`, and `match`, `range`, `geo_bounding_box`,
@@ -177,13 +197,13 @@ their typed QQL predicates.
   would have produced from the original QQL.
 - **Typed failures.** Inputs QQL cannot represent fail with a specific
   error and a field path (`UnsupportedEndpoint`, `UndecodableBody`,
-  `InvalidField`, `InvalidJson`) instead of dropping a clause or emitting
-  placeholder text.
+  `InvalidField`, `InvalidJson`, `InvalidLine`, `MissingCollection`) instead
+  of dropping a clause or emitting placeholder text.
 
 {% aside type="note" title="Converted output is normal QQL" %}
 There is no compatibility mode. The output uses the same statements as any
 hand-written QQL, can be verified offline with `qql lint`, executed with
-`qql run`, and triaged with `qql doctor "<statement>"`.
+`qql run`, and triaged with `qql check "<statement>"`.
 {% /aside %}
 
 ## A migration path in practice
@@ -193,7 +213,7 @@ hand-written QQL, can be verified offline with `qql lint`, executed with
 2. **Convert** them (`qql convert --collection <name> capture.jsonl`) and
    review the file; it is plain QQL.
 3. **Lint** the converted script offline (`qql lint capture.qql`).
-4. **Triage** representative statements if needed (`qql doctor "<statement>"`).
+4. **Triage** representative statements if needed (`qql check "<statement>"`).
 5. **Move** data with [Cluster migration](/docs/operations/cluster-migration/)
    when the target is a new cluster, or **replay** the script with
    `qql run capture.qql`.

@@ -22,6 +22,7 @@ UPSERT INTO docs VALUES :rows;
 - Inference dicts: `{text|image: '...', model}` or `{object: {...}, model}`; only string `text`/`image` or object `object` claim that shape.
 - Point-level `WITH PAYLOAD {...}` avoids collisions with `id`/`vector` keys (duplicates fail `QQL-PARSE-DUPLICATE-KEY`). In bound rows use the reserved `"$payload"` key.
 - `VALUES :rows` binds one point dict or a list (pairs with SDK `upsert_many` / `upsertMany`).
+- Non-finite dense/sparse/multi vector elements (and inference options/object values) in `UPSERT` or `UPDATE … SET VECTOR` fail closed at plan: vectors `QQL-PLAN-NON-FINITE-VECTOR`, options/objects `QQL-PLAN-NON-FINITE`.
 
 ## Conditional upsert
 

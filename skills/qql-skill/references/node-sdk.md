@@ -1,6 +1,6 @@
 # Node.js SDK (`nqql`) Quick Reference
 
-Native Node.js bindings (N-API / napi-rs) for QQL. Targets **Qdrant 1.20.3 / QQL 1.9**.
+Native Node.js bindings (N-API / napi-rs) for QQL. Targets **Qdrant 1.21.0 / QQL 1.9**.
 This file covers the Node host surface only. Language rules live in the
 `qql-*.md` references and the website docs linked at the bottom.
 
@@ -65,7 +65,10 @@ const remote = await httpExecutor("./qdrant_data", "http://localhost:11434/v1/em
 `ExecutionReport`: `ok`, `results` (`ExecResponse[]`), `succeeded`, `failed`,
 `telemetry`; accessors `hits(stmt?)`, `points()`, `ids()`, `count()`, `facet()`,
 `groups()`, `collections()`, `collection()`, `shardKeys()`, `quotas()`.
-Negative `stmt` indexes count from the end.
+Negative `stmt` indexes count from the end. `ScoredPoint.prefetch` (also `hit.get("prefetch")`)
+is `null` unless requested; with `PARAMS (with_prefetch_scores = true)` it is an
+array of `{score, prefetch?}` objects or `null` entries matching the request
+prefetch tree.
 
 Point IDs and integers above `2^53 - 1` arrive as `bigint`; bind snowflake IDs
 as `BigInt`. Vectors bind from arrays or `Float32Array` / `Float64Array`.
@@ -88,7 +91,7 @@ for (const r of report.results) {
 On edge, `'fail_query'` fails with `QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR`.
 This is separate from the client option `onError: "stop" | "continue"`.
 
-## Modern snippet (Qdrant 1.20.3)
+## Modern snippet (Qdrant 1.21)
 
 ```js
 const { Client } = require("@veristamp/nqql");
@@ -103,20 +106,22 @@ const hits = await client.executeHits(
   { params: { q: "vector databases" } },
 );
 
-// Hybrid weighted DBSF: one weight per PREFETCH leg, in PREFETCH order
+// Hybrid weighted DBSF with per-prefetch scores (Qdrant 1.21)
 const report = await client.execute(`
   WITH
     dense   AS (QUERY TEXT :q FROM docs USING dense  LIMIT 100),
     lexical AS (QUERY TEXT :q FROM docs USING body AS TEXT LIMIT 100)
   QUERY FUSION DBSF FROM docs PREFETCH (dense, lexical)
-  PARAMS (weights = [0.75, 0.25]) LIMIT 10
+  PARAMS (weights = [0.75, 0.25], with_prefetch_scores = true) LIMIT 10
 `, { params: { q: "vector databases" } });
+const stages = report.hits()[0].prefetch?.map((stage) => (stage ? stage.score : null)) ?? null;
 
-// turbo8 storage + PiPNN graph-build controls
-await client.execute(`
-  CREATE COLLECTION vecs (dense VECTOR(384, COSINE) WITH VECTOR (datatype = 'turbo8'))
-  WITH HNSW (indexing_algorithm = 'auto', indexing_effort = 'medium')
-`);
+// Qdrant 1.21 collection rescoring strategy + sparse search ceiling
+await client.execute("ALTER COLLECTION docs WITH PARAMS (rescoring_strategy = 'by_shard')");
+await client.execute(
+  "QUERY TEXT :q FROM docs USING sparse PARAMS (max_sparse_dims = 64) LIMIT 10",
+  { params: { q: "vector databases" } },
+);
 ```
 
 Use `PARAMS (weights = [...])` for fusion weights. The old AST JSON key

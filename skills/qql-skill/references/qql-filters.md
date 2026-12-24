@@ -28,7 +28,7 @@ WHERE SLICE (4, 1);                                          -- 0 <= index < tot
 | `title MATCH PREFIX 'Comp'` | starts with | keyword, `prefix = true` |
 | `sku MATCH SUBSTRING 'XL-'` | contains, byte-wise, case-sensitive (Qdrant 1.20+) | keyword `prefix = true`, else payload scan |
 
-`MATCH SUBSTRING` runs on REST, gRPC, and edge (`qdrant-edge` 0.9.0). [Docs](https://qql.veristamp.in/docs/language/filters/#match-a-substring).
+`MATCH SUBSTRING` runs on REST, gRPC, and edge (`qdrant-edge` 0.10.0). [Docs](https://qql.veristamp.in/docs/language/filters/#match-a-substring).
 
 ## Geo
 

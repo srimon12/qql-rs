@@ -49,12 +49,27 @@ CREATE COLLECTION tenants (v VECTOR(8, COSINE)) WITH STRICT_MODE (enabled = true
 |---|---|---|
 | `indexing_algorithm` | `'auto'`, `'hnsw'` | PiPNN builder; CREATE/ALTER, global or per vector; edge: `QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM` |
 | `indexing_effort` | `'low'`, `'medium'`, `'high'`, `'xhigh'` | ALTER of one key leaves the other unchanged |
-| `datatype` | `float32`, `float16`, `uint8`, `turbo4`, `turbo8`, `turbo16` | Create-only; Turbo types dense only; edge supports `turbo8`/`turbo16` |
+| `datatype` | `float32`, `float16`, `uint8`, `turbo4`, `turbo8`, `turbo16` | Create-only; Turbo types dense only; sparse Turbo is rejected at plan time (`QQL-PLAN-COLLECTION-CONFIG`); edge supports `turbo4`/`turbo8`/`turbo16` on dense vectors |
 | `bits` (`type = 'turbo'`) | `1`, `1.5`, `2`, `4`, `8` | Anything else fails `QQL-VALIDATION-CONFIG` |
 | `id_tracker_memory` | `'cold'`, `'cached'`, `'pinned'` | In `WITH PARAMS`; CREATE and ALTER |
 | `require_tenant_filter` | `true`, `false` | Server-side enforcement; still inject the tenant filter; edge: `QQL-EDGE-UNSUPPORTED-STRICT-MODE` |
 
 Rejected: `CREATE COLLECTION docs (dense VECTOR(4, COSINE)) WITH VECTOR (memory = 'pinned')` → `QQL-VALIDATION-CONFIG`. [Docs](https://qql.veristamp.in/docs/language/collections-indexes/#qdrant-120-collection-options).
+
+## Qdrant 1.21 collection options
+
+```sql
+CREATE COLLECTION docs (dense VECTOR(4, COSINE))
+WITH PARAMS (rescoring_strategy = 'by_shard');
+
+ALTER COLLECTION docs WITH PARAMS (rescoring_strategy = 'by_segment');
+```
+
+| Option | Values | Notes |
+|---|---|---|
+| `rescoring_strategy` | `'auto'`, `'by_segment'`, `'by_shard'` | Quantized rescoring across segments; `WITH PARAMS` on CREATE/ALTER; REST top-level `rescoring_strategy`; gRPC enum; other values fail `QQL-VALIDATION-CONFIG`; edge rejects create (`QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS`) and alter (`QQL-EDGE-UNSUPPORTED-ALTER-PARAMS`) |
+
+`qql dump` preserves `rescoring_strategy` through the typed schema. [Docs](https://qql.veristamp.in/docs/language/collections-indexes/#qdrant-121-collection-options).
 
 ## Payload indexes
 
@@ -69,6 +84,7 @@ DROP INDEX ON COLLECTION docs FOR sku;
 
 - Types: `keyword`, `integer`, `float`, `geo`, `text`, `bool`, `datetime`, `uuid`.
 - `prefix = true` serves `MATCH PREFIX` and `MATCH SUBSTRING`. `scoring` accepts only `'bm25'`; `tokenizer` = `word|whitespace|prefix|multilingual|code` (else `QQL-PLAN-INDEX-OPTION`). BM25 `k`/`b` are query `PARAMS`.
+- Sparse datatype accepts `float32`, `float16`, `uint8` only; any `turbo4`/`turbo8`/`turbo16` fails closed at plan with `QQL-PLAN-COLLECTION-CONFIG`.
 - `nested = '<array_path>'` (1.20+, any type) indexes array elements separately; query with `NESTED('offers', ...)`. Empty path fails `QQL-VALIDATION-CONFIG`. [Docs](https://qql.veristamp.in/docs/language/collections-indexes/#nested-payload-indexes-qdrant-120).
 
 ## Shard keys, metadata, quotas

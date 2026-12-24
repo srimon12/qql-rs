@@ -42,6 +42,11 @@ UPSERT INTO docs VALUES {id: 1, vector: [0.1, 0.2]} WITH PAYLOAD {id: 'legacy-1'
 ```
 {% /qqlExample %}
 
+Vector literals in `UPSERT` and `UPDATE ... SET VECTOR` (dense, sparse, and
+multivector) must contain only finite numbers. `NaN` or `Infinity` fails
+closed at plan time with `QQL-PLAN-NON-FINITE-VECTOR`; non-finite inference
+options or objects fail with `QQL-PLAN-NON-FINITE`.
+
 A dict with a numeric `text` value stays a named vector.
 
 {% qqlExample title="Per-point inference vectors" %}
@@ -162,7 +167,10 @@ DELETE FROM docs WHERE status = 'expired';
 
 `KEY` merges at that nested path. `OVERWRITE` replaces the full payload and
 runs only inside a `BATCH` block — a lone `OVERWRITE` fails closed with
-`QQL-REST-OVERWRITE-BATCH-ONLY` because `POST /collections/{c}/points/payload` is merge-only:
+`QQL-REST-OVERWRITE-BATCH-ONLY` because `POST /collections/{c}/points/payload` is merge-only.
+`qql convert` accepts the legacy `PUT /collections/{c}/points/payload` replace
+endpoint as input and lowers it to that one-member `BATCH { UPDATE … SET
+PAYLOAD … OVERWRITE }` form:
 
 {% qqlExample title="Full payload replace inside a batch" %}
 ```sql
@@ -195,9 +203,11 @@ COUNT FROM docs WHERE status = 'published' WITH (exact = true);
 
 Use `SCROLL ... AFTER point_id` to continue from a cursor. `ORDER BY` takes
 `ASC` or `DESC` with an optional `START FROM` origin (integer, float,
-datetime string, or placeholder). `WITH PAYLOAD` takes `false`, `INCLUDE
-(...)`, or `EXCLUDE (...)`. Use `COUNT` without
-`exact = true` when an approximate answer is sufficient for a large collection.
+datetime string, or placeholder). `SCROLL LIMIT 0` fails at parse with
+`QQL-PARSE-POSITIVE-INTEGER`; a zero or missing limit on a bound/planned
+statement fails with `QQL-PLAN-SCROLL-LIMIT`. `WITH PAYLOAD` takes `false`,
+`INCLUDE (...)`, or `EXCLUDE (...)`. Use `COUNT` without `exact = true` when an
+approximate answer is sufficient for a large collection.
 
 ## In-database faceting (FACET)
 

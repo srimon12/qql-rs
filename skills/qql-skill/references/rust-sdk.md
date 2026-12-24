@@ -2,7 +2,7 @@
 
 Three crates: `qql-core` (parser, AST, `inject_filter`, params; no I/O),
 `qql-plan` (AST to typed plan / REST route), `qql` (async runtime executor).
-Targets **Qdrant 1.20.3 / QQL 1.9**. Language rules live in the `qql-*.md`
+Targets **Qdrant 1.21.0 / QQL 1.9**. Language rules live in the `qql-*.md`
 references and the website docs linked at the bottom.
 
 ## Install
@@ -63,8 +63,10 @@ Edge: `qql_edge::local_executor(data_dir, on_disk_payload) -> Result<Executor, Q
 `ExecutionReport`: `ok`, `results: Vec<ExecResponse>`, `succeeded`, `failed`,
 `telemetry`; typed accessors `hits()`, `points()`, `ids()`, `count()`, `facet()`,
 `groups()`, `collections()`, `collection()`, `shard_keys()`, `quotas()`.
-`SearchHit` has `id`, `score`, `payload`, `collection`, `vector` (no `text`;
-read `payload["text"]`).
+`SearchHit` has `id`, `score`, `payload`, `collection`, `vector`, and
+`prefetch: Option<Vec<Option<PrefetchResult>>>` (no `text`; read
+`payload["text"]`). `PrefetchResult { score: Option<f64>, prefetch: Option<Vec<Option<PrefetchResult>>> }`
+is `None` unless `PARAMS (with_prefetch_scores = true)` was requested.
 
 ### Batch `on_error` and `batch_error`
 
@@ -88,7 +90,7 @@ for r in &report.results {
 On edge, `'fail_query'` fails with `QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR`.
 This is separate from the client-level `OnError::Stop | Continue`.
 
-## Modern snippet (Qdrant 1.20.3)
+## Modern snippet (Qdrant 1.21)
 
 ```rust
 use qql::executor::{Executor, OnError};
@@ -108,19 +110,25 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         OnError::Stop,
     ).await?;
 
-    // Hybrid weighted DBSF: one weight per PREFETCH leg, in PREFETCH order
+    // Hybrid weighted DBSF with per-prefetch scores (Qdrant 1.21)
     let fused = exec.execute(r#"
         WITH
           dense   AS (QUERY TEXT 'vector databases' FROM docs USING dense  LIMIT 100),
           lexical AS (QUERY TEXT 'vector databases' FROM docs USING body AS TEXT LIMIT 100)
         QUERY FUSION DBSF FROM docs PREFETCH (dense, lexical)
-        PARAMS (weights = [0.75, 0.25]) LIMIT 10
+        PARAMS (weights = [0.75, 0.25], with_prefetch_scores = true) LIMIT 10
     "#, OnError::Stop).await?;
+    let fused_hits = fused.first_hits().unwrap_or_default();
+    let stages = fused_hits.first().and_then(|hit| hit.prefetch.as_ref());
 
-    // turbo8 storage + PiPNN graph-build controls
+    // turbo8 storage + PiPNN graph-build controls; 1.21 rescoring strategy
     exec.execute(
         "CREATE COLLECTION vecs (dense VECTOR(384, COSINE) WITH VECTOR (datatype = 'turbo8')) \\
          WITH HNSW (indexing_algorithm = 'auto', indexing_effort = 'medium')",
+        OnError::Stop,
+    ).await?;
+    exec.execute(
+        "ALTER COLLECTION vecs WITH PARAMS (rescoring_strategy = 'by_shard')",
         OnError::Stop,
     ).await?;
     println!("{} {}", hits.ok, fused.succeeded);

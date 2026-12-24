@@ -7,7 +7,8 @@ that turn backend envelopes into it.
 
 - `response` — the closed `ExecData` family (`Hits`, `Groups`, `Count`,
   `Facet`, `Mutation`, `Collections`, `Collection`, `ShardKeys`, `Quotas`),
-  scores, and the `ExecResponse` / `ExecutionReport` envelopes.
+  scores, recursive `PrefetchResult` trees (optional on `SearchHit.prefetch`),
+  and the `ExecResponse` / `ExecutionReport` envelopes.
 - `rest` — strict per-operation OpenAPI response parsing. A missing or
   mistyped field fails with `QQL-BACKEND-ENVELOPE`; there is no fallback and
   no raw-JSON passthrough.
