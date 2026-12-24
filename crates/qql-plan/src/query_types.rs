@@ -210,6 +210,10 @@ pub struct SearchParamsRequest {
     /// Per-query IDF corpus for sparse vectors (OpenAPI `IdfParams`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idf: Option<IdfSearchParams>,
+    /// Approximate sparse search: keep only the top-N query dimensions by
+    /// largest absolute weight (OpenAPI `SearchParams.max_sparse_dims`, Qdrant 1.21).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_sparse_dims: Option<u64>,
 }
 
 /// Quantized-search overrides applied to a single query.

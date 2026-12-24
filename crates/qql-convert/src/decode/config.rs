@@ -355,6 +355,7 @@ pub(crate) fn create_params(
         shard_number: json::opt_u64(obj, "shard_number", path)?,
         sharding_method: sharding_method(obj, path)?,
         shard_keys: None,
+        rescoring_strategy: rescoring_strategy(obj, path)?,
     })
 }
 
@@ -392,6 +393,7 @@ pub(crate) fn update_params(
         shard_number: None,
         sharding_method: None,
         shard_keys: None,
+        rescoring_strategy: None,
     })
 }
 
@@ -438,6 +440,23 @@ fn sharding_method(obj: &json::Obj, path: &str) -> Result<Option<String>, Conver
         Some(raw) => Err(invalid(
             child(path, "sharding_method"),
             format!("unknown sharding method '{raw}'"),
+        )),
+    }
+}
+
+/// Decode `rescoring_strategy` (`auto` / `by_segment` / `by_shard`, Qdrant 1.21).
+pub(crate) fn rescoring_strategy(
+    obj: &json::Obj,
+    path: &str,
+) -> Result<Option<String>, ConvertError> {
+    match json::opt_string(obj, "rescoring_strategy", path)? {
+        None => Ok(None),
+        Some(raw) if raw.eq_ignore_ascii_case("auto") => Ok(Some("auto".to_string())),
+        Some(raw) if raw.eq_ignore_ascii_case("by_segment") => Ok(Some("by_segment".to_string())),
+        Some(raw) if raw.eq_ignore_ascii_case("by_shard") => Ok(Some("by_shard".to_string())),
+        Some(raw) => Err(invalid(
+            child(path, "rescoring_strategy"),
+            format!("unknown rescoring strategy '{raw}'"),
         )),
     }
 }

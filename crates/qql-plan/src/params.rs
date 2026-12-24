@@ -50,6 +50,20 @@ pub fn lower_search_params(
             None,
         ));
     }
+    if params.max_sparse_dims == Some(0) {
+        return Err(QqlError::validation(
+            "QQL-PLAN-PARAMS",
+            "max_sparse_dims must be at least 1",
+            None,
+        ));
+    }
+    if params.max_sparse_dims.is_some() && params.exact == Some(true) {
+        return Err(QqlError::validation(
+            "QQL-PLAN-PARAMS",
+            "max_sparse_dims cannot be used together with exact = true",
+            None,
+        ));
+    }
     let idf = match params.idf.as_ref() {
         None => None,
         Some(idf) => Some(match &idf.corpus {
@@ -84,6 +98,7 @@ pub fn lower_search_params(
             }
         }),
         idf,
+        max_sparse_dims: params.max_sparse_dims,
     };
     if has
         || r.hnsw_ef.is_some()
@@ -91,6 +106,7 @@ pub fn lower_search_params(
         || r.acorn.is_some()
         || r.indexed_only.is_some()
         || r.idf.is_some()
+        || r.max_sparse_dims.is_some()
     {
         Ok(Some(r))
     } else {

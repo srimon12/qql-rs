@@ -109,6 +109,15 @@ pub(crate) async fn execute_create_collection(
             qql_plan::ShardingMethod::Custom => qdrant::ShardingMethod::Custom as i32,
             qql_plan::ShardingMethod::Auto => qdrant::ShardingMethod::Auto as i32,
         }),
+        rescoring_strategy: request.rescoring_strategy.map(|strategy| match strategy {
+            qql_plan::RescoringStrategy::Auto => qdrant::RescoringStrategy::RescoringAuto as i32,
+            qql_plan::RescoringStrategy::BySegment => {
+                qdrant::RescoringStrategy::RescoringBySegment as i32
+            }
+            qql_plan::RescoringStrategy::ByShard => {
+                qdrant::RescoringStrategy::RescoringByShard as i32
+            }
+        }),
         wal_config: request
             .wal_config
             .as_ref()
@@ -192,6 +201,15 @@ pub(crate) async fn execute_update_collection(
             .as_ref()
             .map(|s| super::ddl::strict_mode_config_from_plan(s))
             .transpose()?,
+        rescoring_strategy: request.rescoring_strategy.map(|strategy| match strategy {
+            qql_plan::RescoringStrategy::Auto => qdrant::RescoringStrategy::RescoringAuto as i32,
+            qql_plan::RescoringStrategy::BySegment => {
+                qdrant::RescoringStrategy::RescoringBySegment as i32
+            }
+            qql_plan::RescoringStrategy::ByShard => {
+                qdrant::RescoringStrategy::RescoringByShard as i32
+            }
+        }),
         metadata: request
             .metadata
             .as_ref()

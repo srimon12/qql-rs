@@ -17,7 +17,9 @@ use super::diff::{
     lower_quantization_update_diff, lower_sparse_index_params, lower_sparse_modifier,
     lower_storage_diff,
 };
-use super::options::{lower_collection_params, lower_metadata_map, lower_sharding_method};
+use super::options::{
+    lower_collection_params, lower_metadata_map, lower_rescoring_strategy, lower_sharding_method,
+};
 use super::options::{lower_strict_mode_config, lower_wal_config};
 use super::runtime::{lower_hnsw_config, lower_optimizers_config, lower_quantization_config};
 
@@ -38,6 +40,7 @@ pub fn lower_create_collection(
         shard_number: None,
         sharding_method: None,
         shard_keys: None,
+        rescoring_strategy: None,
     };
 
     let mut vectors = BTreeMap::new();
@@ -64,7 +67,11 @@ pub fn lower_create_collection(
         sparse.insert(
             sv.name.clone(),
             SparseVectorParams {
-                index: sv.index.as_deref().map(lower_sparse_index_params),
+                index: sv
+                    .index
+                    .as_deref()
+                    .map(lower_sparse_index_params)
+                    .transpose()?,
                 modifier: sv
                     .modifier
                     .as_deref()
@@ -106,6 +113,7 @@ pub fn lower_alter_collection(
         metadata: None,
         vectors: None,
         sparse_vectors: None,
+        rescoring_strategy: None,
     };
     if let Some(ref config) = stmt.config {
         fill_update_collection_config(&mut req, config)?;
@@ -132,6 +140,11 @@ fn fill_collection_config(
                 .map(crate::semantic::PlanShardKey::from)
                 .collect()
         });
+        req.rescoring_strategy = p
+            .rescoring_strategy
+            .as_deref()
+            .map(lower_rescoring_strategy)
+            .transpose()?;
     }
     if let Some(ref q) = config.quantization {
         req.quantization_config = Some(lower_quantization_config(q));
@@ -171,6 +184,11 @@ fn fill_update_collection_config(
             ));
         }
         req.params = Some(lower_collection_params(p));
+        req.rescoring_strategy = p
+            .rescoring_strategy
+            .as_deref()
+            .map(lower_rescoring_strategy)
+            .transpose()?;
     }
     req.quantization_config = lower_quantization_diff(config);
     if let Some(ref strict) = config.strict_mode {
@@ -206,7 +224,11 @@ fn fill_update_collection_config(
     }
     for diff in &config.sparse_vector_diffs {
         let params = SparseVectorParamsDiff {
-            index: diff.index.as_deref().map(lower_sparse_index_params),
+            index: diff
+                .index
+                .as_deref()
+                .map(lower_sparse_index_params)
+                .transpose()?,
             modifier: diff.modifier.as_deref().map(lower_sparse_modifier),
         };
         insert_sparse_vector_diff(&mut req.sparse_vectors, diff.name.clone(), params)?;

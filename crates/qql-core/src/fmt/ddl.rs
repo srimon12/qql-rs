@@ -436,6 +436,12 @@ pub(crate) fn render_params_block(params: &CollectionParamsConfig) -> Option<Str
             escape_string(&value.to_ascii_lowercase())
         ));
     }
+    if let Some(value) = &params.rescoring_strategy {
+        options.push(format!(
+            "rescoring_strategy = '{}'",
+            escape_string(&value.to_ascii_lowercase())
+        ));
+    }
     if let Some(values) = &params.shard_keys {
         options.push(format!(
             "shard_keys = [{}]",

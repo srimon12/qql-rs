@@ -135,6 +135,15 @@ pub(crate) fn schema_from_grpc_collection(info: &qdrant::CollectionInfo) -> Coll
                 write_consistency_factor: params.write_consistency_factor.map(u64::from),
                 read_fan_out_factor: params.read_fan_out_factor.map(u64::from),
                 read_fan_out_delay_ms: params.read_fan_out_delay_ms,
+                rescoring_strategy: config
+                    .rescoring_strategy
+                    .and_then(|value| qdrant::RescoringStrategy::try_from(value).ok())
+                    .map(|strategy| match strategy {
+                        qdrant::RescoringStrategy::RescoringAuto => "auto",
+                        qdrant::RescoringStrategy::RescoringBySegment => "by_segment",
+                        qdrant::RescoringStrategy::RescoringByShard => "by_shard",
+                    })
+                    .map(str::to_string),
             };
         }
         if let Some(hnsw) = &config.hnsw_config {
@@ -739,6 +748,7 @@ mod tests {
                 "quantization_config": {
                     "turbo": {"bits": "bits1_5", "always_ram": true, "memory": "cached"}
                 },
+                "rescoring_strategy": "by_shard",
             },
             "payload_schema": {
                 "tenant_id": {"data_type": "keyword", "params": {"is_tenant": true}},
@@ -821,6 +831,7 @@ mod tests {
                     ..Default::default()
                 }),
                 quantization_config: Some(quantization),
+                rescoring_strategy: Some(qdrant::RescoringStrategy::RescoringByShard as i32),
                 ..Default::default()
             }),
             payload_schema: HashMap::from([(
@@ -864,6 +875,7 @@ mod tests {
         assert_eq!(from_rest["optimizers"]["memmap_threshold"], 100000);
         assert_eq!(from_rest["optimizers"]["prevent_unoptimized"], true);
         assert_eq!(from_rest["quantization"]["turbo"]["memory"], "cached",);
+        assert_eq!(from_rest["params"]["rescoring_strategy"], "by_shard");
     }
 
     /// Qdrant 1.20.3 collection fields (params, WAL, strict mode, metadata,

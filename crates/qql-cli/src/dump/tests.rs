@@ -665,7 +665,8 @@ fn rest_1_20_3_fixture() -> serde_json::Value {
                 "require_tenant_filter": true,
                 "unindexed_filtering_retrieve": false
             },
-            "metadata": {"owner": "search-team", "tier": 2}
+            "metadata": {"owner": "search-team", "tier": 2},
+            "rescoring_strategy": "by_shard"
         },
         "payload_schema": {
             "body_text": {
@@ -757,6 +758,7 @@ fn rest_1_20_3_collection_round_trips_through_ast() {
         "read_fan_out_factor = 2",
         "read_fan_out_delay_ms = 50",
         "replication_factor = 2",
+        "rescoring_strategy = 'by_shard'",
         // WAL, strict mode, metadata
         "wal_capacity_mb = 32",
         "wal_retain_closed = 1",

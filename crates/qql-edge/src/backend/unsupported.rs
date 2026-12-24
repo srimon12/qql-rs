@@ -156,7 +156,7 @@ impl EdgeUnsupported {
                 "qdrant-edge has no sparse vector config setter after create"
             }
             Self::CollectionParams => {
-                "qdrant-edge persists only on_disk_payload; replication, write-consistency, fan-out, and payload-memory params have no offline equivalent"
+                "qdrant-edge persists only on_disk_payload; replication, write-consistency, fan-out, payload-memory, and rescoring-strategy params have no offline equivalent"
             }
             Self::OptimizerKey => {
                 "qdrant-edge has no memmap threshold, no timer flush, and runs optimizations manually"

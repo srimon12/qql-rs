@@ -31,6 +31,9 @@ pub(crate) fn build_edge_config(
         req.shard_keys.as_deref(),
     )?;
     reject_collection_params(req.params.as_ref())?;
+    if req.rescoring_strategy.is_some() {
+        return Err(EdgeUnsupported::CollectionParams.error());
+    }
     if req.wal_config.is_some() {
         return Err(EdgeUnsupported::Wal.error());
     }

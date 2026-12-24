@@ -533,6 +533,18 @@ pub enum ShardingMethod {
     Custom,
 }
 
+/// How quantized rescoring splits work across segments of a shard (Qdrant 1.21).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RescoringStrategy {
+    /// Recommended strategy for the Qdrant version (default).
+    Auto,
+    /// Each segment rescores `oversampling` times its own result count.
+    BySegment,
+    /// Oversampling applies to the shard after merging segment candidates.
+    ByShard,
+}
+
 /// Plan IR for `CREATE COLLECTION`; projected to the OpenAPI body at the edge.
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct CreateCollectionRequest {
@@ -576,6 +588,9 @@ pub struct CreateCollectionRequest {
     /// Custom shard keys created via `/shards` after collection create.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub shard_keys: Option<Vec<crate::semantic::PlanShardKey>>,
+    /// Quantized rescoring strategy across segments (`rescoring_strategy`, Qdrant 1.21).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rescoring_strategy: Option<RescoringStrategy>,
 }
 
 /// Plan IR for `ALTER COLLECTION`; serializes as the OpenAPI PATCH body.
@@ -610,6 +625,9 @@ pub struct UpdateCollectionRequest {
     /// Per-sparse-vector diffs (`sparse_vectors` on the PATCH body).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sparse_vectors: Option<BTreeMap<String, SparseVectorParamsDiff>>,
+    /// Updated quantized rescoring strategy (`rescoring_strategy`, Qdrant 1.21).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rescoring_strategy: Option<RescoringStrategy>,
 }
 
 /// Plan IR for creating a custom shard key on a collection.

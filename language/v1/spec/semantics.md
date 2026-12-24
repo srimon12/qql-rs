@@ -211,6 +211,7 @@ Body search parameters (OpenAPI `SearchParams`):
 | Key | Type/rule |
 |---|---|
 | `hnsw_ef` | positive integer |
+| `max_sparse_dims` | positive integer; cannot be combined with `exact = true` |
 | `exact`, `acorn`, `indexed_only` | boolean |
 | `rrf_k` | positive integer |
 | `weights` | non-empty list of finite, non-negative numbers (`FUSION RRF` and `FUSION DBSF`); `rrf_weights` is the backward-compatible RRF alias and setting both fails `QQL-VALIDATION-SEARCH-PARAM` |
@@ -362,7 +363,7 @@ Collection config keys are case-insensitive and unique:
 | `HNSW` | `m`, `ef_construct`, `full_scan_threshold`, `max_indexing_threads`, `on_disk`, `payload_m`, `inline_storage`, `memory`, `indexing_algorithm` (`auto` \| `hnsw`), `indexing_effort` (`low` \| `medium` \| `high` \| `xhigh`) |
 | `VECTOR` | `on_disk`, `memory`, `datatype` |
 | `OPTIMIZERS` | `deleted_threshold`, `vacuum_min_vector_number`, `default_segment_number`, `max_segment_size`, `memmap_threshold`, `indexing_threshold`, `flush_interval_sec`, `max_optimization_threads`, `prevent_unoptimized` |
-| `PARAMS` | `replication_factor`, `write_consistency_factor`, `read_fan_out_factor`, `read_fan_out_delay_ms`, `on_disk_payload`, `payload_memory`, `id_tracker_memory` (`cold` \| `cached` \| `pinned`), `shard_number`, `sharding_method`, `shard_keys` |
+| `PARAMS` | `replication_factor`, `write_consistency_factor`, `read_fan_out_factor`, `read_fan_out_delay_ms`, `on_disk_payload`, `payload_memory`, `id_tracker_memory` (`cold` \| `cached` \| `pinned`), `shard_number`, `sharding_method`, `shard_keys`, `rescoring_strategy` (`auto` \| `by_segment` \| `by_shard`) |
 | `QUANTIZATION` | `type`, `disabled`, `always_ram`, `quantile`, `bits`, `compression`, `encoding`, `query_encoding`, `memory` |
 | sparse `INDEX`/`SPARSE` | `modifier`, `full_scan_threshold`, `on_disk`, `datatype`, `memory` |
 | `MULTIVECTOR` | `comparator` (`max_sim`) |
