@@ -1,0 +1,97 @@
+---
+import CopyButton from "@qql/ui/CopyButton.astro";
+
+interface Props {
+	heading: string;
+	sub: string;
+	workflows: readonly {
+		label: string;
+		title: string;
+		cmd: string;
+		detail: string;
+		href: string;
+	}[];
+	comparisonHeading: string;
+	comparisonNote: string;
+	comparisonRows: readonly {
+		job: string;
+		snapshot: string;
+		dump: string;
+		migrate: string;
+	}[];
+}
+
+const {
+	heading,
+	sub,
+	workflows,
+	comparisonHeading,
+	comparisonNote,
+	comparisonRows,
+} = Astro.props;
+---
+
+<section class="border-t border-[var(--sl-color-gray-5)] py-[clamp(3rem,6vw,4.5rem)]" aria-labelledby="ops-heading">
+  <div class="shell">
+    <header class="max-w-[44rem] reveal">
+      <h2 id="ops-heading" class="h-section m-0">{heading}</h2>
+      <p class="m-0 mt-4 text-[1.0625rem] leading-[1.6] text-[var(--sl-color-gray-2)]">{sub}</p>
+    </header>
+
+    <div class="mt-10 grid gap-5 lg:grid-cols-3">
+      {
+        workflows.map((item) => (
+          <article class="code-card flex flex-col justify-between" data-copy-managed>
+            <header class="code-card__head">
+              <span class="code-card__tick" aria-hidden="true"></span>
+              <span class="mono-label">{item.label}</span>
+              <CopyButton
+                text={item.cmd}
+                variant="icon"
+                title={`Copy ${item.title} command`}
+                ariaLabel={`Copy ${item.title} command`}
+              />
+            </header>
+            <div class="flex flex-1 flex-col gap-3 p-5">
+              <h3 class="m-0 text-[1.05rem] font-semibold tracking-[-0.01em] text-[var(--sl-color-white)]">{item.title}</h3>
+              <pre class="m-0 overflow-x-auto rounded-[6px] border border-[var(--sl-color-gray-5)] bg-[var(--sl-color-bg)] p-3 font-mono text-[0.75rem] leading-relaxed text-[var(--sl-color-gray-2)]"><code>{item.cmd}</code></pre>
+              <p class="m-0 text-sm leading-relaxed text-[var(--sl-color-gray-2)]">{item.detail}</p>
+            </div>
+            <div class="code-card__foot">
+              <a class="link font-mono text-[0.6875rem]" href={item.href}>Guide →</a>
+            </div>
+          </article>
+        ))
+      }
+    </div>
+
+    <div class="mt-10 reveal">
+      <h3 class="mono-label m-0 mb-3">{comparisonHeading}</h3>
+      <div class="overflow-x-auto rounded-[10px] border border-[var(--sl-color-gray-5)]">
+        <table class="w-full border-collapse text-left text-sm">
+          <thead>
+            <tr class="border-b border-[var(--sl-color-gray-5)] bg-[var(--sl-color-gray-6)]">
+              <th class="px-4 py-3 font-mono text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-[var(--sl-color-gray-2)]">Job</th>
+              <th class="px-4 py-3 font-mono text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-[var(--sl-color-gray-2)]">Snapshot</th>
+              <th class="px-4 py-3 font-mono text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-[var(--sl-color-gray-2)]">qql dump</th>
+              <th class="px-4 py-3 font-mono text-[0.6875rem] font-semibold uppercase tracking-[0.08em] text-[var(--sl-color-accent-high)]">qql migrate</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-[var(--sl-color-gray-5)] bg-[var(--sl-color-bg)]">
+            {
+              comparisonRows.map((row) => (
+                <tr>
+                  <td class="px-4 py-3 font-medium text-[var(--sl-color-white)]">{row.job}</td>
+                  <td class="px-4 py-3 text-[var(--sl-color-gray-2)]">{row.snapshot}</td>
+                  <td class="px-4 py-3 text-[var(--sl-color-gray-2)]">{row.dump}</td>
+                  <td class="px-4 py-3 text-[var(--sl-color-gray-1)]">{row.migrate}</td>
+                </tr>
+              ))
+            }
+          </tbody>
+        </table>
+      </div>
+      <p class="m-0 mt-3 text-xs leading-relaxed text-[var(--sl-color-gray-3)]">{comparisonNote}</p>
+    </div>
+  </div>
+</section>
