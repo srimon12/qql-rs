@@ -462,6 +462,20 @@ mod tests {
     }
 
     #[test]
+    fn max_sparse_dims_serializes_and_rejects_exact() {
+        let json = parse_route(
+            "QUERY TEXT 'hello' MODEL 'e5' FROM docs USING bm25 PARAMS (max_sparse_dims = 64) LIMIT 5;",
+        );
+        assert_eq!(json["params"]["max_sparse_dims"], 64);
+
+        let err = qql_core::parser::Parser::parse(
+            "QUERY TEXT 'hello' MODEL 'e5' FROM docs USING bm25 PARAMS (max_sparse_dims = 64, exact = true) LIMIT 5;",
+        )
+        .unwrap_err();
+        assert!(err.message.contains("max_sparse_dims"), "{err}");
+    }
+
+    #[test]
     fn idf_serializes_global_and_corpus() {
         let global =
             parse_route("QUERY TEXT 'hello' MODEL 'e5' FROM docs PARAMS (idf = 'global') LIMIT 5;");

@@ -21,6 +21,7 @@ impl<'a> AstLowerer<'a> {
             ));
         }
         let mut max_selectivity_span = None;
+        let mut max_sparse_dims_span = None;
         loop {
             let key_token = self.parse_object_key()?;
             let key = key_token.text.to_string();
@@ -52,6 +53,10 @@ impl<'a> AstLowerer<'a> {
                         }
                         "indexed_only" => {
                             params.indexed_only = Some(boolean(value, &key, key_span)?)
+                        }
+                        "max_sparse_dims" => {
+                            params.max_sparse_dims = Some(positive_integer(value, &key, key_span)?);
+                            max_sparse_dims_span = Some(key_span);
                         }
                         "rrf_k" => params.rrf_k = Some(positive_integer(value, &key, key_span)?),
                         "bm25_k" => params.bm25_k = Some(bm25_k(value, &key, key_span)?),
@@ -105,6 +110,13 @@ impl<'a> AstLowerer<'a> {
                 "QQL-VALIDATION-ACORN-SELECTIVITY",
                 "max_selectivity requires PARAMS (acorn = true, …)",
                 max_selectivity_span,
+            ));
+        }
+        if params.max_sparse_dims.is_some() && params.exact == Some(true) {
+            return Err(QqlError::validation(
+                "QQL-VALIDATION-SEARCH-PARAM",
+                "max_sparse_dims cannot be used together with exact = true",
+                max_sparse_dims_span,
             ));
         }
         Ok(params)

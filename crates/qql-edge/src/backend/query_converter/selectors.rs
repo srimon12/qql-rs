@@ -18,6 +18,11 @@ use super::{edge_error, limit_error};
 pub(crate) fn convert_search_params(
     params: &SearchParamsRequest,
 ) -> Result<SearchParams, QqlError> {
+    if params.max_sparse_dims.is_some() {
+        return Err(edge_error(
+            "PARAMS max_sparse_dims is not supported by qdrant-edge 0.9",
+        ));
+    }
     let idf = params
         .idf
         .as_ref()

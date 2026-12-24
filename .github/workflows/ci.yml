@@ -315,6 +315,9 @@ jobs:
         with:
           shared-key: pyqql-stable
           cache-on-failure: true
+          # Keep ort-sys's downloaded static library with the target cache
+          # (same requirement as the rust job).
+          cache-directories: ~/.cache/ort.pyke.io
       # fastembed downloads Xenova/bge-small-en-v1.5 from HuggingFace on
       # first use; anonymous HF downloads from Actions runners are
       # rate-limited intermittently (PR #73). Cached per-job (separate key:
@@ -388,6 +391,9 @@ jobs:
         with:
           shared-key: nqql-${{ matrix.package }}-stable
           cache-on-failure: true
+          # Keep ort-sys's downloaded static library with the target cache
+          # (same requirement as the rust job).
+          cache-directories: ~/.cache/ort.pyke.io
       # fastembed downloads Xenova/bge-small-en-v1.5 from HuggingFace on first
       # use; anonymous HF downloads from Actions runners are rate-limited
       # intermittently (PR #73). Cache the pinned cache root so the download

@@ -27,7 +27,6 @@ rust-version = "1.100.1"
 authors = ["Srimon Danguria <srimon12mckv@gmail.com>"]
 license = "MIT"
 repository = "https://github.com/srimon12/qql-rs"
-homepage = "https://github.com/srimon12/qql-rs"
 
 [workspace.lints.rust]
 # Public API is the product for the seven published crates; undocumented public

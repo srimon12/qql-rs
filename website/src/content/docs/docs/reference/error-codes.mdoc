@@ -138,7 +138,7 @@ The same structured fields are projected differently by each host binding.
 | `QQL-VALIDATION-RECOMMEND-STRATEGY` | Unknown `RECOMMEND STRATEGY` |
 | `QQL-VALIDATION-RERANK-USING` | `RERANK` requires `USING <vector>` |
 | `QQL-VALIDATION-SCORE` | A score threshold must be finite |
-| `QQL-VALIDATION-SEARCH-PARAM` | Unknown search parameter, or an out-of-range / non-numeric `bm25_k` (`>= 0`) or `bm25_b` (`0..=1`), or `bm25_k` / `bm25_b` outside a native `AS TEXT` query |
+| `QQL-VALIDATION-SEARCH-PARAM` | Unknown search parameter, out-of-range / non-numeric `bm25_k` (`>= 0`) or `bm25_b` (`0..=1`), `bm25_k` / `bm25_b` outside a native `AS TEXT` query, or `max_sparse_dims` combined with `exact = true` |
 | `QQL-VALIDATION-SHARD-UNSUPPORTED` | A host binding tried to set `shardKey` on a statement type that cannot carry shard routing (e.g. DDL) |
 | `QQL-VALIDATION-SLICE` | `SLICE (total, index)` with `total < 1` or `index >= total` |
 | `QQL-VALIDATION-IDF` | `PARAMS (idf = …)` is not `'global'` or `WHERE <filter>` |
@@ -181,6 +181,7 @@ The same structured fields are projected differently by each host binding.
 | `QQL-PLAN-DELETE-VECTOR` | `DELETE VECTOR` vector list is empty or contains duplicates (`DeleteVectors` requires minItems 1, uniqueItems) |
 | `QQL-PLAN-FUSION-PREFETCH` | `FUSION` requires at least one prefetch |
 | `QQL-PLAN-FORMULA-DECAY` | Formula references an unknown decay function; expected `EXP_DECAY`, `LIN_DECAY`, or `GAUSS_DECAY` |
+| `QQL-PLAN-GEO-COORDS` | `geo_distance` origin coordinates are non-finite or out of range (`lat` in `[-90, 90]`, `lon` in `[-180, 180]`) |
 | `QQL-PLAN-GROUP` | A groups query was lowered without a `GROUP BY` (internal misuse) |
 | `QQL-PLAN-IDF` | `PARAMS (idf = WHERE …)` lowered to an empty Qdrant filter |
 | `QQL-PLAN-INDEX-OPTION` | Invalid or unsupported `CREATE INDEX` option value |
@@ -189,7 +190,8 @@ The same structured fields are projected differently by each host binding.
 | `QQL-PLAN-MIN-SHOULD` | `MIN SHOULD` requires `min_count >= 1` (OpenAPI `MinShould` minimum) |
 | `QQL-PLAN-MMR` | `MMR DIVERSITY` outside `[0, 1]` or `CANDIDATES` outside `1..=16384` |
 | `QQL-PLAN-NON-FINITE` | A dynamic value contains NaN/infinity, which JSON cannot represent (it would silently become `null`) |
-| `QQL-PLAN-PARAMS` | A hand-built `PARAMS` combination the parser rejects (`max_selectivity` without `acorn`) |
+| `QQL-PLAN-NON-FINITE-VECTOR` | An `UPSERT` or `UPDATE ... SET VECTOR` literal contains a non-finite (`NaN` or `Infinity`) vector element |
+| `QQL-PLAN-PARAMS` | A hand-built `PARAMS` combination the parser rejects (`max_selectivity` without `acorn`; `max_sparse_dims` below 1 or combined with `exact = true`) |
 | `QQL-PLAN-POINT-ID` | A string point ID is not a UUID; point IDs must be unsigned integers or UUIDs |
 | `QQL-PLAN-PREFETCH-CTE` | `PREFETCH` references an unknown CTE |
 | `QQL-PLAN-PREFETCH-GROUP` | `GROUP BY` is not supported inside a `PREFETCH` source |
@@ -617,6 +619,7 @@ QQL-PLAN-CROSS-RERANK-QUERY
 QQL-PLAN-DELETE-VECTOR
 QQL-PLAN-FORMULA-DECAY
 QQL-PLAN-FUSION-PREFETCH
+QQL-PLAN-GEO-COORDS
 QQL-PLAN-GROUP
 QQL-PLAN-IDF
 QQL-PLAN-INDEX-OPTION
@@ -625,6 +628,7 @@ QQL-PLAN-MATCH-TYPE
 QQL-PLAN-MIN-SHOULD
 QQL-PLAN-MMR
 QQL-PLAN-NON-FINITE
+QQL-PLAN-NON-FINITE-VECTOR
 QQL-PLAN-PARAMS
 QQL-PLAN-POINT-ID
 QQL-PLAN-PREFETCH-CTE

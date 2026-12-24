@@ -392,6 +392,9 @@ pub(crate) fn render_search_params(params: &SearchParams) -> String {
     if let Some(value) = params.indexed_only {
         parts.push(format!("indexed_only = {}", value));
     }
+    if let Some(value) = params.max_sparse_dims {
+        parts.push(format!("max_sparse_dims = {}", value));
+    }
     if let Some(value) = params.rrf_k {
         parts.push(format!("rrf_k = {}", value));
     }

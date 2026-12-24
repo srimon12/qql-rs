@@ -6,7 +6,6 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Embedded QQL executor backed by qdrant-edge and optional local FastEmbed inference"
 documentation = "https://docs.rs/qql-edge"
 readme = "README.md"

@@ -39,6 +39,66 @@ pub fn lower_upsert_request(stmt: &UpsertStmt) -> Result<UpsertRequest, QqlError
     })
 }
 
+fn validate_finite_vector_value(value: &PlanVectorValue) -> Result<(), QqlError> {
+    match value {
+        PlanVectorValue::Dense(values) => {
+            if values.iter().any(|v| !v.is_finite()) {
+                return Err(QqlError::validation(
+                    "QQL-PLAN-NON-FINITE-VECTOR",
+                    "vector values must be finite numbers (NaN and Infinity are not allowed)",
+                    None,
+                ));
+            }
+        }
+        PlanVectorValue::Sparse { values, .. } => {
+            if values.iter().any(|v| !v.is_finite()) {
+                return Err(QqlError::validation(
+                    "QQL-PLAN-NON-FINITE-VECTOR",
+                    "sparse vector values must be finite numbers (NaN and Infinity are not allowed)",
+                    None,
+                ));
+            }
+        }
+        PlanVectorValue::MultiDense(rows) => {
+            if rows.iter().any(|row| row.iter().any(|v| !v.is_finite())) {
+                return Err(QqlError::validation(
+                    "QQL-PLAN-NON-FINITE-VECTOR",
+                    "multi-vector values must be finite numbers (NaN and Infinity are not allowed)",
+                    None,
+                ));
+            }
+        }
+        PlanVectorValue::Document { options, .. } | PlanVectorValue::Image { options, .. } => {
+            if let Some(options) = options {
+                crate::value_serde::validate_finite_pairs(options)?;
+            }
+        }
+        PlanVectorValue::Object {
+            object, options, ..
+        } => {
+            crate::value_serde::validate_finite_value(object)?;
+            if let Some(options) = options {
+                crate::value_serde::validate_finite_pairs(options)?;
+            }
+        }
+        PlanVectorValue::Param(_) | PlanVectorValue::PositionalParam(_) => {}
+    }
+    Ok(())
+}
+
+fn validate_finite_point_vectors(vectors: &PlanPointVectors) -> Result<(), QqlError> {
+    match vectors {
+        PlanPointVectors::Unnamed(v) => validate_finite_vector_value(v),
+        PlanPointVectors::Named(entries) => {
+            for (_, v) in entries {
+                validate_finite_vector_value(v)?;
+            }
+            Ok(())
+        }
+        PlanPointVectors::Param(_) | PlanPointVectors::PositionalParam(_) => Ok(()),
+    }
+}
+
 fn lower_upsert_point(point: &UpsertPoint) -> Result<UpsertPointRequest, QqlError> {
     let mut req = UpsertPointRequest {
         id: PlanPointId::from(&point.id),
@@ -46,7 +106,9 @@ fn lower_upsert_point(point: &UpsertPoint) -> Result<UpsertPointRequest, QqlErro
         payload: None,
     };
     if let Some(ref vectors) = point.vectors {
-        req.vector = Some(PlanPointVectors::from(vectors));
+        let lowered = PlanPointVectors::from(vectors);
+        validate_finite_point_vectors(&lowered)?;
+        req.vector = Some(lowered);
     }
     if !point.payload.is_empty() {
         crate::value_serde::validate_finite_pairs(&point.payload)?;
@@ -80,18 +142,25 @@ pub fn lower_delete_request(stmt: &DeleteStmt) -> Result<DeleteRequest, QqlError
 ///
 /// One QQL statement maps to one wire request with `points` filled from the
 /// AST list — compact `WHERE id =` and `VALUES` both land here.
-pub fn lower_update_vector_request(stmt: &UpdateVectorStmt) -> UpdateVectorRequest {
-    UpdateVectorRequest {
-        points: stmt
-            .points
-            .iter()
-            .map(|point| UpdateVectorPoint {
+pub fn lower_update_vector_request(
+    stmt: &UpdateVectorStmt,
+) -> Result<UpdateVectorRequest, QqlError> {
+    let points = stmt
+        .points
+        .iter()
+        .map(|point| {
+            let vector = PlanPointVectors::from(&point.vectors);
+            validate_finite_point_vectors(&vector)?;
+            Ok(UpdateVectorPoint {
                 id: PlanPointId::from(&point.id),
-                vector: PlanPointVectors::from(&point.vectors),
+                vector,
             })
-            .collect(),
+        })
+        .collect::<Result<Vec<_>, QqlError>>()?;
+    Ok(UpdateVectorRequest {
+        points,
         shard_key: stmt.shard_key.as_ref().map(PlanShardKey::from),
-    }
+    })
 }
 
 /// Lower `UPDATE … SET PAYLOAD` to the `POST /points/payload` request body.
@@ -315,6 +384,13 @@ pub fn lower_scroll_request(
             None,
         ));
     };
+    if limit == 0 {
+        return Err(QqlError::validation(
+            "QQL-PLAN-SCROLL-LIMIT",
+            "SCROLL LIMIT must be at least 1",
+            None,
+        ));
+    }
     let with_payload = match with_payload {
         None => Some(PayloadSelectorReq::All(true)),
         Some(qql_core::ast::PayloadSelector::All) => Some(PayloadSelectorReq::All(true)),
@@ -627,6 +703,76 @@ mod tests {
         let err = lower_delete_vector_request(dv).unwrap_err();
         assert_eq!(err.code, "QQL-PLAN-DELETE-VECTOR");
         assert!(err.message.contains("duplicate"), "{err:?}");
+    }
+
+    #[test]
+    fn scroll_rejects_zero_limit() {
+        let err = lower_scroll_request(Some(0), None, None, None, None, None, None).unwrap_err();
+        assert_eq!(err.code, "QQL-PLAN-SCROLL-LIMIT");
+    }
+
+    #[test]
+    fn upsert_and_update_vector_reject_non_finite_floats() {
+        let mut upsert =
+            Parser::parse("UPSERT INTO docs VALUES {id: 1, vector: [0.1, 0.2]};").unwrap();
+        let Stmt::Upsert(ref mut u) = upsert else {
+            panic!("expected Upsert");
+        };
+        if let PointEntry::Inline(point) = &mut u.points[0] {
+            point.vectors = Some(qql_core::ast::PointVectors::Unnamed(
+                qql_core::ast::VectorValue::Dense(vec![0.1, f32::NAN]),
+            ));
+        }
+        let err = lower_upsert_request(u).unwrap_err();
+        assert_eq!(err.code, "QQL-PLAN-NON-FINITE-VECTOR");
+
+        let mut upd = Parser::parse("UPDATE docs SET VECTOR = [0.1, 0.2] WHERE id = 1;").unwrap();
+        let Stmt::UpdateVector(ref mut uv) = upd else {
+            panic!("expected UpdateVector");
+        };
+        uv.points[0].vectors =
+            qql_core::ast::PointVectors::Unnamed(qql_core::ast::VectorValue::Dense(vec![
+                f32::INFINITY,
+                0.2,
+            ]));
+        let err = lower_update_vector_request(uv).unwrap_err();
+        assert_eq!(err.code, "QQL-PLAN-NON-FINITE-VECTOR");
+
+        let mut doc =
+            Parser::parse("UPSERT INTO docs VALUES {id: 1, vector: {text: 'a', model: 'm'}};")
+                .unwrap();
+        let Stmt::Upsert(ref mut u) = doc else {
+            panic!("expected Upsert");
+        };
+        if let PointEntry::Inline(point) = &mut u.points[0] {
+            point.vectors = Some(qql_core::ast::PointVectors::Unnamed(
+                qql_core::ast::VectorValue::Document {
+                    text: "a".into(),
+                    model: Some("m".into()),
+                    options: vec![("threshold".into(), Value::Float(f64::NAN))],
+                },
+            ));
+        }
+        let err = lower_upsert_request(u).unwrap_err();
+        assert_eq!(err.code, "QQL-PLAN-NON-FINITE", "{err:?}");
+
+        let mut object =
+            Parser::parse("UPSERT INTO docs VALUES {id: 1, vector: {object: {x: 1}, model: 'm'}};")
+                .unwrap();
+        let Stmt::Upsert(ref mut u) = object else {
+            panic!("expected Upsert");
+        };
+        if let PointEntry::Inline(point) = &mut u.points[0] {
+            point.vectors = Some(qql_core::ast::PointVectors::Unnamed(
+                qql_core::ast::VectorValue::Object {
+                    object: Box::new(Value::Dict(vec![("x".into(), Value::Float(f64::INFINITY))])),
+                    model: Some("m".into()),
+                    options: Vec::new(),
+                },
+            ));
+        }
+        let err = lower_upsert_request(u).unwrap_err();
+        assert_eq!(err.code, "QQL-PLAN-NON-FINITE", "{err:?}");
     }
 
     #[test]

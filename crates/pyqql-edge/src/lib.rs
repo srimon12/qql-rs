@@ -21,6 +21,8 @@
 //! this crate keeps the edge client, executor constructors, and one-shot
 //! helpers.
 
+#![allow(missing_docs)]
+
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
 use std::sync::atomic::{AtomicBool, Ordering};

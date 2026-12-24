@@ -4,6 +4,8 @@
 //! `nqql-edge` so the two SDKs cannot drift; this crate keeps only the
 //! `#[napi]` wrappers and the REST/gRPC client construction.
 
+#![allow(missing_docs)]
+
 use napi::Unknown;
 use napi_derive::napi;
 

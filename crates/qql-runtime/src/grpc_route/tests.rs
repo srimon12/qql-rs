@@ -1518,6 +1518,7 @@ fn typed_query_hit_maps_proto_directly() {
         }),
         shard_key: None,
         order_value: None,
+        prefetch: Vec::new(),
     };
 
     let hit = scored_point_to_hit(point).expect("scored point converts");
@@ -1639,6 +1640,7 @@ fn typed_groups_map_proto_directly() {
         vectors: None,
         shard_key: None,
         order_value: None,
+        prefetch: Vec::new(),
     };
 
     let groups: Vec<_> = [

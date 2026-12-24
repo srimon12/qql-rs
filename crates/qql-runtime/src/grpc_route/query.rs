@@ -545,7 +545,7 @@ pub(crate) fn to_search_params(
 ) -> qdrant::SearchParams {
     use qql_plan::types::IdfSearchParams;
     qdrant::SearchParams {
-        max_sparse_dims: None,
+        max_sparse_dims: params.max_sparse_dims,
         hnsw_ef: params.hnsw_ef,
         exact: params.exact,
         indexed_only: params.indexed_only,

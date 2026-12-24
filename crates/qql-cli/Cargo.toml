@@ -6,7 +6,6 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Command-line interface, REPL, converter, and migration tools for QQL"
 documentation = "https://docs.rs/qql-cli"
 readme = "README.md"

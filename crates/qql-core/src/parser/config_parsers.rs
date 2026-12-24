@@ -411,11 +411,12 @@ impl<'a> AstLowerer<'a> {
                 | "id_tracker_memory"
                 | "shard_number"
                 | "sharding_method"
-                | "shard_keys" => {}
+                | "shard_keys"
+                | "rescoring_strategy" => {}
                 _ => {
                     return Err(validation_err(
                         alloc::format!(
-                            "unknown PARAMS parameter '{}'. Expected: replication_factor, write_consistency_factor, read_fan_out_factor, read_fan_out_delay_ms, on_disk_payload, payload_memory, id_tracker_memory, shard_number, sharding_method, shard_keys",
+                            "unknown PARAMS parameter '{}'. Expected: replication_factor, write_consistency_factor, read_fan_out_factor, read_fan_out_delay_ms, on_disk_payload, payload_memory, id_tracker_memory, shard_number, sharding_method, shard_keys, rescoring_strategy",
                             key
                         ),
                         err_span,
@@ -501,6 +502,16 @@ impl<'a> AstLowerer<'a> {
                     Some(_) => {
                         return Err(validation_err(
                             "shard_keys must be a list of strings or non-negative integers",
+                            err_span,
+                        ));
+                    }
+                    None => None,
+                },
+                rescoring_strategy: match config_value(&config, "rescoring_strategy") {
+                    Some(Value::Str(s)) => Some(s.clone()),
+                    Some(_) => {
+                        return Err(validation_err(
+                            "rescoring_strategy must be a string ('auto', 'by_segment', or 'by_shard')",
                             err_span,
                         ));
                     }

@@ -414,6 +414,14 @@ pub struct SearchParams {
     pub bm25_b: Option<f64>,
     /// Per-query IDF corpus for sparse vectors. `None` = collection-wide (global).
     pub idf: Option<IdfParams>,
+    /// Approximate sparse search: keep only the top-N query dimensions by
+    /// largest absolute weight (Qdrant 1.21 `SearchParams.max_sparse_dims`).
+    /// Cannot be used together with `exact = true`.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub max_sparse_dims: Option<u64>,
     /// Request-level timeout in **seconds** (OpenAPI query param / proto field).
     /// Not part of body `SearchParams`.
     pub timeout: Option<u64>,

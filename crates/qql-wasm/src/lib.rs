@@ -12,6 +12,8 @@
 //! parsing, schema reading, telemetry, and normalization come from
 //! [`qql_protocol`], shared with the native runtime.
 
+#![allow(missing_docs)]
+
 #[cfg(all(feature = "client", target_arch = "wasm32"))]
 mod analyze;
 #[cfg(all(feature = "client", target_arch = "wasm32"))]

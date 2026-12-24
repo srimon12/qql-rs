@@ -294,6 +294,24 @@ pub fn validate_params_value(key: &str, value: &Value, span: Span) -> Result<(),
                 ));
             }
         },
+        "rescoring_strategy" => match value {
+            Value::Str(s)
+                if s.eq_ignore_ascii_case("auto")
+                    || s.eq_ignore_ascii_case("by_segment")
+                    || s.eq_ignore_ascii_case("by_shard") => {}
+            Value::Str(_) => {
+                return Err(validation_err(
+                    "rescoring_strategy must be 'auto', 'by_segment', or 'by_shard'",
+                    span,
+                ));
+            }
+            _ => {
+                return Err(validation_err(
+                    "rescoring_strategy must be a string ('auto', 'by_segment', or 'by_shard')",
+                    span,
+                ));
+            }
+        },
         "shard_keys" => match value {
             Value::List(items) if items.is_empty() => {
                 return Err(validation_err(

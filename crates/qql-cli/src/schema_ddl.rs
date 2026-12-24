@@ -158,6 +158,12 @@ fn create_collection_body(schema: &CollectionSchema) -> DdlResult<Value> {
         "read_fan_out_delay_ms",
         params.read_fan_out_delay_ms,
     )?;
+    if let Some(strategy) = params.rescoring_strategy.as_deref() {
+        body.insert(
+            "rescoring_strategy".into(),
+            Value::String(strategy.to_string()),
+        );
+    }
     insert_opt(&mut body, "on_disk_payload", params.on_disk_payload)?;
     if let Some(memory) = &params.payload_memory {
         body.insert("payload".into(), memory_object(memory));
