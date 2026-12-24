@@ -1257,9 +1257,10 @@ fn with_prefetch_scores_executes_on_edge() {
                     assert!(prefetch[1].is_none(), "id 1 missing from prefetch 1");
                 }
                 PlanPointId::Number(2) => {
+                    let expected = 1.0 / 1.25f64.sqrt();
                     assert!(prefetch[0].is_none(), "id 2 missing from prefetch 0");
                     assert!(
-                        matches!(&prefetch[1], Some(result) if result.score == Some(1.0)),
+                        matches!(&prefetch[1], Some(result) if result.score.is_some_and(|score| (score - expected).abs() < 1e-5)),
                         "id 2 prefetch 1: {prefetch:?}"
                     );
                 }
