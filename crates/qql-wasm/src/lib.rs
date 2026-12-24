@@ -12,6 +12,8 @@
 //! parsing, schema reading, telemetry, and normalization come from
 //! [`qql_protocol`], shared with the native runtime.
 
+// Node/Python/WASM binding API is documented in the generated SDK artifacts
+// (`index.d.ts`, `.pyi`, TypeScript definitions), not in rustdoc.
 #![allow(missing_docs)]
 
 #[cfg(all(feature = "client", target_arch = "wasm32"))]

@@ -5,8 +5,6 @@
 //! drift; this crate keeps the REST/gRPC client and the module-level one-shot
 //! helpers.
 
-#![allow(missing_docs)]
-
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
 

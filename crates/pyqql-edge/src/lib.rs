@@ -21,8 +21,6 @@
 //! this crate keeps the edge client, executor constructors, and one-shot
 //! helpers.
 
-#![allow(missing_docs)]
-
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -33,6 +31,7 @@ use pyqql_common as common;
 //  Edge Client — wraps qql-edge Executor
 // ═══════════════════════════════════════════════════════════════════
 
+/// Python client backed by the local qdrant-edge executor.
 #[pyclass(name = "Client", subclass)]
 pub struct PyClient {
     pub(crate) inner: std::sync::Arc<qql::executor::Executor>,

@@ -56,6 +56,7 @@ pub fn list_embedding_models(py: Python<'_>) -> PyResult<Bound<'_, PyList>> {
     Ok(out)
 }
 
+/// Build a local executor over `data_dir` with optional FastEmbed models.
 #[cfg(feature = "fastembed-local")]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
@@ -222,6 +223,7 @@ fn http_embedder_options(
     }
 }
 
+/// Build an HTTP-embedding executor with an in-process qdrant-edge backend.
 #[cfg(feature = "http-embedding")]
 #[pyfunction]
 #[allow(clippy::too_many_arguments)]
