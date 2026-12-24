@@ -148,6 +148,13 @@ jobs:
         with:
           node-version: "24"
 
+      - name: Set macOS deployment target
+        if: matrix.target == 'aarch64-apple-darwin'
+        shell: bash
+        # ort-sys prebuilt ONNX Runtime archives target macOS 13.4; rustc's
+        # default is 11.0, which warns on every object and breaks CoreML links.
+        run: echo "MACOSX_DEPLOYMENT_TARGET=13.4" >> "$GITHUB_ENV"
+
       - name: Build standard qql CLI
         run: cargo auditable build --locked --release -p qql-cli --target ${{ matrix.target }}
 
