@@ -1,36 +1,40 @@
 ---
 title: "QQL cluster operations"
-description: "Choose between dump and restore, live migration, REST-to-QQL conversion, and native snapshots for backup and cluster moves."
+description: "Choose between Qdrant native snapshots, qql dump/restore, live qql migrate, and REST-to-QQL conversion."
 sidebar:
   order: 0
   label: "Operations"
 ---
 
-Point data leaves a cluster in two ways with QQL, and a third way with
-Qdrant itself. Pick the path that matches the job.
+Pick the right path for the job — do not force one tool to do everything.
 
-| Job | Tool | What moves |
-|---|---|---|
-| Back up one collection to a reviewable file, or carry it to another cluster by hand | [Dump and restore](/docs/operations/backup-restore/) | Schema plus points as a `.qql` script |
-| Copy schema plus points to another cluster or collection, reshape shards or quantization in flight, then cut traffic over | [Cluster migration](/docs/operations/cluster-migration/) | Schema plus points over scroll and upsert |
-| Move an existing REST integration to QQL, or see what an SDK call looks like as a statement | [Convert REST JSON](/docs/operations/convert/) | One request (or a captured session) as QQL |
-| Disaster recovery on identical versions, or an identical-version clone | Qdrant native snapshot | Raw segment files, byte for byte |
+| Job | Qdrant Snapshot | `qql dump` / `restore` | `qql migrate` |
+|---|---|---|---|
+| Identical-version fast DR restore | **Best** (raw segments) | Slower (rebuilds HNSW) | Slower (rebuilds HNSW) |
+| Cross-minor version leap (skip versions) | Consecutive only (`1.x → 1.x+1`) | Yes | **Yes** |
+| Change shards, replication, or quantization in flight | No | Edit DDL, then restore | **Yes** (`--quantize`, `--shard-number`, `--shard-key-field`) |
+| Extract one tenant / filtered subset (`--where`) | No | Yes | **Yes** |
+| Git-tracked schema DDL (PR reviews) | No (binary) | **Yes** (`--schema-only`) | Preview (`--dry-run`) |
+| Crash-safe resume & atomic alias cutover | Manual | Resumable `restore` | **Yes** (fingerprinted checkpoint + `--cutover`) |
+| Disk footprint (multi-GB `f32` vectors) | Compact binary | **~2.5–3.5× text** (pipe to `zstd`) | Streaming (no dump file) |
+| Publish local `qdrant-edge` → remote Qdrant | No | Yes | **Yes** (`qql --edge migrate`) |
 
 Rules of thumb:
 
-- Use `qql dump` when you want a file you can read, diff, edit, and replay with
-  `qql restore` (streaming, resumable) or plain `qql run`. Use `qql migrate`
-  when you want the tool to drive both ends and verify counts for you.
-- Use [convert](/docs/operations/convert/) when the starting point is an
-  existing application rather than a data copy: `qql record` captures what it
-  sends, `qql convert` turns that into QQL.
-- Use a native snapshot when the source and target run the same minor
-  version, keep the same shard count, and need the fastest possible restore.
-  Snapshots cannot change versions, shard counts, or quantization. Migrate
-  can.
-- Never replay a dump or run a migration against a collection that is still
-  receiving writes unless you have a plan for write drift. Multi-hour copies
-  without change capture miss late writes.
+- **Commit schema DDL, not multi-GB vector dumps:** Run
+  `qql dump docs schema.qql --schema-only` for Git-tracked PR reviews. Full
+  `qql dump` writes decimal float literals (~2.5–3.5× larger than raw `f32`
+  vectors) — pipe through `zstd` for cold storage (`qql dump docs - | zstd > docs.qql.zst`).
+- Use [Cluster migration](/docs/operations/cluster-migration/) when changing
+  versions, shard topology, or quantization, or when you want `--dry-run`,
+  `FACET` shard discovery, verified counts, and atomic `--cutover <alias>`.
+- Use [Convert REST JSON](/docs/operations/convert/) when starting from an
+  existing app: `qql record` captures live traffic on `:6335` and `qql convert`
+  turns it into canonical QQL (no app code changes).
+- Use a **Qdrant native snapshot** when source and target share the same minor
+  version and shard layout and you need the fastest possible restore.
+- Never run a migration or replay a full dump against a collection still
+  receiving writes without a plan for write drift.
 
 Related references: [CLI](/docs/tools/cli/),
 [Multitenancy](/docs/guides/multitenancy/).
