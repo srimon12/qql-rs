@@ -34,6 +34,11 @@ repository = "https://github.com/srimon12/qql-rs"
 # opt out locally via `#![allow(missing_docs)]`.
 missing_docs = "warn"
 
+[workspace.lints.cargo]
+# Rust 1.100 Cargo manifest lints: keep workspace manifests consistent.
+missing_lints_inheritance = "deny"
+redundant_homepage = "deny"
+
 [workspace.dependencies]
 qql-convert = { version = "0.5.0", path = "crates/qql-convert" }
 qql-core = { version = "0.5.0", path = "crates/qql-core" }

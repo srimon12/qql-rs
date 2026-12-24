@@ -716,7 +716,7 @@ fn assert_canonical(stmt: &str) {
         .unwrap_or_else(|e| panic!("must parse: {e}\n{stmt}"));
     assert_eq!(qql_core::fmt::format_stmt(&parsed), stmt, "not canonical");
     // ...and the plan layer lowers it (what a replay actually sends).
-    crate::commands::explain_query_str(&format!("{stmt};"))
+    crate::commands::explain_source(&format!("{stmt};"), None)
         .unwrap_or_else(|e| panic!("must plan: {e}\n{stmt}"));
 }
 

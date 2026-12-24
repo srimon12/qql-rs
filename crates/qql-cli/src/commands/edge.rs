@@ -106,6 +106,7 @@ pub async fn handle_edge_optimize(
         Err(error) => {
             if json {
                 print_edge_json_error("edge-optimize", collection, error.as_ref());
+                return Err(crate::output::ReportedFailure::boxed(error.to_string()));
             }
             Err(error)
         }
@@ -245,6 +246,7 @@ pub async fn handle_edge_bootstrap(
         Err(error) => {
             if json {
                 print_edge_json_error("edge-bootstrap", collection, error.as_ref());
+                return Err(crate::output::ReportedFailure::boxed(error.to_string()));
             }
             Err(error)
         }

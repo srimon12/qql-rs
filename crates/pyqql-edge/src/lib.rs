@@ -33,6 +33,7 @@ use pyqql_common as common;
 //  Edge Client — wraps qql-edge Executor
 // ═══════════════════════════════════════════════════════════════════
 
+/// Python client backed by the local qdrant-edge executor.
 #[pyclass(name = "Client", subclass)]
 pub struct PyClient {
     pub(crate) inner: std::sync::Arc<qql::executor::Executor>,

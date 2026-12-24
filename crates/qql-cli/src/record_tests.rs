@@ -4,7 +4,8 @@
 //! [`crate::record`] proxies to it. Covers: byte-identical responses
 //! (status/headers/body), wrapped-JSONL validity, `--qql-out` conversion that
 //! parses, search + upsert bodies, GET-without-body passthrough, query-string
-//! preservation, and `-- ERROR` comments for unconvertible endpoints.
+//! preservation, `-- ERROR` comments for unconvertible endpoints, legacy
+//! search routes converting, and rejected (non-2xx) requests never recorded.
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -63,6 +64,13 @@ async fn start_mock(seen: Arc<Mutex<Vec<Seen>>>) -> SocketAddr {
             .get("api-key")
             .and_then(|v| v.to_str().ok())
             .map(str::to_string);
+        // Tests ask for a failing upstream with `x-mock-status: <code>`.
+        let status = req
+            .headers()
+            .get("x-mock-status")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u16>().ok())
+            .unwrap_or(200);
         let body = axum::body::to_bytes(req.into_body(), usize::MAX)
             .await
             .unwrap()
@@ -74,7 +82,7 @@ async fn start_mock(seen: Arc<Mutex<Vec<Seen>>>) -> SocketAddr {
             body,
         });
         axum::response::Response::builder()
-            .status(200)
+            .status(status)
             .header("content-type", "application/json")
             .header("x-mock", "mock-1")
             .body(axum::body::Body::from(r#"{"status":"ok"}"#))
@@ -327,6 +335,80 @@ async fn unconvertible_endpoints_record_jsonl_and_error_comment() {
     assert_eq!(errors.len(), 1, "{qql:?}");
     assert!(errors[0].contains(":1 "), "line number: {}", errors[0]);
     assert!(errors[0].contains("unsupported endpoint"), "{}", errors[0]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn rejected_requests_are_forwarded_but_not_recorded() {
+    let dir = temp_dir("rejected");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mock = start_mock(seen.clone()).await;
+    let rec = start_recorder(mock, &dir).await;
+    let client = reqwest::Client::new();
+    let base = format!("http://{}", rec.addr);
+
+    for status in ["400", "404", "500"] {
+        let resp = client
+            .post(format!("{base}/collections/missing/points/query"))
+            .header("x-mock-status", status)
+            .json(&serde_json::json!({"query": {"nearest": [0.1]}, "limit": 1}))
+            .send()
+            .await
+            .expect("query through recorder");
+        // The app still sees the upstream status and body unchanged.
+        assert_eq!(resp.status().as_u16().to_string(), status);
+        assert_eq!(
+            resp.bytes().await.expect("body").as_ref(),
+            br#"{"status":"ok"}"#
+        );
+    }
+    // A successful request afterwards is still captured.
+    let resp = client
+        .post(format!("{base}/collections/docs/points/query"))
+        .json(&serde_json::json!({"query": {"nearest": [0.3]}, "limit": 2}))
+        .send()
+        .await
+        .expect("ok query");
+    assert_eq!(resp.status().as_u16(), 200);
+
+    assert_eq!(seen.lock().unwrap().len(), 4, "every request is forwarded");
+    let lines = parse_jsonl(&rec.out);
+    assert_eq!(
+        lines.len(),
+        1,
+        "only the 2xx request is recorded: {lines:?}"
+    );
+    assert_eq!(lines[0]["path"], "/collections/docs/points/query");
+    let qql = std::fs::read_to_string(&rec.qql_out).expect("read qql-out");
+    assert_eq!(script_statements(&qql), ["QUERY [0.3] FROM docs LIMIT 2"]);
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn legacy_search_capture_converts_to_query() {
+    let dir = temp_dir("legacy");
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let mock = start_mock(seen).await;
+    let rec = start_recorder(mock, &dir).await;
+    let client = reqwest::Client::new();
+    let base = format!("http://{}", rec.addr);
+
+    // Older SDKs still call /points/search; it must convert, not error.
+    let resp = client
+        .post(format!("{base}/collections/docs/points/search"))
+        .json(&serde_json::json!({"vector": [0.1, 0.2], "limit": 3}))
+        .send()
+        .await
+        .expect("legacy search");
+    assert_eq!(resp.status().as_u16(), 200);
+    let qql = std::fs::read_to_string(&rec.qql_out).expect("read qql-out");
+    assert!(!qql.contains("-- ERROR"), "{qql}");
+    assert_eq!(
+        script_statements(&qql),
+        ["QUERY [0.1, 0.2] FROM docs LIMIT 3"]
+    );
 
     let _ = std::fs::remove_dir_all(&dir);
 }

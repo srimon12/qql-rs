@@ -1,3 +1,9 @@
+//! Repository-only generator for QQL grammar and keyword artifacts.
+//!
+//! Regenerates the parser grammar, syntax highlighting, and keyword tables from
+//! `language/v1/grammar.pest` and mirrors byte-identical SDK files between their
+//! canonical and generated paths. Run with `generate` or `check` (default).
+
 use std::env;
 use std::error::Error;
 use std::fs;

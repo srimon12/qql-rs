@@ -374,7 +374,7 @@ qql convert curl.txt                    # a pasted curl command
 `qql record` is a transparent proxy built directly into the CLI that captures live traffic from any application and writes `.qql` files.
 
 ```bash
-qql record --listen 127.0.0.1:6334 --target http://127.0.0.1:6333 --qql-out app_queries.qql
+qql record --listen 127.0.0.1:6335 --target http://127.0.0.1:6333 --qql-out app_queries.qql
 ```
 
 ### Editor and agent tooling

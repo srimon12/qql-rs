@@ -6,13 +6,16 @@
 use std::time::Instant;
 
 pub async fn run_repl(
-    url: &str,
-    use_edge: bool,
+    backend: crate::commands::Backend<'_>,
     executor: qql::executor::Executor,
     initial_params: Option<&serde_json::Value>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     crate::output::print_banner();
-    let target = if use_edge { "local edge" } else { url };
+    let target = if backend.edge {
+        "local edge"
+    } else {
+        backend.url
+    };
     crate::output::print_success(&format!("Connected to \x1b[36m{}\x1b[0m", target));
     println!(
         "Type \x1b[1mhelp\x1b[0m for available commands, \x1b[1m\\f\x1b[0m to format, or \x1b[1mexit\x1b[0m to quit.\n"
@@ -100,8 +103,7 @@ pub async fn run_repl(
 
             if lower == "doctor" || lower == "\\d" {
                 let _ = rl.add_history_entry(trimmed);
-                let _ =
-                    crate::commands::handle_doctor(url, use_edge, None, None, false, false).await;
+                let _ = crate::commands::handle_doctor(backend, None, None, false, false).await;
                 continue;
             }
 
@@ -190,7 +192,11 @@ pub async fn run_repl(
 
             if let Some(args) = cut_command_prefix(trimmed, "explain") {
                 let _ = rl.add_history_entry(trimmed);
-                match crate::commands::explain_query_str(&args) {
+                // Session params (`\\p key=value`) bind exactly as they do for
+                // execution, so `explain` shows the plan that would run.
+                let params = (!session_params.is_empty())
+                    .then(|| serde_json::Value::Object(session_params.clone()));
+                match crate::commands::explain_source(&args, params.as_ref()) {
                     Ok(plan) => {
                         println!("\x1b[1mQuery Plan:\x1b[0m\n{}", plan);
                     }

@@ -4,6 +4,8 @@
 //! `nqql-edge` so the two SDKs cannot drift; this crate keeps only the
 //! `#[napi]` wrappers and the REST/gRPC client construction.
 
+// Node/Python/WASM binding API is documented in the generated SDK artifacts
+// (`index.d.ts`, `.pyi`, TypeScript definitions), not in rustdoc.
 #![allow(missing_docs)]
 
 use napi::Unknown;
