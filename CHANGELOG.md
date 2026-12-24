@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ---
 
+## [Unreleased]
+
+- **`qql explain --analyze`** (CLI + REPL) and `Executor::explain_analyze_with_positional_params` ([#294](https://github.com/srimon12/qql-rs/pull/294)).
+- **`qql dump --schema-only`** to export DDL and shard keys without scrolling points ([#296](https://github.com/srimon12/qql-rs/pull/296)).
+- **Docs & landing page**: repositioned README, landing page, and docs around ops CLI with Snapshots vs `dump` vs `migrate` table ([#295](https://github.com/srimon12/qql-rs/pull/295)).
+
 ## [0.6.0] - 2026-12-24
 
 ### ⚠️ Breaking Changes & Migration
