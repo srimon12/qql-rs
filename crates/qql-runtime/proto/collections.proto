@@ -485,6 +485,13 @@ enum ShardingMethod {
   Custom = 1;
 }
 
+// How a search that rescores quantized results splits the rescoring across segments.
+enum RescoringStrategy {
+  RescoringAuto = 0;
+  RescoringBySegment = 1;
+  RescoringByShard = 2;
+}
+
 message StrictModeConfig {
   // Whether strict mode is enabled for a collection or not.
   optional bool enabled = 1;
@@ -615,6 +622,8 @@ message CreateCollection {
   optional PayloadStorageParams payload = 19;
   // Configuration of the point id tracker
   optional IdTrackerParams id_tracker = 20;
+  // How a search that rescores quantized results splits the rescoring across segments, default = RescoringAuto
+  optional RescoringStrategy rescoring_strategy = 21;
 }
 
 message UpdateCollection {
@@ -642,6 +651,8 @@ message UpdateCollection {
   // Arbitrary JSON-like metadata for the collection, will be merged with
   // already stored metadata
   map<string, Value> metadata = 10;
+  // How a search that rescores quantized results splits the rescoring across segments.
+  optional RescoringStrategy rescoring_strategy = 11;
 }
 
 message DeleteCollection {
@@ -722,6 +733,8 @@ message CollectionConfig {
   optional StrictModeConfig strict_mode_config = 6;
   // Arbitrary JSON metadata for the collection
   map<string, Value> metadata = 7;
+  // How a search that rescores quantized results splits the rescoring across segments.
+  optional RescoringStrategy rescoring_strategy = 8;
 }
 
 enum TokenizerType {

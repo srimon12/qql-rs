@@ -277,6 +277,7 @@ fn test_acorn_search_params_conversion() {
         indexed_only: None,
         quantization: None,
         idf: None,
+        max_sparse_dims: None,
     };
     let converted = convert_search_params(&params).expect("acorn conversion");
     let acorn = converted.acorn.expect("acorn present");

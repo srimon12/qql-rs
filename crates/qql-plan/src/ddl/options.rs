@@ -37,6 +37,21 @@ pub(crate) fn lower_sharding_method(method: &str) -> ShardingMethod {
     }
 }
 
+pub(crate) fn lower_rescoring_strategy(raw: &str) -> Result<RescoringStrategy, QqlError> {
+    if raw.eq_ignore_ascii_case("auto") {
+        Ok(RescoringStrategy::Auto)
+    } else if raw.eq_ignore_ascii_case("by_segment") {
+        Ok(RescoringStrategy::BySegment)
+    } else if raw.eq_ignore_ascii_case("by_shard") {
+        Ok(RescoringStrategy::ByShard)
+    } else {
+        Err(collection_config_error(
+            format!("rescoring_strategy must be 'auto', 'by_segment', or 'by_shard', got '{raw}'"),
+            None,
+        ))
+    }
+}
+
 /// Find a raw config pair by key (case-insensitive).
 fn config_pair<'a>(pairs: &'a [(String, Value)], key: &str) -> Option<&'a Value> {
     pairs

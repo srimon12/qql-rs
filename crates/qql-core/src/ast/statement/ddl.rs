@@ -232,6 +232,12 @@ pub struct CollectionParamsConfig {
     pub sharding_method: Option<String>,
     /// Tenant keys enabled for custom sharding.
     pub shard_keys: Option<Vec<super::ShardKey>>,
+    /// Quantized rescoring strategy across segments (`auto`, `by_segment`, or `by_shard`, Qdrant 1.21).
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub rescoring_strategy: Option<String>,
 }
 
 /// Full `WITH`-clause configuration of a collection.

@@ -323,11 +323,31 @@ impl PlanFormula {
                 base: Box::new(Self::from_expr(base)?),
                 exponent: Box::new(Self::from_expr(exponent)?),
             },
-            FormulaExpr::GeoDistance { lat, lon, field } => Self::GeoDistance {
-                lat: *lat,
-                lon: *lon,
-                field: field.clone(),
-            },
+            FormulaExpr::GeoDistance { lat, lon, field } => {
+                if !lat.is_finite() || !(-90.0..=90.0).contains(lat) {
+                    return Err(QqlError::validation(
+                        "QQL-PLAN-GEO-COORDS",
+                        alloc::format!(
+                            "geo_distance latitude {lat} is out of range (-90.0..=90.0)"
+                        ),
+                        None,
+                    ));
+                }
+                if !lon.is_finite() || !(-180.0..=180.0).contains(lon) {
+                    return Err(QqlError::validation(
+                        "QQL-PLAN-GEO-COORDS",
+                        alloc::format!(
+                            "geo_distance longitude {lon} is out of range (-180.0..=180.0)"
+                        ),
+                        None,
+                    ));
+                }
+                Self::GeoDistance {
+                    lat: *lat,
+                    lon: *lon,
+                    field: field.clone(),
+                }
+            }
             FormulaExpr::Decay {
                 kind,
                 x,
@@ -706,6 +726,33 @@ mod tests {
             lower("QUERY FORMULA DATETIME_KEY('created_at') FROM docs;"),
             json!({"datetime_key": "created_at"})
         );
+    }
+
+    #[test]
+    fn geo_distance_rejects_out_of_range_coordinates() {
+        let bad_lat = PlanFormula::from_expr(&FormulaExpr::GeoDistance {
+            lat: 91.0,
+            lon: 0.0,
+            field: "location".into(),
+        })
+        .unwrap_err();
+        assert_eq!(bad_lat.code, "QQL-PLAN-GEO-COORDS");
+
+        let bad_lon = PlanFormula::from_expr(&FormulaExpr::GeoDistance {
+            lat: 0.0,
+            lon: -181.0,
+            field: "location".into(),
+        })
+        .unwrap_err();
+        assert_eq!(bad_lon.code, "QQL-PLAN-GEO-COORDS");
+
+        let nan_lat = PlanFormula::from_expr(&FormulaExpr::GeoDistance {
+            lat: f64::NAN,
+            lon: 0.0,
+            field: "location".into(),
+        })
+        .unwrap_err();
+        assert_eq!(nan_lat.code, "QQL-PLAN-GEO-COORDS");
     }
 
     #[test]

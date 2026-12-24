@@ -352,7 +352,9 @@ pub fn is_retryable(err: &QqlError) -> bool {
 /// [`QqlError`] (e.g. executor report messages).
 pub fn is_retryable_message(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
-    lower.contains("429")
+    lower.contains("408")
+        || lower.contains("request timeout")
+        || lower.contains("429")
         || lower.contains("too many requests")
         || lower.contains("service unavailable")
         || lower.contains("timed out")
@@ -470,6 +472,10 @@ mod tests {
             &QqlError::backend("QQL-BACKEND-COLLECTION-NOT-FOUND", "missing", None)
                 .with_status(404)
         ));
+        assert!(is_retryable(
+            &QqlError::backend("QQL-BACKEND-HTTP", "request timeout", None).with_status(408)
+        ));
+        assert!(is_retryable_message("HTTP 408 Request Timeout"));
         assert!(is_retryable_message("HTTP 503 Service Unavailable"));
         assert!(!is_retryable_message("vector size mismatch"));
     }

@@ -648,7 +648,7 @@ pub(crate) fn lower_statement_to_planned(statement: &Stmt) -> Result<PlannedOper
         }),
         Stmt::UpdateVector(update) => Ok(PlannedOperation::UpdateVectors {
             collection: update.collection.clone(),
-            request: lower_update_vector_request(update),
+            request: lower_update_vector_request(update)?,
             wait: statement_wait(statement).unwrap_or(true),
         }),
         Stmt::UpdatePayload(update) => {
@@ -973,6 +973,7 @@ fn batch_shared_read_opts(
         ("bm25_k", params.bm25_k.is_some()),
         ("bm25_b", params.bm25_b.is_some()),
         ("idf", params.idf.is_some()),
+        ("max_sparse_dims", params.max_sparse_dims.is_some()),
     ];
     if let Some((name, _)) = present.iter().find(|(_, is_some)| *is_some) {
         return Err(QqlError::validation(
