@@ -21,6 +21,13 @@ allowBuilds:
 # dependency, and the transitive pins below are held at their patched release
 # inside the same major so the build keeps working (fast-uri 4.x and
 # postcss-selector-parser 7.x are major jumps their consumers do not accept).
+#
+# domutils 4.1.0 and parse5 8.1.1 have no patched release in their old major
+# lines; they are forced to the patched releases for GHSA-42h4-gpjh-8xhf,
+# GHSA-5pwf-qwq7-cwxj, GHSA-67qx-9g9r-35qr, GHSA-f3vc-4w2g-4762,
+# GHSA-pvqx-4ghw-x6gp, GHSA-qx47-vpjg-465w and GHSA-wp8c-jm64-5g84.
+# postcss-selector-parser 6.1.6 fixes GHSA-67xj-gfww-g738; semver 7.8.6 fixes
+# GHSA-rfgr-cjwv-66j6.
 overrides:
   nanoid: 3.3.18
   adm-zip: 0.6.1
@@ -31,5 +38,8 @@ overrides:
   undici: 8.12.3
   fast-uri: 3.1.9
   smol-toml: 1.9.1
-  postcss-selector-parser: 6.1.5
+  domutils: 4.1.0
+  parse5: 8.1.1
+  postcss-selector-parser: 6.1.6
+  semver: 7.8.6
   css-what: 8.1.0
