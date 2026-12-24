@@ -89,6 +89,16 @@ function tokenize(query) {
   return callNative(() => nativeBinding.tokenize(query));
 }
 
+/**
+ * Format a QQL string into canonical form (parity with `qql-wasm`
+ * `formatQuery` and `qql fmt`). Accepts one statement or a
+ * semicolon-delimited script; preserves comments and blank lines.
+ * Throws on invalid source.
+ */
+function formatQuery(query) {
+  return callNative(() => nativeBinding.formatQuery(query));
+}
+
 function explain(query) {
   return callNative(() => nativeBinding.explain(query));
 }
@@ -363,6 +373,7 @@ module.exports = {
   compile,
   explain,
   explainStmt,
+  formatQuery,
   bind,
   execute,
   executeHits,

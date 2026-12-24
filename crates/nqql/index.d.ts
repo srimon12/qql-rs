@@ -296,6 +296,10 @@ export function compile(
   params?: Record<string, unknown> | unknown[],
 ): CompiledRoute;
 export function explain(query: string): string;
+/** Format a QQL string (one statement or a semicolon-delimited script) into
+ * canonical form — parity with `qql-wasm` `formatQuery` and `qql fmt`.
+ * Preserves comments and blank lines; throws on invalid source. */
+export function formatQuery(query: string): string;
 export function explainStmt(stmt: Stmt): string;
 /** Substitute `:name` (object) or `?` (array) placeholders into a query string
  * or Stmt. Stmt inputs return a bound Stmt (a string when `truncateVectors`). */
