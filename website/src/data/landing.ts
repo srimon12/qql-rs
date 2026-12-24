@@ -34,7 +34,7 @@ export const ops = {
 		{
 			label: "01 · Migrate",
 			title: "Quantize, reshard & cut over",
-			cmd: "qql migrate docs --to docs_v2 --quantize scalar --shard-key-field tenant_id --cutover docs --dry-run",
+			cmd: "qql migrate docs --to docs_v2 \\\n  --quantize scalar --shard-key-field tenant_id \\\n  --cutover docs --dry-run",
 			detail:
 				"Cross minor versions, auto-discover shard keys via FACET, resume from fingerprinted checkpoints, verify counts, and swap the alias atomically.",
 			href: "/docs/operations/cluster-migration/",
@@ -42,7 +42,7 @@ export const ops = {
 		{
 			label: "02 · Debug",
 			title: "Capture traffic & profile queries",
-			cmd: "qql record --qql-out capture.qql\nqql explain --analyze \"QUERY 'timeout' FROM docs LIMIT 5\"",
+			cmd: "qql record --qql-out capture.qql\nqql explain --analyze \\\n  \"QUERY 'timeout' FROM docs LIMIT 5\"",
 			detail:
 				"Proxy your existing app on :6335 to capture REST calls as QQL, then inspect client phase timings, server time, and hardware usage.",
 			href: "/docs/tools/cli/",
