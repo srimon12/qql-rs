@@ -1,3 +1,8 @@
+//! Build script for `qql-edge`.
+//!
+//! Links Apple's clang runtime on macOS so `ort-sys`'s prebuilt CoreML
+//! objects resolve `___isPlatformVersionAtLeast` under thin LTO.
+
 use std::{env, process::Command};
 
 fn main() {
