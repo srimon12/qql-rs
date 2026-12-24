@@ -24,6 +24,8 @@ Version sites owned by this script:
 - ``crates/{pyqql,pyqql-edge}/pyproject.toml`` ``[project].version``
 - ``crates/{nqql,nqql-edge}/package.json`` ``version`` plus every
   ``optionalDependencies`` platform package
+- ``editors/vscode/package.json`` ``version`` and the matching root version
+  fields in ``editors/vscode/package-lock.json``
 - ``RELEASING.md``: every release-version mention (it documents the current
   release, not release history; external pins such as the Qdrant ``--ref``
   are left alone)
@@ -34,9 +36,8 @@ Check mode additionally validates the human-owned release notes: a
 
 Deliberately NOT rewritten: generated wasm bundles (``editors/vscode/wasm``,
 ``crates/qql-wasm/pkg`` — rebuilt with wasm-pack), ``Cargo.lock`` (refreshed
-via ``cargo update -w``), the VS Code extension ``package.json`` (packaging
-slot with an independent version), and ``CHANGELOG.md`` (human-written release
-notes; the script only checks that the release section exists).
+via ``cargo update -w``), and ``CHANGELOG.md`` (human-written release notes;
+the script only checks that the release section exists).
 """
 
 from __future__ import annotations
@@ -254,17 +255,34 @@ def validate_node(expected: str) -> None:
 
 
 def validate_editor(expected: str) -> None:
-    """The VS Code extension version is intentionally independent from the
-    workspace version (packaging slot), but it must exist and its bundled WASM
-    copy must declare the same version."""
-    ext = json.loads((ROOT / "editors" / "vscode" / "package.json").read_text())
+    """The VS Code extension ships the same version as every other package.
+    Its manifest and lockfile must match the workspace release; the bundled
+    WASM should be rebuilt to match before publishing."""
+    ext_path = ROOT / "editors" / "vscode" / "package.json"
+    if not ext_path.is_file():
+        fail("editors/vscode/package.json is missing")
+    ext = json.loads(ext_path.read_text())
     if not isinstance(ext.get("version"), str) or not ext["version"]:
         fail("editors/vscode/package.json is missing a version")
     if ext["version"] != expected:
-        warn(
-            f"VS Code extension version is {ext['version']}, workspace release is "
-            f"{expected}; the extension version is intentionally independent — "
-            "bump editors/vscode/package.json only if the extension itself changed"
+        fail(
+            f"editors/vscode/package.json version is {ext['version']}, "
+            f"expected {expected}"
+        )
+    lock_path = ROOT / "editors" / "vscode" / "package-lock.json"
+    if not lock_path.is_file():
+        fail("editors/vscode/package-lock.json is missing")
+    lock = json.loads(lock_path.read_text())
+    if lock.get("version") != expected:
+        fail(
+            f"editors/vscode/package-lock.json version is {lock.get('version')}, "
+            f"expected {expected}"
+        )
+    root_package = lock.get("packages", {}).get("")
+    if not isinstance(root_package, dict) or root_package.get("version") != expected:
+        fail(
+            "editors/vscode/package-lock.json packages[\"\"].version must be "
+            f"{expected}"
         )
     bundled = ROOT / "editors" / "vscode" / "wasm" / "package.json"
     if not bundled.is_file():
@@ -506,12 +524,53 @@ def collect_update_plan(old: str, new: str) -> list[tuple[Path, str, str]]:
             fail(f"{package} package.json has no version/optionalDependencies at {old}")
         plan.append((path, ", ".join(changes), text))
 
+    plan.extend(update_vscode_extension(old, new))
+
     if not RELEASING_FILE.is_file():
         fail("RELEASING.md is missing")
     text, hits = replace_releasing_versions(RELEASING_FILE.read_text(), old, new)
     if hits:
         plan.append((RELEASING_FILE, f"{hits} release-version mention(s)", text))
 
+    return plan
+
+
+def update_vscode_extension(old: str, new: str) -> list[tuple[Path, str, str]]:
+    """Keep the VS Code extension manifest and lockfile root version in sync
+    with the workspace release, like the npm packages."""
+    plan: list[tuple[Path, str, str]] = []
+
+    pkg_path = ROOT / "editors" / "vscode" / "package.json"
+    pkg_data = json.loads(pkg_path.read_text())
+    if pkg_data.get("version") != old:
+        fail(
+            f'editors/vscode/package.json has version {pkg_data.get("version")}, '
+            f"expected {old}"
+        )
+    pkg_data["version"] = new
+    plan.append(
+        (pkg_path, "extension version", json.dumps(pkg_data, indent=2) + "\n")
+    )
+
+    lock_path = ROOT / "editors" / "vscode" / "package-lock.json"
+    lock_data = json.loads(lock_path.read_text())
+    changes: list[str] = []
+    if lock_data.get("version") == old:
+        lock_data["version"] = new
+        changes.append("version")
+    root_package = lock_data.get("packages", {}).get("")
+    if isinstance(root_package, dict) and root_package.get("version") == old:
+        root_package["version"] = new
+        changes.append('packages[""].version')
+    if not changes:
+        fail(f"editors/vscode/package-lock.json has no version at {old}")
+    plan.append(
+        (
+            lock_path,
+            "extension lockfile " + ", ".join(changes),
+            json.dumps(lock_data, indent=2) + "\n",
+        )
+    )
     return plan
 
 
@@ -554,7 +613,11 @@ def print_reminders(old: str, new: str) -> None:
         "bench/README.md (historical), website installation docs."
     )
     print(
-        "  4. Release flow (RELEASING.md): PR to dev -> CI green -> merge dev into "
+        "  4. The VS Code extension manifest and lockfile were bumped with the "
+        "workspace; rebuild editors/vscode/wasm so its package.json matches."
+    )
+    print(
+        "  5. Release flow (RELEASING.md): PR to dev -> CI green -> merge dev into "
         f"main -> tag v{new} on the merged commit (only the tag publishes)."
     )
 
