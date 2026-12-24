@@ -1,0 +1,50 @@
+-- Qdrant 1.21 per-prefetch scores. `with_prefetch_scores` is a request-level
+-- PARAMS boolean, not a WITH clause. Each hit returns a `prefetch` array
+-- aligned to the PREFETCH tree: element `i` is {score, prefetch?} or null
+-- (point absent from that prefetch); score:null means present without score.
+
+-- 1. Hybrid fusion with per-stage scores; result order is still the fused score.
+WITH
+  dense AS (
+    QUERY TEXT 'vector database performance' FROM articles USING dense LIMIT 100
+  ),
+  lexical AS (
+    QUERY TEXT 'vector database performance' FROM articles USING sparse LIMIT 100
+  )
+QUERY FUSION RRF FROM articles
+  PREFETCH (dense, lexical)
+  PARAMS (weights = [0.6, 0.4], with_prefetch_scores = true)
+  LIMIT 10;
+
+-- 2. Nested prefetch tree: inner stages appear under each stage's `prefetch`.
+WITH
+  broad AS (
+    QUERY TEXT 'hybrid retrieval' FROM docs USING dense LIMIT 100
+  ),
+  narrow AS (
+    QUERY TEXT 'hybrid retrieval' FROM docs USING sparse PREFETCH (broad) LIMIT 50
+  )
+QUERY FUSION DBSF FROM docs
+  PREFETCH (narrow)
+  PARAMS (weights = [1.0], with_prefetch_scores = true)
+  LIMIT 10;
+
+-- 3. Query BATCH: put with_prefetch_scores on each member, never on the header.
+BATCH {
+  QUERY FUSION RRF FROM docs
+    PREFETCH (QUERY [0.1, 0.2] FROM docs LIMIT 20)
+    PARAMS (with_prefetch_scores = true)
+    LIMIT 5;
+  QUERY FUSION RRF FROM docs
+    PREFETCH (QUERY [0.3, 0.4] FROM docs LIMIT 20)
+    PARAMS (with_prefetch_scores = false)
+    LIMIT 5;
+};
+
+-- 4. Invalid placements fail closed (do not emit):
+--    ... GROUP BY topic PARAMS (with_prefetch_scores = true) -> QQL-VALIDATION-WITH-PREFETCH-SCORES
+--    ... QUERY CROSS RERANK ... PARAMS (with_prefetch_scores = true) -> QQL-VALIDATION-WITH-PREFETCH-SCORES
+--    ... PARAMS (with_prefetch_scores = true) with no PREFETCH -> QQL-VALIDATION-WITH-PREFETCH-SCORES
+--    PREFETCH (QUERY ... PARAMS (with_prefetch_scores = true)) -> QQL-PLAN-PREFETCH-PARAMS
+--    BATCH { ... } PARAMS (with_prefetch_scores = true) -> QQL-VALIDATION-BATCH-PARAMS
+--    QUERY POINTS (...) ... PARAMS (with_prefetch_scores = true) -> QQL-VALIDATION-POINTS-CLAUSE

@@ -27,7 +27,7 @@ QUERY HYBRID TEXT 'kubernetes deployment' DENSE dense SPARSE sparse FUSION RRF F
 
 All three expand to the same AST. Bare `USING HYBRID` needs exactly one dense and one sparse vector. `FUSION` defaults to `RRF`.
 
-## Native BM25 (`AS TEXT`, Qdrant 1.20+ / `qdrant-edge` 0.9.0+)
+## Native BM25 (`AS TEXT`, Qdrant 1.20+ / `qdrant-edge` 0.10.0)
 
 ```sql
 CREATE INDEX ON COLLECTION docs FOR body TYPE text WITH (tokenizer = 'code', scoring = 'bm25');
@@ -53,9 +53,26 @@ PARAMS (weights = [0.75, 0.25])
 LIMIT 10;
 ```
 
-- `weights`: one finite, non-negative value per prefetch, in order; length must equal the prefetch count. Works for `FUSION RRF` and `FUSION DBSF` (weighted DBSF needs Qdrant 1.20.3+; edge rejects `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS`).
+- `weights`: one finite, non-negative value per prefetch, in order; length must equal the prefetch count. Works for `FUSION RRF` and `FUSION DBSF` (weighted DBSF needs Qdrant 1.20.3+; edge rejects `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS` because per-prefetch DBSF weights are not mapped to the engine yet).
 - `rrf_weights` is an RRF alias; setting both fails `QQL-VALIDATION-SEARCH-PARAM`. `weights` on a non-fusion query fails `QQL-PLAN-RRF-PARAMS`. `rrf_k` stays RRF-only. `qql fmt` emits `weights`.
 - Full leg shape: `PREFETCH (name WHERE f SCORE THRESHOLD n LOOKUP FROM c VECTOR v SHARD k)`. CTEs may prefetch earlier CTEs (coarse-to-fine). [Docs](https://qql.veristamp.in/docs/language/queries/#fusion-weights).
+
+## Prefetch scores (Qdrant 1.21)
+
+```sql
+WITH
+  dense AS (QUERY 'shoes' FROM products USING semantic AS DENSE LIMIT 100),
+  lexical AS (QUERY TEXT 'shoes' FROM products USING body AS TEXT LIMIT 100)
+QUERY FUSION DBSF FROM products
+PREFETCH (dense, lexical)
+PARAMS (weights = [0.75, 0.25], with_prefetch_scores = true)
+LIMIT 10;
+```
+
+- Syntax is `PARAMS (with_prefetch_scores = true|false)`, a boolean in the query tail; **not** a `WITH` clause. It is request-level: REST body top-level `with_prefetch_scores` (not `SearchParams`), gRPC `QueryPoints.with_prefetch_scores`. Set it on member queries inside a query `BATCH`; the `BATCH` header rejects it.
+- Valid on `/points/query` (and `/points/query/batch` members), not `/points/query/groups`. Rejections: `GROUP BY` and `CROSS RERANK` fail `QQL-VALIDATION-WITH-PREFETCH-SCORES`; `true` without `PREFETCH` fails the same (`HYBRID` expands to two prefetches); `PREFETCH` / `CROSS RERANK` sources fail `QQL-PLAN-PREFETCH-PARAMS`; `BATCH` header fails `QQL-VALIDATION-BATCH-PARAMS`; `QUERY POINTS` rejects `PARAMS` with `QQL-VALIDATION-POINTS-CLAUSE`. `false` without a prefetch is allowed and simply sends `false`.
+- Result: each hit's `prefetch` array mirrors the request prefetch tree at every nesting level. Element `i` is `{score, prefetch?}` or `null` (point absent from that stage). `score: null` = present without score (sample, order-by, no query); `0.0` is a valid score (test presence, not truthiness). Leaves omit `prefetch`; a single prefetch is still a one-element array. Scores are raw stage scores before parent rescoring; `FUSION DBSF` normalizes only the fused top-level score. Omitted/`false` requests omit the field.
+- Parity: REST, gRPC (`unset kind` = absent element, `Unscored` = `score: null`), and edge on `qdrant-edge` 0.10 return the same tree; `qql convert` decodes top-level `with_prefetch_scores`; SDKs expose `ScoredPoint.prefetch`; Python `ExecutionReport.from_results` accepts hit `prefetch`. [Docs](https://qql.veristamp.in/docs/language/queries/#prefetch-scores-qdrant-121).
 
 ## Rerank
 

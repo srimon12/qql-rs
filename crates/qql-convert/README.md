@@ -50,18 +50,22 @@ echo '{"method":"POST","path":"/collections/docs/points/query","body":{"limit":5
 echo '{"ids": [1]}' | qql convert --collection docs
 
 # JSONL capture from `qql record` — one request per line
-qql convert --collection docs capture.jsonl
+qql convert --collection docs capture.jsonl --out docs.qql --check
 ```
 
 Pair with the recorder for zero-code-change capture (see the
 [`qql-cli` recorder](https://github.com/srimon12/qql-rs/blob/main/crates/qql-cli/README.md#recorder-qql-record-built-in)):
 
 ```bash
-qql record --listen 127.0.0.1:6334 --target http://127.0.0.1:6333 \
+qql record --listen 127.0.0.1:6335 --target http://127.0.0.1:6333 \
   --out capture.jsonl --qql-out capture.qql
 # ... run the app ...
 qql convert --collection docs capture.jsonl   # replay/migrate later
 ```
+
+`qql convert --out <path>` writes atomically instead of stdout; `--check`
+validates conversion without printing, or with `--out` fails when the file is
+stale. `qql record` captures successful (2xx) collection/quota traffic only.
 
 ## Input shapes
 
@@ -92,13 +96,27 @@ qql convert --collection docs capture.jsonl   # replay/migrate later
 Markdown fences around any of the above are stripped as paste noise.
 
 Paste shapes reuse the same lowering as wrapped requests, so they cannot
-drift. Anything shell-dynamic fails closed instead of guessing: `$VAR` /
-`$(…)` / backticks, `--data @file` (paste the JSON inline), `|` / `&` /
-subshells, and `--data-urlencode` / `--config` / `-T` file flags. Collection
+drift. The CLI resolves `-d` / `--data*` / `--json` `@file` bodies from regular
+files (64 MiB cap) and resolves `$VAR` / `<VAR>` via `--var`; the library-level
+paste parser fails closed on shell-dynamic `$VAR` / `$(…)` / backticks, `|` /
+`&` / subshells, and `--data-urlencode` / `--config` / `-T` file flags. Collection
 segments that look like placeholders (`<your-collection>`,
 `{collection_name}`, `$COLLECTION`) are rejected with `InvalidField` on every
 path — including `--collection` — rather than emitting QQL that cannot
 re-parse.
+
+## Input-only legacy routes
+
+Older SDK traffic still converts: `POST /collections/{c}/points/{search,recommend,discover}`
+(and their `/batch` and `/groups` variants) are rewritten to the equivalent
+Query API request and decoded by the strict Query-API decoders, so they emit
+canonical `QUERY` / grouped `QUERY` / query `BATCH` statements. `PUT
+/collections/{c}/points/payload` lowers to a one-member `BATCH { UPDATE … SET
+PAYLOAD … OVERWRITE }` because `OVERWRITE` has no standalone REST route.
+Legacy routes are input-only: emitted QQL never plans back to them. The
+top-level REST `with_prefetch_scores` field decodes to `PARAMS
+(with_prefetch_scores = …)`; inside `params` or on `/query/groups` it fails
+closed with `InvalidField`.
 
 ## Errors
 

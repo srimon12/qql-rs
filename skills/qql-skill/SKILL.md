@@ -5,7 +5,7 @@ description: "Use QQL (Qdrant Query Language) to manage collections, upsert docu
 
 # QQL Skill
 
-Turn retrieval intent into valid, current QQL 1.9 (Qdrant `1.20.x`, pinned to `v1.20.3`; `qdrant-edge` `0.9.0`) and correct SDK calls.
+Turn retrieval intent into valid, current QQL 1.9 (Qdrant `1.21`, pinned to `v1.21.0`; `qdrant-edge` `0.10.0`) and correct SDK calls.
 
 - One grammar for search, hybrid, multivector, mutations, DDL, multitenancy; one transport-neutral plan (`PlannedOperation`) projected to REST, gRPC, or in-process edge.
 - Isolation is `inject_filter` on the AST (fail-closed). Routing is `SHARD '...'` or `stmt.shard_key`, never inside a filter.
@@ -45,6 +45,9 @@ Turn retrieval intent into valid, current QQL 1.9 (Qdrant `1.20.x`, pinned to `v
 | Strict tenant filter (1.20) | `WITH STRICT_MODE (enabled = true, require_tenant_filter = true)` |
 | Nested payload index (1.20) | `CREATE INDEX ON COLLECTION c FOR price TYPE float WITH (nested = 'offers')` |
 | BM25 text index (1.20) | `CREATE INDEX ON COLLECTION c FOR body TYPE text WITH (tokenizer = 'code', scoring = 'bm25')` |
+| Per-prefetch scores (1.21) | `... QUERY FUSION RRF FROM c PREFETCH (...) PARAMS (with_prefetch_scores = true) LIMIT n` |
+| Sparse search ceiling (1.21) | `... QUERY 'q' FROM c USING sparse PARAMS (max_sparse_dims = 64) LIMIT n` (not with `exact = true`) |
+| Rescoring strategy (1.21) | `CREATE\|ALTER COLLECTION c ... WITH PARAMS (rescoring_strategy = 'auto'\|'by_segment'\|'by_shard')` |
 
 `QUERY` returns payloads by default; only write `WITH PAYLOAD false`/`INCLUDE`/`EXCLUDE`, never a redundant `WITH PAYLOAD true`.
 
@@ -73,14 +76,18 @@ FROM <collection>
 | Key | Values / rule |
 |---|---|
 | `hnsw_ef`, `exact`, `indexed_only` | HNSW tuning |
+| `max_sparse_dims` | Positive integer sparse search ceiling (1.21); rejects `exact = true`; edge rejects |
 | `acorn`, `max_selectivity` | Filter-aware search; `max_selectivity` in `(0, 1]` needs `acorn = true` |
 | `quantization` | `{ignore, rescore, oversampling}` |
 | `idf` | `'global'` or `WHERE <filter>` (sparse IDF corpus; not isolation) |
 | `bm25_k`, `bm25_b` | `AS TEXT` queries only; `k >= 0`, `b` in `[0, 1]` |
 | `weights` | One finite non-negative weight per `PREFETCH` stage, `FUSION RRF` and `FUSION DBSF` (DBSF: 1.20.3+); `rrf_weights` = RRF alias, both together fail |
 | `rrf_k` | RRF only |
+| `with_prefetch_scores` | Boolean request-level field (1.21), not a `WITH` clause; `/points/query` and member queries of a query `BATCH` (not the header or groups; `true` needs a prefetch); rejects `GROUP BY`, `CROSS RERANK`, `PREFETCH` sources, `QUERY POINTS`; edge supports (qdrant-edge 0.10) |
 | `timeout`, `consistency` | Request-level; `consistency` = `majority\|quorum\|all\|N`; edge rejects |
 | `on_error` | Query `BATCH { ... }` header only: `'fail_batch'` (default) or `'fail_query'` (1.20.3+) |
+
+`with_prefetch_scores = true` gives each hit a `prefetch` array aligned to the request prefetch tree at every nesting level: element `i` is `{score, prefetch?}` or `null` (point absent from that stage). `score: null` = present without score (sample/order-by/no query); `0.0` is valid. Scores are raw stage scores before parent rescoring (DBSF normalizes only the fused top-level score). Leaves omit `prefetch`; a single prefetch is still a one-element array; disabled/omitted requests omit the field. Invalid placement: `QQL-VALIDATION-WITH-PREFETCH-SCORES` (GROUP BY, CROSS RERANK, `true` without prefetch), `QQL-PLAN-PREFETCH-PARAMS` (PREFETCH/CROSS RERANK sources), `QQL-VALIDATION-BATCH-PARAMS` (BATCH header), `QQL-VALIDATION-POINTS-CLAUSE` (QUERY POINTS). REST keeps it top-level (`QueryRequest.with_prefetch_scores`, not `SearchParams`); gRPC uses `QueryPoints.with_prefetch_scores`; REST/gRPC/edge return the same tree; `qql convert` decodes the top-level field. SDKs expose `ScoredPoint.prefetch`, and Python `ExecutionReport.from_results` accepts hit `prefetch`. Example: [qql-query.md](references/qql-query.md#prefetch-scores-qdrant-121).
 
 ## `WITH` blocks (DDL)
 
@@ -89,7 +96,7 @@ FROM <collection>
 | `WITH HNSW (...)` | `m`, `ef_construct`, `memory`, `indexing_algorithm`, `indexing_effort` (global or per vector) |
 | `WITH VECTOR (...)` | `datatype` (`float32\|float16\|uint8\|turbo4\|turbo8\|turbo16`), `memory` (`cold\|cached`; no `pinned`) |
 | `WITH QUANTIZATION (...)` | `type = scalar\|binary\|product\|turbo`, `bits`, `always_ram`, `memory` |
-| `WITH PARAMS (...)` | `shard_number`, `sharding_method`, `shard_keys`, `replication_factor`, `payload_memory`, `id_tracker_memory` |
+| `WITH PARAMS (...)` | `shard_number`, `sharding_method`, `shard_keys`, `replication_factor`, `payload_memory`, `id_tracker_memory`, `rescoring_strategy` (`auto`/`by_segment`/`by_shard`, 1.21) |
 | `WITH STRICT_MODE (...)` | `enabled`, `max_query_limit`, `require_tenant_filter` |
 | `WITH WAL` / `WITH METADATA` / `WITH OPTIMIZERS` | WAL is create-only |
 | `CREATE INDEX ... WITH (...)` | `is_tenant`, `prefix`, `tokenizer`, `scoring = 'bm25'`, `stopwords`, `memory`, `nested` |
@@ -114,7 +121,7 @@ A failing member returns `ok = false`, no `data`, message `QQL-BATCH-QUERY-ERROR
 |---|---|
 | REST | Full surface incl. `SHOW QUOTAS` / `SET QUOTA` |
 | gRPC | Same plan as proto; no quotas (`QQL-GRPC-QUOTA`) |
-| Edge (`qdrant-edge` 0.9.0) | No shards, quotas, `GROUP BY ... LOOKUP FROM`, PiPNN, strict mode, weighted DBSF, `fail_query` (`QQL-EDGE-UNSUPPORTED-*`). See [capabilities](https://qql.veristamp.in/docs/edge/capabilities/) |
+| Edge (`qdrant-edge` 0.10.0) | Supports `with_prefetch_scores` offline; rejects shards, quotas, `GROUP BY ... LOOKUP FROM`, PiPNN, strict mode, `rescoring_strategy`, `max_sparse_dims` (`QQL-EDGE-QUERY`), weighted DBSF, `fail_query` (`QQL-EDGE-UNSUPPORTED-*`). See [capabilities](https://qql.veristamp.in/docs/edge/capabilities/) |
 
 ## Routing table
 
@@ -124,7 +131,7 @@ A failing member returns `ok = false`, no `data`, message `QQL-BATCH-QUERY-ERROR
 | Filters incl. `MATCH SUBSTRING` | [qql-filters.md](references/qql-filters.md) | [filters](https://qql.veristamp.in/docs/language/filters/#match-a-substring) |
 | `SCROLL` / `COUNT` / `FACET` / `BATCH` | [qql-read.md](references/qql-read.md) | [data operations](https://qql.veristamp.in/docs/language/data-operations/), [scripts](https://qql.veristamp.in/docs/language/scripts-errors/) |
 | Upserts, payload / vector writes, deletes | [qql-mutations.md](references/qql-mutations.md) | [data operations](https://qql.veristamp.in/docs/language/data-operations/) |
-| Collections, indexes, 1.20 options, quotas | [qql-ddl.md](references/qql-ddl.md) | [1.20 options](https://qql.veristamp.in/docs/language/collections-indexes/#qdrant-120-collection-options) |
+| Collections, indexes, 1.20/1.21 options, quotas | [qql-ddl.md](references/qql-ddl.md) | [collection options](https://qql.veristamp.in/docs/language/collections-indexes/#qdrant-120-collection-options) |
 | Placeholders, binding, `PARAMS` | [qql-params.md](references/qql-params.md) | [binding](https://qql.veristamp.in/docs/language/queries/#parameter-binding--prepared-queries) |
 | Embedding roles, BM25, ColBERT, CLIP | [qql-embeddings.md](references/qql-embeddings.md) | [embeddings](https://qql.veristamp.in/docs/guides/embeddings-reranking/) |
 | Tenancy, `SHARD`, `inject_filter` | [qql-multitenancy.md](references/qql-multitenancy.md) | [multitenancy](https://qql.veristamp.in/docs/guides/multitenancy/), [filter injection](https://qql.veristamp.in/docs/guides/filter-injection/) |

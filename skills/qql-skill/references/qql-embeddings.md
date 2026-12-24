@@ -20,7 +20,7 @@ Offline (no schema) needs explicit `AS ...`; unknown kind fails `QQL-VECTOR-KIND
 | | Sparse vector (`USING sparse`) | Native text (`USING field AS TEXT`) |
 |---|---|---|
 | Needs | sparse vector column | `TYPE text` index with `scoring = 'bm25'` |
-| Engine | remote: `qdrant/bm25` inference `Document` (Qdrant 1.15+); edge: `EdgeBm25` | Qdrant `TextQuery` (1.20+ / `qdrant-edge` 0.9.0+) |
+| Engine | remote: `qdrant/bm25` inference `Document` (Qdrant 1.15+); edge: `EdgeBm25` | Qdrant `TextQuery` (1.20+ / `qdrant-edge` 0.10.0) |
 | Tuning | Qdrant inference `OPTIONS` | `PARAMS (bm25_k, bm25_b)` |
 | Fusion | hybrid / `PREFETCH` | `PREFETCH` stage |
 
@@ -32,7 +32,7 @@ Offline (no schema) needs explicit `AS ...`; unknown kind fails `QQL-VECTOR-KIND
 
 - Multivector is a dense role with multi shape (`WITH MULTIVECTOR (comparator = 'max_sim')`). Token dim must match the model. Host needs `embed_multi`, else pass `VECTOR [[...]]`. Edge: opt-in `multi_model`.
 - CLIP text and image share one dense space (`QUERY TEXT|IMAGE ... USING image`). Edge: opt-in `image_model`, local paths only.
-- `CROSS RERANK` needs `rerank_pairs` (edge: `reranker_model` / `rerank_endpoint`). `qql doctor` lists loaded hosts.
+- `CROSS RERANK` needs `rerank_pairs` (edge: `reranker_model` / `rerank_endpoint`). `qql doctor` lists loaded hosts; `qql check "<query>"` triages one query against live hosts.
 
 ## Embedder config
 

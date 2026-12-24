@@ -11,7 +11,7 @@ COUNT FROM sec10k WHERE tenant_id = 'honeywell' SHARD 'honeywell' WITH (exact = 
 FACET room_type FROM stays WHERE price < 150 SHARD 'tenant_1' LIMIT 5 EXACT true;
 ```
 
-- Scroll clause order: `WHERE`, `AFTER`, `ORDER BY ... [START FROM]`, `SHARD`, `WITH PAYLOAD`, `WITH VECTOR`, `LIMIT`.
+- Scroll clause order: `WHERE`, `AFTER`, `ORDER BY ... [START FROM]`, `SHARD`, `WITH PAYLOAD`, `WITH VECTOR`, `LIMIT`. `LIMIT 0` is rejected at parse (`QQL-PARSE-POSITIVE-INTEGER`); a zero or missing limit on a bound/planned statement fails `QQL-PLAN-SCROLL-LIMIT`.
 - `COUNT` may be approximate unless `WITH (exact = true)`. `FACET` aggregates in-engine (`report.facet()` → `[{value, count}]`).
 - Node offers `scrollCursor` / `scrollStream`; Python pages with `AFTER` loops.
 
@@ -28,6 +28,6 @@ BATCH { UPSERT INTO docs VALUES {id: 1, vector: [0.1]}; DELETE FROM docs WHERE i
 ```
 
 - One collection, one family (all queries or all mutations). Empty, nested, mixed, DDL, `SHOW`, `COUNT`, `SCROLL`, `FACET`, `SET QUOTA` members fail closed.
-- Query batches take `PARAMS` (`timeout`, `consistency`, `on_error`); mutation batches take `WAIT`. `WAIT false` sends `?wait=false`.
+- Query batches take header `PARAMS` (`timeout`, `consistency`, `on_error`); per-query keys such as `hnsw_ef`, `max_sparse_dims`, and `with_prefetch_scores` stay on member queries. Mutation batches take `WAIT`. `WAIT false` sends `?wait=false`.
 - `on_error = 'fail_query'` (Qdrant 1.20.3+): a failing member returns `ok = false` with typed `batch_error` (`QueryBatchError { code, message, point_id? }`) while others return hits. Default `'fail_batch'`. Anywhere but a query `BATCH` header → `QQL-VALIDATION-BATCH-ON-ERROR`; edge → `QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR` for `fail_query`. [Docs](https://qql.veristamp.in/docs/language/scripts-errors/#per-query-error-isolation-on_error).
 - Edge fans out per member. SDKs also auto-batch adjacent compatible statements.

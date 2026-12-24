@@ -2,7 +2,7 @@
 
 This document defines the meaning and validation rules of programs accepted by
 the canonical [`grammar.pest`](../grammar.pest) for the current language version
-**1.4** (see [`versioning.md`](versioning.md)). The fixture suite is normative:
+**1.9** (see [`versioning.md`](versioning.md)). The fixture suite is normative:
 valid fixtures must parse and plan, invalid cases must fail with their declared
 code, and canonical AST output must match `fixtures/expected`.
 
@@ -50,7 +50,9 @@ Vector values have three structural kinds:
 Dense and multidense components are finite binary32 values. Sparse indices are
 unsigned integers; sparse values are finite binary32 values; `indices` and
 `values` have equal length. A point may contain one unnamed vector or an object
-of arbitrary named vectors.
+of arbitrary named vectors. Non-finite vector literals in `UPSERT` /
+`UPDATE … SET VECTOR` fail at plan with `QQL-PLAN-NON-FINITE-VECTOR`
+(non-finite inference options/objects with `QQL-PLAN-NON-FINITE`).
 
 ## 3. Named vectors and roles
 
@@ -203,7 +205,7 @@ Request-level options (not body `SearchParams` on the wire):
 |---|---|---|
 | `timeout` | Positive integer seconds | REST query `timeout`; gRPC `timeout` |
 | `consistency` | Non-negative integer factor, or `majority` / `quorum` / `all` | REST query `consistency`; gRPC `read_consistency` |
-| `with_prefetch_scores` | Boolean; `true` requires at least one `PREFETCH`. Valid only on `/points/query`: rejected with `GROUP BY`, `CROSS RERANK`, `PREFETCH` sources, `QUERY POINTS`, and `BATCH` headers | REST body top-level `with_prefetch_scores` (not `SearchParams`); gRPC `QueryPoints.with_prefetch_scores` (`WithPrefetchScoresSelector`) |
+| `with_prefetch_scores` | Boolean; `true` requires at least one `PREFETCH`; `false` is a no-op without one. Valid only on `/points/query` (and member queries of `/points/query/batch`): rejected with `GROUP BY`, `CROSS RERANK`, `PREFETCH` sources, `QUERY POINTS`, and `BATCH` headers | REST body top-level `with_prefetch_scores` (not `SearchParams`); gRPC `QueryPoints.with_prefetch_scores` (`WithPrefetchScoresSelector`); edge (`qdrant-edge` 0.10) sends the same flag and returns the same hit tree |
 
 Body search parameters (OpenAPI `SearchParams`):
 
@@ -251,22 +253,31 @@ by the lowerer, so unknown keys fail `QQL-VALIDATION-SEARCH-PARAM`. Only
 `weights` length must equal the prefetch count. `weights` are valid only on
 `FUSION RRF` / `FUSION DBSF` (`QQL-PLAN-RRF-PARAMS`); `rrf_k` only on RRF. With
 `FUSION DBSF`, `weights` lowers to `{"dbsf": {"weights": […]}}` (REST) /
-`Query.dbsf` (gRPC), Qdrant 1.20.3; Qdrant Edge 0.9.0 has no weighted DBSF and
-fails `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS`. The formatter emits `weights`.
+`Query.dbsf` (gRPC), Qdrant 1.20.3; the edge backend does not map per-prefetch
+DBSF weights to `qdrant-edge` yet and fails `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS`.
+The formatter emits `weights`.
 
 `PARAMS (with_prefetch_scores = true | false)` (Qdrant 1.21) requests the
 score each point had in every `PREFETCH` stage. `true` requires at least one
 prefetch (a `HYBRID` query expands to two synthetic prefetches); `false` is
-harmless without one. Invalid placement fails
+harmless without one and sends an explicit `false`. Invalid placement fails
 `QQL-VALIDATION-WITH-PREFETCH-SCORES` (`GROUP BY`, `CROSS RERANK`, or `true`
-without a prefetch), `QQL-PLAN-PREFETCH-PARAMS` (`PREFETCH` sources), or
-`QQL-VALIDATION-BATCH-PARAMS` (a `BATCH` header; keep it on member queries).
+without a prefetch), `QQL-PLAN-PREFETCH-PARAMS` (`PREFETCH` / `CROSS RERANK`
+sources), `QQL-VALIDATION-BATCH-PARAMS` (a `BATCH` header; keep it on member
+queries), or `QQL-VALIDATION-POINTS-CLAUSE` (`QUERY POINTS` rejects `PARAMS`).
+A non-boolean value fails `QQL-VALIDATION-SEARCH-PARAM`.
 It lowers to the top-level REST body field `with_prefetch_scores` and gRPC
 `QueryPoints.with_prefetch_scores`. Hits carry a recursive `prefetch` array
-(`null` when the point did not come out of that stage; an object with
-`score: null` when the stage produces no score, plus optional nested
-`prefetch`). `qql-record`/`qql-convert` decodes the top-level REST field back
-to `PARAMS (with_prefetch_scores = …)`.
+aligned to the request prefetch tree (`null` when the point did not come out
+of that stage; an object with `score: null` when the stage produces no score,
+a preserved `0.0` score, and optional nested `prefetch` omitted on leaves; a
+single prefetch is still a one-element array; omitted/`false` omits the field).
+Recorded scores are raw stage scores before parent rescoring (DBSF normalizes
+only the fused top-level score). REST, gRPC (unset `kind` vs `Unscored`), and
+edge (`qdrant-edge` 0.10) normalize to the same tree.
+`qql-record`/`qql-convert` decodes the top-level REST field back to
+`PARAMS (with_prefetch_scores = …)` and fails closed when the field is nested
+in `params` or sent to `/points/query/groups`.
 
 `PARAMS (on_error = 'fail_batch' | 'fail_query')` (Qdrant 1.20.3) is valid only
 on a `BATCH { … }` query-batch header; on a single `QUERY`, a batch member, a
@@ -282,8 +293,8 @@ a typed `batch_error = {code, message, point_id?}` (`code` is `point_not_found` 
 parsed from REST `QueryResponse.error` / gRPC `BatchResult.error`. A failed
 member is never reported as empty hits; a malformed `error` object is an
 envelope error. Batch-wide failures (timeout, strict mode) still fail the whole
-batch. Qdrant Edge 0.9.0 runs `fail_batch` natively and rejects `fail_query`
-with `QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR`.
+batch. On edge (`qdrant-edge` 0.10), `fail_batch` fan-out runs and `fail_query`
+fails with `QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR`.
 
 ## 5. Filters and formulas
 
@@ -341,11 +352,15 @@ subtraction. Operators are left-associative. Division may carry
 fold n ≥ 1 operands — an empty operand list is a parse error
 (`QQL-PARSE-SYNTAX`); `ACOSH` is unary. Decay `scale` and
 `midpoint`/`decay` are numeric constants. `CASE WHEN` uses a QQL filter as its
-condition.
+condition. `GEO_DISTANCE` origin coordinates must be finite with latitude in
+`[-90, 90]` and longitude in `[-180, 180]`; violations fail plan with
+`QQL-PLAN-GEO-COORDS`.
 
 ## 6. Point operations and DDL
 
-`SCROLL` requires a positive `LIMIT`. `DELETE`, `CLEAR PAYLOAD`, and
+`SCROLL` requires a positive `LIMIT`: `LIMIT 0` fails at parse with
+`QQL-PARSE-POSITIVE-INTEGER`, and a zero or missing limit on a planned/bound
+statement fails `QQL-PLAN-SCROLL-LIMIT`. `DELETE`, `CLEAR PAYLOAD`, and
 `DELETE VECTOR` require `WHERE`. `UPDATE ... SET VECTOR` replaces vectors on
 one or more points: compact `SET VECTOR [name] = … WHERE id = …` is a single
 point (a name map `{dense: …, sparse: …}` is allowed on the right-hand side);
@@ -440,13 +455,16 @@ Dense `WITH VECTOR (datatype = …)` accepts `float32`, `float16`, `uint8`,
 TurboQuant `bits` accepts `1`, `1.5`, `2`, `4`, `8`. `WITH STRICT_MODE (…)`
 accepts `require_tenant_filter = true | false` (Qdrant 1.20). HNSW
 `indexing_algorithm` / `indexing_effort` (PiPNN) fail
-`QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM` on Qdrant Edge 0.9.0.
+`QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM` on the edge backend.
+`PARAMS (max_sparse_dims = …)` is rejected offline with `QQL-EDGE-QUERY`;
+`rescoring_strategy` is rejected on edge create (`QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS`)
+and alter (`QQL-EDGE-UNSUPPORTED-ALTER-PARAMS`).
 
 ### 6.3 Payload indexes
 
 Index options include `nested = '<array_path>'` (Qdrant 1.20 nested payload
 index over array elements; non-empty string; wired to the payload index
-`nested` JSON path on Qdrant Edge 0.9.0, where an unparsable path fails
+`nested` JSON path on Qdrant Edge 0.10.0, where an unparsable path fails
 `QQL-EDGE-CONFIG`) and are otherwise limited to boolean `is_tenant`, `on_disk`, `enable_hnsw`,
 `lowercase`, `ascii_folding`, `phrase_matching`, `lookup`, `range`,
 `is_principal`, and `prefix` (keyword prefix index); non-negative
@@ -616,7 +634,8 @@ invalid fixtures are normative for those cases.
 | `QQL-VALIDATION-RECOMMEND-STRATEGY` | Unknown `RECOMMEND STRATEGY` |
 | `QQL-VALIDATION-RERANK-USING` | `RERANK` requires `USING <vector>` |
 | `QQL-VALIDATION-SCORE` | A score threshold must be finite |
-| `QQL-VALIDATION-SEARCH-PARAM` | Unknown search parameter |
+| `QQL-VALIDATION-SEARCH-PARAM` | Unknown search parameter, non-boolean value for a boolean search parameter, or `max_sparse_dims` combined with `exact = true` |
+| `QQL-VALIDATION-BATCH-PARAMS` | `PARAMS` placement a batch cannot represent (per-query keys on a header, member timeout/consistency, mutation read opts) |
 | `QQL-VALIDATION-USING` | This query expression does not accept `USING` |
 | `QQL-VALIDATION-VECTOR` | Invalid vector value |
 | `QQL-PLAN-VECTOR-KIND` | Structural vector input and the declared `AS` role disagree |
@@ -630,12 +649,17 @@ invalid fixtures are normative for those cases.
 | `QQL-PLAN-CROSS-RERANK-PREFETCH` | `CROSS RERANK` requires at least one `PREFETCH` |
 | `QQL-PLAN-CROSS-RERANK-QUERY` | `CROSS RERANK` query text must not be empty |
 | `QQL-PLAN-FUSION-PREFETCH` | `FUSION` requires at least one prefetch |
+| `QQL-PLAN-GEO-COORDS` | `GEO_DISTANCE` origin coordinates are non-finite or outside latitude `[-90, 90]` / longitude `[-180, 180]` |
+| `QQL-PLAN-NON-FINITE-VECTOR` | An `UPSERT` / `UPDATE ... SET VECTOR` literal contains a non-finite vector element |
+| `QQL-PLAN-PARAMS` | A hand-built `PARAMS` combination the parser rejects (`max_selectivity` without `acorn`; `max_sparse_dims` below 1 or with `exact = true`) |
 | `QQL-PLAN-PREFETCH-CTE` | `PREFETCH` references an unknown CTE |
+| `QQL-PLAN-PREFETCH-PARAMS` | A `PREFETCH` source carries request-level `timeout` / `consistency` / `on_error` / `with_prefetch_scores` |
 | `QQL-PLAN-PREFETCH-GROUP` | `GROUP BY` is not supported inside a `PREFETCH` source |
 | `QQL-PLAN-RERANK-PREFETCH` | `RERANK` requires at least one `PREFETCH` |
 | `QQL-PLAN-RERANK-USING` | `RERANK` requires a non-empty `USING` vector name |
 | `QQL-PLAN-RRF-PARAMS` | `rrf_k` and `rrf_weights` are valid only with `RRF` fusion |
 | `QQL-PLAN-RRF-WEIGHTS` | `rrf_weights` length must equal the prefetch count |
+| `QQL-PLAN-SCROLL-LIMIT` | `SCROLL` has a zero `LIMIT` (hand-built/bound) or no resolvable `LIMIT` |
 | `QQL-PLAN-UNSUPPORTED-PREFETCH` | `POINTS` / `CROSS RERANK` are not supported inside `PREFETCH` |
 | `QQL-PLAN-VECTOR-DIFF` | An `ALTER COLLECTION` per-vector diff the wire cannot express (`datatype`), or a duplicate vector diff name |
 | `QQL-REST-CLIENT-SIDE` | The operation is executed client-side and has no single Qdrant REST route |

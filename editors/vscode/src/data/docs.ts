@@ -288,9 +288,9 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     title: "PARAMS",
     category: "Clause",
     summary:
-      "Generic `key = value` bag. Search/request params: `hnsw_ef`, `exact`, `quantization`, `acorn`, `max_selectivity`, `timeout`, `consistency`, `rrf_k`, `weights` (RRF + DBSF fusion weights, one per prefetch; `rrf_weights` is an RRF alias), `bm25_k` (>= 0) / `bm25_b` (0..1) for a native `USING <field> AS TEXT` query, and `on_error` = 'fail_batch' | 'fail_query' on a query `BATCH` header only. In DDL `WITH PARAMS (…)`: `id_tracker_memory` = cold | cached | pinned, `payload_memory`, `replication_factor`, ….",
+      "Generic `key = value` bag. Search/request params: `hnsw_ef`, `exact`, `quantization`, `acorn`, `max_selectivity`, `max_sparse_dims` (positive integer, not with `exact = true`, Qdrant 1.21), `timeout`, `consistency`, `rrf_k`, `weights` (RRF + DBSF fusion weights, one per prefetch; `rrf_weights` is an RRF alias), `bm25_k` (>= 0) / `bm25_b` (0..1) for a native `USING <field> AS TEXT` query, `with_prefetch_scores = true | false` (request-level, Qdrant 1.21, `/points/query` / query batch members, not groups), and `on_error` = 'fail_batch' | 'fail_query' on a query `BATCH` header only. In DDL `WITH PARAMS (…)`: `id_tracker_memory` = cold | cached | pinned, `payload_memory`, `replication_factor`, `rescoring_strategy` = 'auto' | 'by_segment' | 'by_shard' (Qdrant 1.21), ….",
     example:
-      "PARAMS (hnsw_ef = 128, acorn = true, max_selectivity = 0.4)\nPARAMS (rrf_k = 60, weights = [2, 1])\nPARAMS (bm25_k = 1.2, bm25_b = 0.75)\nWITH PARAMS (id_tracker_memory = 'cached')",
+      "PARAMS (hnsw_ef = 128, acorn = true, max_selectivity = 0.4)\nPARAMS (rrf_k = 60, weights = [2, 1])\nPARAMS (with_prefetch_scores = true)\nPARAMS (bm25_k = 1.2, bm25_b = 0.75)\nPARAMS (max_sparse_dims = 64)\nWITH PARAMS (id_tracker_memory = 'cached', rescoring_strategy = 'by_shard')",
   },
   ACORN: {
     title: "ACORN",

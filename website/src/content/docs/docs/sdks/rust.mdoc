@@ -161,8 +161,12 @@ The response model is closed (`ExecData` has no raw passthrough; the legacy
 `*_json` accessors are removed) and REST responses are parsed strictly per
 operation, failing closed with `QQL-BACKEND-ENVELOPE` on a missing or
 mistyped field. `SearchHit` carries `id`, `score`, `payload`, `collection`,
-and `vector` only — no `text`, `version`, or `shard_key`; derive text from
-`payload["text"]`:
+`vector`, and `prefetch` only — no `text`, `version`, or `shard_key`; derive
+text from `payload["text"]`. `prefetch: Option<Vec<Option<PrefetchResult>>>`
+is `None` unless `PARAMS (with_prefetch_scores = true)`; each
+`PrefetchResult { score: Option<f64>, prefetch: Option<Vec<Option<PrefetchResult>>> }`
+mirrors the request prefetch tree (`None` element = absent stage, `score: None`
+= present without score).
 
 ```rust
 let analysis = executor.explain_analyze(

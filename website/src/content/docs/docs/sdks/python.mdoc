@@ -213,13 +213,14 @@ from pyqql import Client, ExecutionReport
 
 client = Client("http://localhost:6333")
 
-# 1. Hits as native ScoredPoint objects (id, score, payload, text, collection, vector)
+# 1. Hits as native ScoredPoint objects (id, score, payload, text, collection, vector, prefetch)
 for hit in client.execute_hits("QUERY TEXT 'neural search' FROM docs LIMIT 5"):
     print(hit.id, hit.score, hit["title"])  # payload access via hit["key"]
     print(hit.text)        # derived from payload["text"], None when absent/non-string
     print(hit.collection)  # cross-collection source, else None
     print(hit.vector)      # WITH VECTOR only, else None
-    print(hit.without_payload())  # copy with payload stripped
+    print(hit.prefetch)    # PARAMS (with_prefetch_scores = true) only, else None
+    print(hit.without_payload())  # copy with payload stripped, prefetch kept
 
 # 2. Facet, count, point, and group accessors per statement index
 # Negative indexes count from the end (-1 is the last statement).
@@ -239,7 +240,8 @@ print(report.quotas())       # quota config dict or None
 
 # 3. Offline reports for tests/mocks: ExecutionReport.from_results([...])
 # with typed spec keys (hits / groups / count / facet / collections /
-# collection / shard_keys / quotas); dict hydration is removed.
+# collection / shard_keys / quotas); hit specs may carry `prefetch`
+# (list of {score, prefetch?} / None), matching ScoredPoint.prefetch.
 
 # 3. Per-result server telemetry (Qdrant time plus hardware and inference usage
 # when reported; None where the route reports nothing)
@@ -363,13 +365,13 @@ print(tokenize(query))
 | `Client.execute` / `execute_async` | report dictionary | Execute source, statements, or an array; choose sync or async host flow |
 | `Client.execute_hits` / `execute_async_hits` | `list[ScoredPoint]` | Skip the report when you only need typed hits |
 | `report.hits(stmt)` / `points` / `ids` / `facet` / `count` / `groups` / `collections` / `collection` / `shard_keys` / `quotas` | typed accessors | Read results per statement index without digging into `results` (negative index counts from the end; `groups` returns `[{id, hits: [ScoredPoint]}]`; see the API surface reference) |
-| `ExecutionReport.from_results([...])` | offline report | Build reports from typed `{operation, hits?, groups?, count?, facet?, collections?, collection?, shard_keys?, quotas?}` specs for tests/mocks |
+| `ExecutionReport.from_results([...])` | offline report | Build reports from typed `{operation, hits?, groups?, count?, facet?, collections?, collection?, shard_keys?, quotas?}` specs for tests/mocks; hits accept `prefetch` (`[{score, prefetch?} \| None]`) and reject malformed shapes with `TypeError` |
 | `report.telemetry` | per-result server telemetry | Qdrant `time_s` plus hardware and inference `usage` when reported |
 | `Client.scroll_cursor` / `Client.scroll_cursor_async` | sync and async generators of `ScoredPoint` | Lazily page a collection with `SCROLL ... AFTER :cursor` (at most one page buffered) |
 | `Client.explain_analyze` | plan + measured timings | Static plan, client phases, and server telemetry for one statement |
 | `pyqql.connect` + cursor | PEP 249-style driver | `execute`/`executemany`/`fetchone`/`fetchmany`/`fetchall`/`nextset`/iteration, `description`, `rowcount`; `commit()` no-op, `rollback()` raises |
 | `ScoredPoint.without_payload()` | payload-stripped copy | `scroll_cursor(with_payload=False)` path; `text` stays derived from the stripped payload |
-| `ScoredPoint` | native typed hit | `id`, `score` (f32 shortest round-trip), `payload`, `text` (derived from `payload["text"]`), `collection`, `vector`, and `hit["key"]` payload access |
+| `ScoredPoint` | native typed hit | `id`, `score` (f32 shortest round-trip), `payload`, `text` (derived from `payload["text"]`), `collection`, `vector`, `prefetch` (`None` unless `with_prefetch_scores`), and `hit["key"]` payload access |
 | `Client.explain` / `Client.compile` | plan or route dictionary | Inspect work before executing it (`Client.compile` accepts `params`) |
 | `parse(source)` | `list[Stmt]` | You need to inspect or mutate a statement |
 | `parse_json(source)` | JSON string of the AST array | Forward a parse over HTTP/IPC without Python object overhead |

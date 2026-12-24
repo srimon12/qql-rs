@@ -67,6 +67,17 @@ change. See [Collections and indexes](/docs/language/collections-indexes/#qdrant
 [Queries](/docs/language/queries/#fusion-weights), and
 [Scripts](/docs/language/scripts-errors/#per-query-error-isolation-on_error).
 
+Qdrant 1.21 additions also need no new keyword (QQL stays 1.9):
+`PARAMS (with_prefetch_scores = true|false)` returns recursive per-prefetch
+score trees ([Prefetch scores](/docs/language/queries/#prefetch-scores-qdrant-121));
+`PARAMS (max_sparse_dims = N)` caps approximate sparse search
+([Sparse search ceiling](/docs/language/queries/#sparse-search-ceiling-qdrant-121));
+`WITH PARAMS (rescoring_strategy = ...)` sets the collection's quantized
+rescoring strategy ([Collection options](/docs/language/collections-indexes/#qdrant-121-collection-options)).
+Plan-time guards reject `SCROLL LIMIT 0`, out-of-range `GEO_DISTANCE` origin
+coordinates, non-finite vectors in `UPSERT` / `UPDATE ... SET VECTOR`, and
+sparse Turbo datatypes.
+
 ## Lexical rules
 
 The script surface is strict: one statement per semicolon-separated element, at

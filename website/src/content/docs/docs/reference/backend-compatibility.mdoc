@@ -8,10 +8,11 @@ sidebar:
 Most QQL statements are transport-neutral. Differences come from backend
 capability, not a separate language dialect.
 
-The REST and gRPC transports target **Qdrant 1.20.x** (the bundled OpenAPI
-schema and public protobuf definitions are pinned to `v1.20.3`). Older servers
-may reject plan fields introduced in that generation; the edge backend is an
-in-process engine and does not depend on a server version.
+The REST and gRPC transports target **Qdrant 1.21** (the bundled OpenAPI
+schema and public protobuf definitions are pinned to `v1.21.0`). Servers from
+1.19 onward support the older surface; older servers may reject fields
+introduced in 1.20 / 1.21. The edge backend is an in-process engine on
+`qdrant-edge` `0.10.0` and does not depend on a server version.
 
 | Capability | REST | gRPC | Edge |
 |---|:---:|:---:|:---:|
@@ -22,7 +23,7 @@ in-process engine and does not depend on a server version.
 | Per-query sparse IDF (`PARAMS idf = …`) | yes | yes | yes |
 | Memory placement / `payload_memory` / dense `datatype` | yes | yes | partial |
 | Keyword index `prefix = true` | yes | yes | yes |
-| Text index `stemmer` / `stopwords` | yes | yes | yes (qdrant-edge 0.8+) |
+| Text index `stemmer` / `stopwords` | yes | yes | yes (`qdrant-edge` 0.10.0) |
 | MMR, recommend, formula, order-by, sample, context/discover | yes | yes | yes |
 | Quantization rescore / oversampling (`PARAMS quantization = {...}`) | yes | yes | yes |
 | Cross-encoder reranking (`CROSS RERANK`) | yes | yes | yes (client-side) |
@@ -34,7 +35,10 @@ in-process engine and does not depend on a server version.
 | `turbo8` / `turbo16` datatype, TurboQuant `bits = 8` (1.20) | yes | yes | datatypes yes |
 | `PARAMS (id_tracker_memory)`, `STRICT_MODE (require_tenant_filter)` (1.20) | yes | yes | no |
 | Nested payload index `WITH (nested = ...)` (1.20) | yes | yes | yes |
-| Weighted fusion `PARAMS (weights)` | RRF + DBSF (DBSF 1.20.3) | RRF + DBSF (DBSF 1.20.3) | RRF only |
+| Weighted fusion `PARAMS (weights)` | RRF + DBSF (DBSF 1.20.3) | RRF + DBSF (DBSF 1.20.3) | RRF only (DBSF weights not mapped yet) |
+| `PARAMS (with_prefetch_scores = true)` + recursive `prefetch` hits (1.21) | yes | yes | yes (`qdrant-edge` 0.10.0) |
+| `PARAMS (max_sparse_dims = N)` (1.21) | yes | yes | no (`QQL-EDGE-QUERY`) |
+| Collection `WITH PARAMS (rescoring_strategy = ...)` (1.21) | yes | yes | no (`QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS` / `-ALTER-PARAMS`) |
 | `SHOW QUOTAS` / `SET QUOTA` | yes | no | no |
 | Route affinity (`X-Qdrant-Route-Affinity`) | yes | yes | n/a |
 | Grouped search | yes | yes | yes (no `LOOKUP FROM`) |
@@ -43,8 +47,9 @@ in-process engine and does not depend on a server version.
 | `ALTER COLLECTION` | yes | yes | partial (HNSW/optimizers) |
 | Collection `PARAMS` (replication, sharding) | yes | yes | partial (`on_disk_payload` only) |
 | Point-ID query inputs | yes | yes | no |
-| ACORN search parameter | yes | yes | yes (qdrant-edge 0.8+) |
+| ACORN search parameter | yes | yes | yes (`qdrant-edge` 0.10.0) |
 | Cluster consistency/timeout fields | yes | yes | no |
+| `geo_distance` origin bounds, `SCROLL LIMIT 0`, non-finite vectors, sparse Turbo (1.21 validation guards) | parse/plan on all transports | parse/plan on all transports | parse/plan on all transports |
 
 Notes:
 
@@ -78,6 +83,25 @@ Notes:
 - **Memory placement on edge** may not honor every `memory` /
   `payload_memory` value on the underlying engine; prefer remote Qdrant when
   placement must match cluster semantics.
+- **Prefetch scores** (`PARAMS (with_prefetch_scores = true)`) are a top-level
+  REST `QueryRequest` field / gRPC `QueryPoints.with_prefetch_scores` selector,
+  not `SearchParams`. REST, gRPC, and edge return the same recursive tree:
+  prefetch-aligned arrays of `{score, prefetch?}` or `null`, with `score: null`
+  for present-but-unscored stages and `0.0` preserved. `qdrant-edge` `0.10.0`
+  executes it offline; `GROUP BY`, `CROSS RERANK`, `PREFETCH` sources,
+  `QUERY POINTS`, and `true` without a prefetch fail closed.
+- **`max_sparse_dims`** is sent in `SearchParams`; edge rejects it with
+  `QQL-EDGE-QUERY`. **`rescoring_strategy`** is a top-level collection
+  create/update field; edge has no params setter and rejects it on create and
+  alter.
+- **Snapshot `wait` proto sync**: the bundled `snapshots_service.proto`
+  includes Qdrant 1.21's optional `wait` flag on full/collection snapshot
+  create and delete messages. QQL exposes no snapshot create/delete RPC; its
+  snapshot surface is the REST shard download (`qql::snapshots::RemoteSnapshotClient`,
+  `qql edge bootstrap`).
+- **Transient retries**: `qql_core::error::is_retryable_status` treats HTTP
+  408, 425, 429, 500, 502, 503, and 504 as retryable; `qql migrate` and
+  `qql restore` retry those and transport failures with jittered backoff.
 
 The exact edge surface evolves with `qql-edge`; treat a plan or execution
 capability error as authoritative.

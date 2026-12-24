@@ -34,11 +34,14 @@ LIMIT 10;
 ```
 {% /qqlExample %}
 
-## Qdrant 1.19 / QQL 1.5 surface
+## Qdrant 1.19+ / QQL 1.5+ surface
 
 These statements require a Qdrant **1.19+** server for full semantics. Prefix
 and slice filters, IDF params, and memory placement parse on every backend;
-quotas are REST-only.
+quotas are REST-only. Qdrant 1.20 adds native text BM25 (`AS TEXT`), `MATCH
+SUBSTRING`, PiPNN, Turbo datatypes, and nested indexes; Qdrant 1.21 adds
+`with_prefetch_scores`, `max_sparse_dims`, and `rescoring_strategy` — see
+[Queries](/docs/language/queries/) and [Collections and indexes](/docs/language/collections-indexes/).
 
 {% qqlExample title="Prefix filter, slice, and sparse IDF" %}
 ```sql

@@ -329,6 +329,7 @@ QUERY FORMULA DATETIME_KEY('published_at') FROM docs LIMIT 1;
 ```ebnf
 search-params   = "(", search-param, { ",", search-param }, ")" ;
 search-param    = "hnsw_ef", "=", positive-integer
+                | "max_sparse_dims", "=", positive-integer
                 | "exact", "=", boolean
                 | "acorn", "=", boolean
                 | "max_selectivity", "=", number
@@ -336,7 +337,10 @@ search-param    = "hnsw_ef", "=", positive-integer
                 | "quantization", "=", object
                 | "rrf_k", "=", positive-integer
                 | "rrf_weights", "=", array
+                | "weights", "=", array
                 | "idf", "=", ( string | "global" | "WHERE", filter )
+                | "with_prefetch_scores", "=", boolean
+                | "on_error", "=", string
                 | "timeout", "=", positive-integer
                 | "consistency", "=", ( positive-integer | "majority" | "quorum" | "all" | string ) ;
 ```
@@ -345,12 +349,24 @@ search-param    = "hnsw_ef", "=", positive-integer
 
 | Param | Wire | Notes |
 |---|---|---|
-| `hnsw_ef`, `exact`, `acorn`, `max_selectivity`, `indexed_only`, `quantization`, `idf` | JSON body `params` | OpenAPI `SearchParams` (Qdrant ≥ 1.19 for `idf`) |
-| `rrf_k`, `rrf_weights` | Fusion body when RRF | |
+| `hnsw_ef`, `max_sparse_dims`, `exact`, `acorn`, `max_selectivity`, `indexed_only`, `quantization`, `idf` | JSON body `params` | OpenAPI `SearchParams` (Qdrant ≥ 1.19 for `idf`, ≥ 1.21 for `max_sparse_dims`) |
+| `rrf_k`, `weights` (`rrf_weights` alias) | Fusion body when RRF / DBSF | `weights` needs Qdrant 1.20.3 for DBSF; edge rejects weighted DBSF (`QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS`) |
+| `with_prefetch_scores` | REST **top-level body field** / gRPC `QueryPoints.with_prefetch_scores` | Qdrant 1.21; `/points/query` (and member queries of query `BATCH`), not `/points/query/groups`; rejects `GROUP BY`, `CROSS RERANK`, `PREFETCH` sources, `QUERY POINTS`, `BATCH` headers; `true` needs a `PREFETCH`; edge supports (`qdrant-edge` 0.10) |
 | `timeout` | REST **query string** `?timeout=N` / gRPC `timeout` field | Seconds, min 1; overrides global server timeout for this request |
 | `consistency` | REST **query string** `?consistency=` / gRPC `read_consistency` | Factor `N`, or `majority` \| `quorum` \| `all` (OpenAPI `ReadConsistency`) |
 
-`acorn = true` enables ACORN which estimates filter selectivity and adapts HNSW search. When `acorn = false`, ACORN is explicitly disabled. Optional `max_selectivity` is a number in `(0, 1]` and **requires** `acorn = true` (e.g. `PARAMS (acorn = true, max_selectivity = 0.4)`). Supported offline on qdrant-edge 0.8+.
+`acorn = true` enables ACORN which estimates filter selectivity and adapts HNSW search. When `acorn = false`, ACORN is explicitly disabled. Optional `max_selectivity` is a number in `(0, 1]` and **requires** `acorn = true` (e.g. `PARAMS (acorn = true, max_selectivity = 0.4)`). Supported offline on qdrant-edge 0.10.0.
+
+`max_sparse_dims` (Qdrant 1.21) is a positive integer sparse search ceiling and cannot combine with `exact = true` (`QQL-VALIDATION-SEARCH-PARAM` at parse; `QQL-PLAN-PARAMS` on a hand-built statement). Edge rejects it with `QQL-EDGE-QUERY`.
+
+`with_prefetch_scores = true | false` (Qdrant 1.21) returns each hit's score in every `PREFETCH` stage as a recursive `prefetch` array aligned to the request tree. Element `i` is `{score, prefetch?}` or `null` (absent from that stage); `score: null` means present without a score (sample/order-by/no query), `0.0` is a valid score, leaves omit `prefetch`, and a single prefetch is still a one-element array. Scores are raw stage scores before parent rescoring (DBSF normalizes only the top-level fused score). Omitting/`false` omits the field. Invalid placements fail `QQL-VALIDATION-WITH-PREFETCH-SCORES` (`GROUP BY`, `CROSS RERANK`, `true` without prefetch), `QQL-PLAN-PREFETCH-PARAMS` (`PREFETCH`/`CROSS RERANK` sources), `QQL-VALIDATION-BATCH-PARAMS` (`BATCH` header), or `QQL-VALIDATION-POINTS-CLAUSE` (`QUERY POINTS`). SDKs expose `ScoredPoint.prefetch`; `qql convert` decodes the top-level field.
+
+```sql
+QUERY FUSION RRF FROM docs
+  PREFETCH (QUERY [0.1, 0.2] FROM docs LIMIT 20)
+  PARAMS (with_prefetch_scores = true)
+  LIMIT 5;
+```
 
 `quantization` accepts a JSON object with `ignore`, `rescore`, and `oversampling` fields matching Qdrant's `QuantizationSearchParams`.
 
@@ -380,7 +396,7 @@ QUERY TEXT 'vector database' FROM docs USING sparse
 ```
 
 `idf` is `'global'` or `WHERE <filter>`. JSON corpus objects are rejected at
-parse (`QQL-VALIDATION-IDF`). Supported on remote Qdrant and on **qdrant-edge ≥ 0.8**.
+parse (`QQL-VALIDATION-IDF`). Supported on remote Qdrant and on **qdrant-edge 0.10.0**.
 
 ```sql
 -- Request timeout 30s + majority read consistency (remote Qdrant)
@@ -452,6 +468,13 @@ WHERE tenant_id = 'honeywell'
 SHARD 'honeywell'
 LIMIT 10;
 ```
+
+### Qdrant 1.21 validation guards
+
+- `GEO_DISTANCE` origin coordinates must be finite with `lat` in `[-90, 90]` and `lon` in `[-180, 180]` (`QQL-PLAN-GEO-COORDS`).
+- `SCROLL LIMIT 0` fails at parse (`QQL-PARSE-POSITIVE-INTEGER`); a zero or missing limit on a bound/planned statement fails `QQL-PLAN-SCROLL-LIMIT`.
+- Vector literals in `UPSERT` and `UPDATE ... SET VECTOR` must be finite (`QQL-PLAN-NON-FINITE-VECTOR`); non-finite inference options/objects fail `QQL-PLAN-NON-FINITE`.
+- Sparse vector/index datatypes accept `float32`, `float16`, `uint8` only; a Turbo datatype fails plan with `QQL-PLAN-COLLECTION-CONFIG` (dense supports `turbo4` / `turbo8` / `turbo16`, including on edge).
 
 ## Prefetch
 
@@ -700,8 +723,8 @@ CREATE COLLECTION qdocs (
 | Config block | `memory` | Other 1.19 keys |
 |--------------|----------|-----------------|
 | `WITH HNSW` | cold \| cached \| pinned | legacy `on_disk` still accepted |
-| `WITH VECTOR` | cold \| cached \| pinned | `datatype = 'float32'\|'float16'\|'uint8'\|'turbo4'` (aliases `f32`/`f16`/`u8`/`t4`) |
-| `WITH SPARSE` | cold \| cached \| pinned | `modifier`, `datatype` (no `turbo4` for sparse) |
+| `WITH VECTOR` | cold \| cached \| pinned | dense `datatype = 'float32'\|'float16'\|'uint8'\|'turbo4'\|'turbo8'\|'turbo16'` (aliases `f32`/`f16`/`u8`/`t4`/`t8`/`t16`) |
+| `WITH SPARSE` | cold \| cached \| pinned | `modifier`, `datatype` (`float32`/`float16`/`uint8`; sparse Turbo fails `QQL-PLAN-COLLECTION-CONFIG`) |
 | `WITH QUANTIZATION` | cold \| cached \| pinned | legacy `always_ram` still accepted |
 | `WITH PARAMS` | use **`payload_memory`** | cold \| cached only (`pinned` rejected) |
 | `CREATE INDEX … WITH` | cold \| cached \| pinned | keyword `prefix = true` |
@@ -728,6 +751,13 @@ UPSERT INTO docs VALUES {
 
 ### Collection Params
 
+Qdrant 1.21 adds `rescoring_strategy = 'auto' | 'by_segment' | 'by_shard'` to
+`WITH PARAMS (...)` on `CREATE COLLECTION` and `ALTER COLLECTION` (REST
+top-level `rescoring_strategy`, gRPC enum; invalid values fail
+`QQL-VALIDATION-CONFIG`). Edge rejects it on create
+(`QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS`) and alter
+(`QQL-EDGE-UNSUPPORTED-ALTER-PARAMS`).
+
 Shard configuration for multi-tenant isolation:
 
 ```sql
@@ -752,6 +782,7 @@ WITH PARAMS (
 | `shard_keys` | string / integer list | Tenant identifiers for custom sharding (integers route to numeric partitions) |
 | `read_fan_out_factor` | integer | Read fan-out factor (create values apply with a follow-up PATCH) |
 | `read_fan_out_delay_ms` | integer | Read fan-out delay (create values apply with a follow-up PATCH) |
+| `rescoring_strategy` | string | `'auto'` \| `'by_segment'` \| `'by_shard'` (Qdrant 1.21; CREATE and ALTER) |
 
 ### WAL, strict mode, and metadata blocks
 

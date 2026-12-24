@@ -138,7 +138,7 @@ The same structured fields are projected differently by each host binding.
 | `QQL-VALIDATION-RECOMMEND-STRATEGY` | Unknown `RECOMMEND STRATEGY` |
 | `QQL-VALIDATION-RERANK-USING` | `RERANK` requires `USING <vector>` |
 | `QQL-VALIDATION-SCORE` | A score threshold must be finite |
-| `QQL-VALIDATION-SEARCH-PARAM` | Unknown search parameter, out-of-range / non-numeric `bm25_k` (`>= 0`) or `bm25_b` (`0..=1`), `bm25_k` / `bm25_b` outside a native `AS TEXT` query, or `max_sparse_dims` combined with `exact = true` |
+| `QQL-VALIDATION-SEARCH-PARAM` | Unknown search parameter, out-of-range / non-numeric `bm25_k` (`>= 0`) or `bm25_b` (`0..=1`), `bm25_k` / `bm25_b` outside a native `AS TEXT` query, non-boolean `with_prefetch_scores`, or `max_sparse_dims` combined with `exact = true` |
 | `QQL-VALIDATION-SHARD-UNSUPPORTED` | A host binding tried to set `shardKey` on a statement type that cannot carry shard routing (e.g. DDL) |
 | `QQL-VALIDATION-SLICE` | `SLICE (total, index)` with `total < 1` or `index >= total` |
 | `QQL-VALIDATION-IDF` | `PARAMS (idf = …)` is not `'global'` or `WHERE <filter>` |
@@ -150,7 +150,7 @@ The same structured fields are projected differently by each host binding.
 | `QQL-VALIDATION-BATCH-EMPTY` | Empty `BATCH` block — at least one member statement is required |
 | `QQL-VALIDATION-BATCH-MEMBER` | `BATCH` member is not a batchable query or mutation |
 | `QQL-VALIDATION-BATCH-MIXED` | `BATCH` members mix collections or query/mutation families |
-| `QQL-VALIDATION-BATCH-PARAMS` | `PARAMS` timeout/consistency placed on a member instead of the `BATCH` header (or vice versa) |
+| `QQL-VALIDATION-BATCH-PARAMS` | `PARAMS` placement a batch cannot represent: per-query search keys on a `BATCH` header (keep them on member queries), member timeout/consistency instead of the header, or read opts on a mutation batch |
 | `QQL-VALIDATION-BATCH-WAIT` | `WAIT` placed on a member instead of the `BATCH` header, or on a query batch |
 | `QQL-VALIDATION-BATCH-ON-ERROR` | `PARAMS (on_error = ...)` used outside a query `BATCH { ... }` header (single `QUERY`, batch member, or mutation batch), or a mode other than `fail_batch` / `fail_query` |
 | `QQL-VALIDATION-ANALYZE-BATCH` | `EXPLAIN ANALYZE` does not support `BATCH` scripts; analyze single statements individually |
@@ -167,7 +167,7 @@ The same structured fields are projected differently by each host binding.
 | `QQL-UNKNOWN-VECTOR` | The explicit vector name does not exist in the collection |
 | `QQL-VECTOR-KIND` | The schema role conflicts with the requested role, or the kind is unresolved before embedding |
 | `QQL-PLAN-COLLECTION` | A query collection name must not be empty |
-| `QQL-PLAN-COLLECTION-CONFIG` | Invalid collection configuration value |
+| `QQL-PLAN-COLLECTION-CONFIG` | Invalid collection configuration value (including a sparse vector Turbo datatype or invalid `rescoring_strategy` on a hand-built statement) |
 | `QQL-PLAN-SHARD-KEY` | Unknown shard replica state |
 | `QQL-BATCH-CARDINALITY` | A batch RPC returned a different item count than the operations sent |
 | `QQL-BATCH-INVARIANT` | A mutation batch mixed collections or contained a non-mutation operation |
@@ -196,7 +196,7 @@ The same structured fields are projected differently by each host binding.
 | `QQL-PLAN-POINT-ID` | A string point ID is not a UUID; point IDs must be unsigned integers or UUIDs |
 | `QQL-PLAN-PREFETCH-CTE` | `PREFETCH` references an unknown CTE |
 | `QQL-PLAN-PREFETCH-GROUP` | `GROUP BY` is not supported inside a `PREFETCH` source |
-| `QQL-PLAN-PREFETCH-PARAMS` | A `PREFETCH` source carries request-level `timeout` / `consistency`, which prefetch stages cannot express |
+| `QQL-PLAN-PREFETCH-PARAMS` | A `PREFETCH` source (or `CROSS RERANK` candidate stage) carries request-level `timeout` / `consistency` / `on_error` / `with_prefetch_scores`, which prefetch stages cannot express |
 | `QQL-PLAN-PREFETCH-SHARD` | A `PREFETCH` source carries `SHARD` routing, which prefetch stages cannot express |
 | `QQL-PLAN-QUOTA` | Invalid `SET QUOTA` key or out-of-range percent |
 | `QQL-PLAN-RANGE-TYPE` | A range bound resolved to a non-scalar value; expected a number, string, or datetime |
@@ -204,7 +204,7 @@ The same structured fields are projected differently by each host binding.
 | `QQL-PLAN-RERANK-PREFETCH` | `RERANK` requires at least one `PREFETCH` |
 | `QQL-PLAN-RERANK-USING` | `RERANK` requires a non-empty `USING` vector name |
 | `QQL-PLAN-RRF-PARAMS` | `rrf_k` and `rrf_weights` are valid only with `RRF` fusion |
-| `QQL-PLAN-SCROLL-LIMIT` | `SCROLL` has no resolvable `LIMIT` (an unbound placeholder or hand-built statement) |
+| `QQL-PLAN-SCROLL-LIMIT` | `SCROLL` has a zero `LIMIT` (hand-built/bound statement) or no resolvable `LIMIT` (an unbound placeholder or hand-built statement) |
 | `QQL-PLAN-RRF-WEIGHTS` | `rrf_weights` length must equal the prefetch count |
 | `QQL-PLAN-SERIALIZE` | A plan IR request body failed JSON serialization (a `Serialize` regression) |
 | `QQL-PLAN-SLICE` | `SLICE` bounds violate OpenAPI `Slice` (`total` uint32, `total >= 1`, `index < total`) |
@@ -356,11 +356,11 @@ usually carry a remediation hint pointing at remote Qdrant.
 | `QQL-EDGE-UNSUPPORTED-SHARD` | `SHARD` routing or collection sharding options are not available offline |
 | `QQL-EDGE-UNSUPPORTED-SHARD-KEY` | `CREATE` / `DROP SHARD KEY` are not available offline |
 | `QQL-EDGE-UNSUPPORTED-GROUP-LOOKUP` | `GROUP BY … LOOKUP FROM`; qdrant-edge has no lookup collection |
-| `QQL-EDGE-UNSUPPORTED-ALTER-PARAMS` | `ALTER COLLECTION … WITH PARAMS`; qdrant-edge has no params setter |
+| `QQL-EDGE-UNSUPPORTED-ALTER-PARAMS` | `ALTER COLLECTION … WITH PARAMS` (including `rescoring_strategy`); qdrant-edge has no params setter |
 | `QQL-EDGE-UNSUPPORTED-ALTER-QUANTIZATION` | `ALTER COLLECTION … QUANTIZATION`; qdrant-edge has no quantization setter |
 | `QQL-EDGE-UNSUPPORTED-VECTOR-DIFF` | Per-vector `ALTER COLLECTION … WITH VECTOR (<name>)` fields other than `hnsw_config` (`quantization_config` / `on_disk` / `memory`); qdrant-edge exposes `set_vector_hnsw_config` only |
 | `QQL-EDGE-UNSUPPORTED-SPARSE-DIFF` | Per-sparse-vector `ALTER COLLECTION … WITH SPARSE (<name>)`; qdrant-edge has no sparse vector config setter |
-| `QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS` | Create-time `WITH PARAMS` keys other than `on_disk_payload` (replication, fan-out, payload memory) |
+| `QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS` | Create-time `WITH PARAMS` keys other than `on_disk_payload` (replication, fan-out, payload memory, `rescoring_strategy`) |
 | `QQL-EDGE-UNSUPPORTED-OPTIMIZER-KEY` | `OPTIMIZERS` keys qdrant-edge excludes (`memmap_threshold`, `flush_interval_sec`, `max_optimization_threads`) |
 | `QQL-EDGE-UNSUPPORTED-TIMEOUT` | `PARAMS (timeout = ...)` is not available offline |
 | `QQL-EDGE-UNSUPPORTED-CONSISTENCY` | `PARAMS (consistency = ...)` is not available offline |
@@ -368,12 +368,12 @@ usually carry a remediation hint pointing at remote Qdrant.
 | `QQL-EDGE-UNSUPPORTED-QUOTA` | `SHOW QUOTAS` / `SET QUOTA` require cluster REST `/quotas` |
 | `QQL-EDGE-UNSUPPORTED-RECOMMEND-STRATEGY` | `RECOMMEND STRATEGY average_vector`; offline supports `best_score` and `sum_scores` only |
 | `QQL-EDGE-UNSUPPORTED-POINT-REF` | Point-ID query inputs need materialized vectors offline |
-| `QQL-EDGE-UNSUPPORTED-FORMULA-FUNCTION` | `MAX` / `MIN` / `ACOSH` formula functions; qdrant-edge 0.8 has no such `Expression` variants |
+| `QQL-EDGE-UNSUPPORTED-FORMULA-FUNCTION` | `MAX` / `MIN` / `ACOSH` formula functions are not mapped to the edge engine yet |
 | `QQL-EDGE-UNSUPPORTED-ROUTE` | The planned operation has no edge route implementation (defensive fallback) |
 | `QQL-EDGE-UNSUPPORTED-METADATA` | `WITH METADATA` is not available offline |
-| `QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM` | `WITH HNSW (indexing_algorithm / indexing_effort)` is not available offline; qdrant-edge 0.9.0 has no PiPNN builder |
-| `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS` | `FUSION DBSF` with `PARAMS (weights = [...])`; qdrant-edge 0.9.0 DBSF is unweighted |
-| `QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR` | `BATCH { ... } PARAMS (on_error = 'fail_query')` is not available offline; qdrant-edge 0.9.0 has no typed per-query batch errors |
+| `QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM` | `WITH HNSW (indexing_algorithm / indexing_effort)` is not mapped to `qdrant-edge` yet |
+| `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS` | `FUSION DBSF` with `PARAMS (weights = [...])`; per-prefetch DBSF weights are not mapped to the engine yet |
+| `QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR` | `BATCH { ... } PARAMS (on_error = 'fail_query')` is not available offline; edge batch fan-out has no per-query isolation (`fail_batch` works) |
 | `QQL-EDGE-UNSUPPORTED-STRICT-MODE` | `WITH STRICT_MODE` policy enforcement is not available offline |
 | `QQL-EDGE-UNSUPPORTED-WAL` | Per-collection `WITH WAL` settings are not available offline |
 | `QQL-EDGE-INVALID-POINT-ID` | Offline point IDs accept unsigned integers or UUIDs only |
@@ -403,7 +403,7 @@ Operational failures keep their dedicated codes: collection lifecycle
 `QQL-EDGE-CLOSE`), storage I/O (`QQL-EDGE-CREATE-DIR`, `QQL-EDGE-READ-DIR`,
 `QQL-EDGE-DIR-ENTRY`, `QQL-EDGE-SPAWN`, `QQL-EDGE-CONFIG`), vector handling
 (`QQL-EDGE-VECTOR`, `QQL-EDGE-MISSING-VECTOR`, `QQL-EDGE-FIELD-NAME`), filters
-(`QQL-EDGE-FILTER-CONVERT`), query conversion (`QQL-EDGE-QUERY`), embedding
+(`QQL-EDGE-FILTER-CONVERT`), query conversion (`QQL-EDGE-QUERY`, including the rejected `PARAMS (max_sparse_dims = ...)`), embedding
 (`QQL-EDGE-EMBED`), and mutations that require a target
 (`QQL-EDGE-DELETE-REQUIRES-TARGET`, `QQL-EDGE-CLEAR-PAYLOAD-REQUIRES-TARGET`,
 `QQL-EDGE-DELETE-PAYLOAD-REQUIRES-TARGET`, `QQL-EDGE-DELETE-VECTORS-REQUIRES-TARGET`,

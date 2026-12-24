@@ -5,11 +5,11 @@ Local QQL for Python: **qdrant-edge + FastEmbed**, zero remote Qdrant.
 ## Proposition
 
 Same QQL language as `pyqql`, but storage and (optionally) embeddings run
-**in-process** (qdrant-edge **0.8**). Ideal for demos, CI, air-gapped tools.
+**in-process** (qdrant-edge **0.10**). Ideal for demos, CI, air-gapped tools.
 Cluster-only features (custom `SHARD`, `GROUP BY … LOOKUP FROM`, **`SHOW
 QUOTAS` / `SET QUOTA`**, …) fail with stable `QQL-EDGE-UNSUPPORTED-*` codes.
-Sparse `PARAMS (idf = …)`, ACORN search params, `GROUP BY`, and
-HNSW/optimizer `ALTER COLLECTION` are supported offline.
+Sparse `PARAMS (idf = …)`, ACORN search params, `PARAMS (with_prefetch_scores)`,
+`GROUP BY`, and HNSW/optimizer `ALTER COLLECTION` are supported offline.
 
 ## Install
 
@@ -57,7 +57,6 @@ client = pyqql_edge.local_executor("./qdrant_data", wal_segment_mb=8)
 
 `None` (the default) keeps the 32 MiB engine default. Zero, negative,
 fractional, or overflowing values fail closed with `QQL-VALIDATION-CONFIG`.
-qdrant-edge 0.8's own Python binding does not expose this knob.
 
 ## API
 
@@ -79,7 +78,9 @@ qdrant-edge 0.8's own Python binding does not expose this knob.
 | Point IDs | Integers or UUIDs only |
 | HYBRID queries | Specify `USING dense` / `USING sparse` / hybrid forms |
 | `SHARD`, quotas | Unsupported offline — use remote Qdrant (`QQL-EDGE-UNSUPPORTED-*`) |
-| Sparse `idf` | Supported (qdrant-edge 0.8) |
+| Sparse `idf` | Supported (qdrant-edge 0.10) |
+| `with_prefetch_scores` | Supported (`ScoredPoint.prefetch`; `ExecutionReport.from_results` accepts hit `prefetch`) |
+| `max_sparse_dims`, `rescoring_strategy` | Rejected offline (`QQL-EDGE-QUERY` / `QQL-EDGE-UNSUPPORTED-*`) |
 | Models | Locked at executor construction |
 | Lifetime | Call `close()` before deleting `data_dir` |
 

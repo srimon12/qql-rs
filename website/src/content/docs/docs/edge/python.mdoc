@@ -105,8 +105,7 @@ qdrant-edge pre-allocates each WAL segment (default 32 MiB), which dominates
 the on-disk footprint of small embedded shards. Set `wal_segment_mb` (whole
 MiB `>= 1`) to shrink it; it seeds the collection's `edge_config.json`, a
 persisted capacity wins on later constructions, and invalid values fail closed
-with `QQL-VALIDATION-CONFIG`. qdrant-edge 0.8's own Python binding cannot set
-this.
+with `QQL-VALIDATION-CONFIG`.
 
 ### `http_executor()`
 

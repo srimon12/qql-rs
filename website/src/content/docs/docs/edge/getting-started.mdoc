@@ -19,7 +19,7 @@ cargo install qql-cli --locked --features edge
 {% /terminal %}
 
 The binary is `~/.cargo/bin/qql`. Check it with `qql version`. It reports the enabled `features` array. Contributors building from a local checkout can `git clone` the repo and `cargo build` with the edge feature, then use `target/release/qql`. A default build without the flag would
-answer `qql --edge exec "SHOW COLLECTIONS"` with:
+answer `qql --edge run "SHOW COLLECTIONS"` with:
 
 {% terminal title="Edge disabled" %}
 edge support is not installed; reinstall qql-cli with --features edge
@@ -39,7 +39,7 @@ The command confirms where it saved the file and how to use it:
 
 {% terminal title="Config confirmation" %}
 Saved edge configuration to /home/you/.qql/edge.json
-Use it with: qql --edge exec "SHOW COLLECTIONS"
+Use it with: qql --edge run "SHOW COLLECTIONS"
 {% /terminal %}
 
 For a full list of flags and environment variables, see the
@@ -76,7 +76,7 @@ QUERY 'local vector search' FROM docs USING dense LIMIT 5;
 {% /qqlExample %}
 
 {% terminal title="Execute the script against edge" %}
-qql --edge execute first-local.qql
+qql --edge run first-local.qql
 {% /terminal %}
 
 You can also run the interactive REPL entirely offline:

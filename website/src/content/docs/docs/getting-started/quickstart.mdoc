@@ -13,10 +13,11 @@ need no embedder, then add text embeddings once Ollama is running.
 1. Start Qdrant
 
    {% terminal title="Qdrant" %}
-   docker run --rm -p 6333:6333 -p 6334:6334 qdrant/qdrant:v1.19.0
+   docker run --rm -p 6333:6333 -p 6334:6334 qdrant/qdrant:v1.21.0
    {% /terminal %}
 
-   QQL requires Qdrant 1.19.0 or newer. The tag above pins the version.
+   QQL targets Qdrant 1.21.0 (servers 1.19+ support the older features). The
+   tag above pins the API version.
 
 2. Query with literal vectors (no embedder)
 
@@ -108,7 +109,8 @@ qql run quickstart.qql
 {% /terminal %}
 
 Use `qql explain "QUERY ..."` to inspect a plan offline without sending it to Qdrant.
-Use `qql doctor "QUERY ..."` (or `qql check`) to triage format, explain, embedder dim, vector
+Use `qql check "QUERY ..."` (accepts a query, file, or `-`; `qql doctor "QUERY ..."`
+remains a compatibility alias) to triage format, explain, embedder dim, vector
 topology, and backend health in one pass.
 
 ## Already have a Qdrant application?
@@ -118,11 +120,9 @@ live application and captures what it sends, and `qql convert` turns that
 captured REST JSON into the QQL statements above.
 
 {% terminal title="Capture live traffic, then convert" %}
-cargo install qql-cli --locked --features record
-# ... or from a local checkout: cargo build --release -p qql-cli --features record
-
-# Qdrant keeps its address; point the app at the recorder.
-qql record --listen 127.0.0.1:6334 --target http://127.0.0.1:6333 \
+# qql record and qql convert are built into the standard CLI (no extra feature)
+# Qdrant keeps its address; point the app at the recorder (default :6335).
+qql record --listen 127.0.0.1:6335 --target http://127.0.0.1:6333 \
   --out capture.jsonl --qql-out capture.qql
 
 # Review the captured requests as QQL.

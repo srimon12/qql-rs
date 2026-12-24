@@ -1,7 +1,7 @@
 # WebAssembly SDK (`qql-wasm`) Quick Reference
 
 WASM bindings for browsers and edge runtimes (Cloudflare Workers, Vercel Edge,
-Deno, Bun), executing against Qdrant over `fetch`. Targets **Qdrant 1.20.3 / QQL 1.9**.
+Deno, Bun), executing against Qdrant over `fetch`. Targets **Qdrant 1.21.0 / QQL 1.9**.
 This file covers the WASM host surface only. Language rules live in the
 `qql-*.md` references and the website docs linked at the bottom.
 
@@ -58,8 +58,10 @@ goes to Qdrant as a server-side inference `Document`; WASM has no client-side BM
 | `isValid`, `tokenize`, `stmt.toJson()`, `stmt.toObject()`, `stmt.toString()` | offline helpers |
 
 Raw `execute` returns a plain `ExecutionReport`: `ok`, `results`
-(`ExecResponse[]`), `succeeded`, `failed`, `telemetry`. For typed accessors
-import the DX layer:
+(`ExecResponse[]`), `succeeded`, `failed`, `telemetry`. `ScoredPoint.prefetch`
+in the DX layer is `null` unless requested; with `PARAMS (with_prefetch_scores = true)`
+it is an array of `{score, prefetch?}` objects or `null` entries matching the
+request prefetch tree. For typed accessors import the DX layer:
 
 ```js
 import { ExecutionReport, executeHits, scrollCursor, scrollStream, buildError } from "qql-wasm/dx";
@@ -90,10 +92,11 @@ interface QueryBatchError {
 
 This is separate from the client option `onError: "stop" | "continue"`.
 
-## Modern snippet (Qdrant 1.20.3)
+## Modern snippet (Qdrant 1.21)
 
 ```js
 import init, { Client } from "qql-wasm";
+import { ExecutionReport } from "qql-wasm/dx";
 await init();
 const client = new Client("http://localhost:6333", null);
 
@@ -106,20 +109,22 @@ const bm25 = await client.execute(
   { params: { q: "vector databases" } },
 );
 
-// Hybrid weighted DBSF: one weight per PREFETCH leg, in PREFETCH order
+// Hybrid weighted DBSF with per-prefetch scores (Qdrant 1.21)
 const fused = await client.execute(`
   WITH
     dense   AS (QUERY TEXT :q FROM docs USING dense  LIMIT 100),
     lexical AS (QUERY TEXT :q FROM docs USING body AS TEXT LIMIT 100)
   QUERY FUSION DBSF FROM docs PREFETCH (dense, lexical)
-  PARAMS (weights = [0.75, 0.25]) LIMIT 10
+  PARAMS (weights = [0.75, 0.25], with_prefetch_scores = true) LIMIT 10
 `, { params: { q: "vector databases" } });
+const prefixScores = new ExecutionReport(fused).hits(0)[0].prefetch;
 
-// turbo8 storage + PiPNN graph-build controls
-await client.execute(`
-  CREATE COLLECTION vecs (dense VECTOR(384, COSINE) WITH VECTOR (datatype = 'turbo8'))
-  WITH HNSW (indexing_algorithm = 'auto', indexing_effort = 'medium')
-`);
+// Qdrant 1.21 collection rescoring strategy + sparse search ceiling
+await client.execute("ALTER COLLECTION docs WITH PARAMS (rescoring_strategy = 'by_shard')");
+await client.execute(
+  "QUERY TEXT :q FROM docs USING sparse PARAMS (max_sparse_dims = 64) LIMIT 10",
+  { params: { q: "vector databases" } },
+);
 ```
 
 Use `PARAMS (weights = [...])` for fusion weights. The old AST JSON key
