@@ -1,5 +1,11 @@
 //! Migration options, quantization overrides, and progress/stats types.
 
+use std::fmt;
+use std::path::PathBuf;
+
+use serde::{Deserialize, Serialize};
+
+use super::filter::where_predicate;
 pub use crate::bulk::DEFAULT_BULK_INDEXING_THRESHOLD;
 
 /// Default upsert batch size (Qdrant bulk-upload guidance: 64–256).
@@ -30,13 +36,22 @@ impl MissingShardKey {
         if raw.eq_ignore_ascii_case("skip") {
             return Ok(Self::Skip);
         }
-        if let Some(value) = raw
-            .strip_prefix("default=")
-            .or_else(|| raw.strip_prefix("DEFAULT="))
+        if let Some((prefix, value)) = raw.split_once('=')
+            && prefix.trim().eq_ignore_ascii_case("default")
         {
             return Ok(Self::Default(parse_shard_key_literal(value)));
         }
         Err("expected error, skip, or default=<key> (e.g. default=unknown or default=0)".into())
+    }
+}
+
+impl fmt::Display for MissingShardKey {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Error => f.write_str("error"),
+            Self::Skip => f.write_str("skip"),
+            Self::Default(key) => write!(f, "default={key}"),
+        }
     }
 }
 
@@ -52,8 +67,46 @@ pub fn parse_shard_key_literal(raw: &str) -> qql_core::ast::ShardKey {
     qql_core::ast::ShardKey::Keyword(raw.to_string())
 }
 
+/// Typed identity of a migrate endpoint (checkpoint + same-backend checks).
+///
+/// A remote endpoint is its normalized URL (trimmed, no trailing slash, ASCII
+/// lower-case); an edge endpoint is the local data directory. Keeping the two
+/// apart means `--source-edge --target-url <url>` never collides with the
+/// global `--url` default.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EndpointId {
+    /// Remote Qdrant (REST/gRPC) by normalized URL.
+    Remote(String),
+    /// Local qql-edge data directory.
+    Edge(PathBuf),
+}
+
+impl EndpointId {
+    /// Remote endpoint from a user URL. Trailing slashes and case are ignored.
+    pub fn remote(url: &str) -> Self {
+        Self::Remote(url.trim().trim_end_matches('/').to_ascii_lowercase())
+    }
+
+    /// Edge endpoint from a data directory (canonicalized when it exists).
+    pub fn edge(dir: impl Into<PathBuf>) -> Self {
+        let dir = dir.into();
+        Self::Edge(std::fs::canonicalize(&dir).unwrap_or(dir))
+    }
+}
+
+impl fmt::Display for EndpointId {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Remote(url) => f.write_str(url),
+            Self::Edge(dir) => write!(f, "edge:{}", dir.display()),
+        }
+    }
+}
+
 /// In-flight quantization applied to `CREATE COLLECTION` on the target.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum QuantizeKind {
     /// Scalar int8 quantization.
     Scalar,
@@ -66,7 +119,8 @@ pub enum QuantizeKind {
 }
 
 impl QuantizeKind {
-    /// Canonical name used in QQL `type = '…'` and fingerprints.
+    /// Canonical name used in QQL `type = '…'`.
+    #[cfg(test)]
     pub fn as_str(&self) -> &'static str {
         match self {
             Self::Scalar => "scalar",
@@ -77,8 +131,121 @@ impl QuantizeKind {
     }
 }
 
+/// Product quantization compression ratio (`--quantize-compression`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, clap::ValueEnum)]
+pub enum ProductCompression {
+    /// 4x compression.
+    #[value(name = "x4")]
+    #[serde(rename = "x4")]
+    X4,
+    /// 8x compression.
+    #[value(name = "x8")]
+    #[serde(rename = "x8")]
+    X8,
+    /// 16x compression (default).
+    #[default]
+    #[value(name = "x16")]
+    #[serde(rename = "x16")]
+    X16,
+    /// 32x compression.
+    #[value(name = "x32")]
+    #[serde(rename = "x32")]
+    X32,
+}
+
+impl ProductCompression {
+    /// OpenAPI `CompressionRatio` label.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::X4 => "x4",
+            Self::X8 => "x8",
+            Self::X16 => "x16",
+            Self::X32 => "x32",
+        }
+    }
+}
+
+/// Binary quantization storage encoding (`--quantize-encoding`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+#[value(rename_all = "snake_case")]
+pub enum BinaryEncoding {
+    /// One bit per dimension (default).
+    #[default]
+    OneBit,
+    /// Two bits per dimension.
+    TwoBits,
+    /// One and a half bits per dimension.
+    OneAndHalfBits,
+}
+
+impl BinaryEncoding {
+    /// OpenAPI `BinaryQuantizationEncoding` label.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::OneBit => "one_bit",
+            Self::TwoBits => "two_bits",
+            Self::OneAndHalfBits => "one_and_half_bits",
+        }
+    }
+}
+
+/// Turbo quantization bit width (`--quantize-bits`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, clap::ValueEnum)]
+pub enum TurboBits {
+    /// 1 bit.
+    #[value(name = "1")]
+    #[serde(rename = "1")]
+    One,
+    /// 1.5 bits.
+    #[value(name = "1.5")]
+    #[serde(rename = "1.5")]
+    OneAndHalf,
+    /// 2 bits (default).
+    #[default]
+    #[value(name = "2")]
+    #[serde(rename = "2")]
+    Two,
+    /// 4 bits.
+    #[value(name = "4")]
+    #[serde(rename = "4")]
+    Four,
+}
+
+impl TurboBits {
+    /// OpenAPI `bitsN` label the plan serializes.
+    pub fn as_label(self) -> &'static str {
+        match self {
+            Self::One => "bits1",
+            Self::OneAndHalf => "bits1_5",
+            Self::Two => "bits2",
+            Self::Four => "bits4",
+        }
+    }
+}
+
+/// Target `sharding_method` override (`--sharding-method`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum ShardingMethod {
+    /// Qdrant-managed hash sharding.
+    Auto,
+    /// User-defined shard keys.
+    Custom,
+}
+
+impl ShardingMethod {
+    /// Collection-params label.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Custom => "custom",
+        }
+    }
+}
+
 /// Quantization parameters applied during schema creation.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct QuantizeSpec {
     /// Quantization family.
     pub kind: QuantizeKind,
@@ -86,12 +253,12 @@ pub struct QuantizeSpec {
     pub always_ram: bool,
     /// Scalar quantile (default 0.99).
     pub quantile: f64,
-    /// Product compression ratio (`x4` / `x8` / `x16` / `x32`).
-    pub compression: String,
-    /// Binary encoding (`one_bit` / `two_bits` / `one_and_half_bits`).
-    pub encoding: String,
-    /// Turbo bit width (`1` / `1.5` / `2` / `4`).
-    pub bits: String,
+    /// Product compression ratio.
+    pub compression: ProductCompression,
+    /// Binary encoding.
+    pub encoding: BinaryEncoding,
+    /// Turbo bit width.
+    pub bits: TurboBits,
 }
 
 impl QuantizeSpec {
@@ -101,9 +268,9 @@ impl QuantizeSpec {
             kind,
             always_ram: true,
             quantile: 0.99,
-            compression: "x16".into(),
-            encoding: "one_bit".into(),
-            bits: "2".into(),
+            compression: ProductCompression::default(),
+            encoding: BinaryEncoding::default(),
+            bits: TurboBits::default(),
         }
     }
 }
@@ -115,10 +282,10 @@ pub struct MigrateOptions {
     pub source_collection: String,
     /// Target collection name.
     pub target_collection: String,
-    /// Source URL (checkpoint identity only).
-    pub source_url: String,
-    /// Target URL (checkpoint identity only).
-    pub target_url: String,
+    /// Source endpoint identity (checkpoint + same-backend checks).
+    pub source: EndpointId,
+    /// Target endpoint identity (checkpoint + same-backend checks).
+    pub target: EndpointId,
     /// Scroll / upsert batch size.
     pub batch_size: u32,
     /// Concurrent upsert window size.
@@ -127,8 +294,8 @@ pub struct MigrateOptions {
     pub shard_number: Option<u64>,
     /// Override target `replication_factor`.
     pub replication_factor: Option<u64>,
-    /// Override target `sharding_method` (`auto` / `custom`).
-    pub sharding_method: Option<String>,
+    /// Override target `sharding_method`.
+    pub sharding_method: Option<ShardingMethod>,
     /// In-flight quantization. `None` copies the source config.
     pub quantize: Option<QuantizeSpec>,
     /// Fixed custom-shard key applied to every upsert.
@@ -168,44 +335,71 @@ pub struct MigrateOptions {
     pub max_rps: u64,
 }
 
+/// Canonical, serializable identity of everything that decides what the
+/// target must contain. Stored in the checkpoint; resume refuses a mismatch.
+#[derive(Serialize)]
+struct Fingerprint<'a> {
+    source: &'a EndpointId,
+    target: &'a EndpointId,
+    source_collection: &'a str,
+    target_collection: &'a str,
+    shard_number: Option<u64>,
+    replication_factor: Option<u64>,
+    sharding_method: Option<ShardingMethod>,
+    quantize: Option<&'a QuantizeSpec>,
+    shard_key: Option<&'a str>,
+    shard_key_field: Option<&'a str>,
+    missing_shard_key: String,
+    bulk_indexing_threshold: u64,
+    where_clause: Option<&'a str>,
+    fast_bulk: bool,
+    recreate: bool,
+}
+
 impl MigrateOptions {
-    /// Identity of schema-affecting options. Resume refuses a mismatched checkpoint.
+    /// Canonical JSON identity of schema/data-affecting options.
     ///
-    /// Tuning flags (`batch_size`, `workers`, `wait`, `recreate`, `verify`,
-    /// `checkpoint_path`, `batch_delay_ms`, `max_rps`) are intentionally excluded: they change
-    /// speed or durability, not what the target must contain. `cutover_alias` is also
-    /// excluded: the alias swap reads the current flags when the Cutover
-    /// phase runs, so adding or dropping `--cutover` across a resume is safe.
+    /// Tuning flags (`batch_size`, `workers`, `wait`, `verify`, `checkpoint_path`,
+    /// `batch_delay_ms`, `max_rps`) are intentionally excluded: they change speed
+    /// or durability, not what the target must contain. `cutover_alias` is also
+    /// excluded: the alias swap reads the current flags when the Cutover phase
+    /// runs, so adding or dropping `--cutover` across a resume is safe.
     pub fn fingerprint(&self) -> String {
-        let quant = self
-            .quantize
-            .as_ref()
-            .map(|q| q.kind.as_str())
-            .unwrap_or("-");
-        format!(
-            "to={},shards={:?},repl={:?},method={:?},quant={},shard_key={:?},shard_field={:?},missing={:?},bulk={},where={:?},fast_bulk={}",
-            self.target_collection,
-            self.shard_number,
-            self.replication_factor,
-            self.sharding_method,
-            quant,
-            self.shard_key,
-            self.shard_key_field,
-            self.missing_shard_key,
-            self.bulk_indexing_threshold,
-            self.where_clause,
-            self.fast_bulk,
-        )
+        let fp = Fingerprint {
+            source: &self.source,
+            target: &self.target,
+            source_collection: &self.source_collection,
+            target_collection: &self.target_collection,
+            shard_number: self.shard_number,
+            replication_factor: self.replication_factor,
+            sharding_method: self.sharding_method,
+            quantize: self.quantize.as_ref(),
+            shard_key: self.shard_key.as_deref(),
+            shard_key_field: self.shard_key_field.as_deref(),
+            missing_shard_key: self.missing_shard_key.to_string(),
+            bulk_indexing_threshold: self.bulk_indexing_threshold,
+            where_clause: self
+                .where_clause
+                .as_deref()
+                .map(where_predicate)
+                .filter(|clause| !clause.is_empty()),
+            fast_bulk: self.fast_bulk,
+            recreate: self.recreate,
+        };
+        // Strings, integers, finite floats, and unit enums only: cannot fail.
+        serde_json::to_string(&fp).unwrap_or_default()
     }
 
     /// True when the target uses custom sharding (explicit or implied by shard keys).
     pub fn uses_custom_sharding(&self) -> bool {
         self.shard_key.is_some()
             || self.shard_key_field.is_some()
-            || self
-                .sharding_method
-                .as_deref()
-                .is_some_and(|m| m.eq_ignore_ascii_case("custom"))
+            || self.sharding_method == Some(ShardingMethod::Custom)
+    }
+
+    /// True when source and target are the same backend (same URL or edge dir).
+    pub fn same_backend(&self) -> bool {
+        self.source == self.target
     }
 }
 
@@ -214,7 +408,7 @@ impl MigrateOptions {
 pub struct MigrateStats {
     /// Points successfully upserted.
     pub written: usize,
-    /// Scroll hits dropped for missing `id`.
+    /// Points not written: missing `id`, or skipped by `--on-missing-shard-key skip`.
     pub skipped: usize,
     /// Number of upsert batches submitted.
     pub batches: usize,
@@ -241,12 +435,31 @@ pub struct MigrateStats {
 pub struct MigratePlan {
     /// `CREATE COLLECTION` statement.
     pub create: String,
-    /// `CREATE INDEX` statements, payload indexes first.
-    pub indexes: Vec<String>,
+    /// `CREATE INDEX` steps, sorted by statement.
+    pub indexes: Vec<PlannedIndex>,
     /// `CREATE SHARD KEY` statements (fixed `--shard-key` or FACET-discovered).
     pub shard_keys: Vec<String>,
     /// `ALTER COLLECTION` restoring optimizer indexing after bulk load.
     pub restore_optimizers: Option<String>,
+    /// Source `indexing_threshold` (after overrides) restored after bulk load.
+    pub original_indexing_threshold: Option<u64>,
+}
+
+/// One `CREATE INDEX` step of a [`MigratePlan`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlannedIndex {
+    /// Indexed payload field.
+    pub field: String,
+    /// QQL `CREATE INDEX` statement (no trailing `;`).
+    pub statement: String,
+    /// Whether the statement creates a tenant (`is_tenant = true`) index.
+    pub tenant: bool,
+}
+
+impl fmt::Display for PlannedIndex {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.statement)
+    }
 }
 
 /// Progress emitted after each ingest window.

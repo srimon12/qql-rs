@@ -34,6 +34,7 @@ use qql_core::ast::ShardKey;
 use qql_plan::PlannedOperation;
 use qql_plan::semantic::{PlanPointId, PlanShardKey};
 use qql_plan::types::{FilterExpression, PayloadSelectorReq, ScrollRequest, VectorSelectorReq};
+use serde::{Deserialize, Serialize};
 
 use crate::bulk::restore_optimizers_statement;
 use point::write_upsert_batch;
@@ -88,17 +89,21 @@ pub async fn dump_collection(
     .await;
     match res {
         Ok(stats) => {
-            // Atomic replace when possible; fall back to copy on cross-device rename.
-            if let Err(rename_err) = fs::rename(&tmp_path, output_path) {
-                if let Err(copy_err) = fs::copy(&tmp_path, output_path) {
-                    // Keep .tmp for recovery; surface both failures.
-                    return Err(format!(
-                        "failed to finalize dump at '{}': rename error: {}; copy error: {}",
-                        output_path, rename_err, copy_err
-                    )
-                    .into());
-                }
-                let _ = fs::remove_file(&tmp_path);
+            // The .tmp sits next to the output, so rename is atomic. A failed
+            // rename keeps the fsynced .tmp for recovery instead of falling
+            // back to a non-atomic copy.
+            fs::rename(&tmp_path, output_path).map_err(|err| {
+                format!(
+                    "failed to finalize dump at '{output_path}': {err}; the complete dump is kept at '{tmp_path}'"
+                )
+            })?;
+            if let Some(parent) = Path::new(output_path).parent() {
+                let dir = if parent.as_os_str().is_empty() {
+                    Path::new(".")
+                } else {
+                    parent
+                };
+                crate::migrate::sync_dir(dir)?;
             }
             Ok(stats)
         }
@@ -214,6 +219,7 @@ async fn dump_collection_inner(
         restore_optimizers_statement(collection, original_threshold)
     )?;
     out.flush()?;
+    out.get_ref().sync_all()?;
 
     Ok(DumpStats {
         written,
@@ -257,13 +263,36 @@ pub(crate) fn parse_shard_key_list(keys: &[PlanShardKey]) -> Vec<ShardKey> {
     out.into_iter().map(|(_, k)| k).collect()
 }
 
+/// Resume position of a [`ScrollPages`] stream.
+///
+/// Qdrant scroll `offset` is inclusive. A server `next_page_offset` already
+/// points past the page, while a last-seen id repeats on the next fetch, so
+/// the two must never be confused (doing so re-upserts and double-counts the
+/// boundary point on resume).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ScrollCursor {
+    /// Server cursor: the next fetch starts *at* this id (inclusive, no repeat).
+    NextOffset(PlanPointId),
+    /// Last point already emitted: the next fetch skips this id.
+    LastSeen(PlanPointId),
+}
+
+impl ScrollCursor {
+    fn offset(&self) -> &PlanPointId {
+        match self {
+            Self::NextOffset(id) | Self::LastSeen(id) => id,
+        }
+    }
+}
+
 /// Sequential scroll stream shared by dump and migrate.
 ///
-/// Qdrant scroll `offset` is inclusive while the server `next_page_offset`
-/// already points past the page: resuming from a server cursor never repeats,
-/// but resuming from the last-id fallback (used when the server omits the
-/// cursor) repeats that point first, so it is dropped. Point ids are unique
-/// per page, making the drop a no-op for exclusive-offset backends.
+/// Each page returns at most `batch_size` points. After a last-seen cursor
+/// the fetch asks for one extra point because inclusive-offset backends
+/// repeat the cursor first; the repeat is dropped. For exclusive-offset
+/// backends the drop is a no-op and the surplus point is truncated (it is
+/// re-fetched next page).
 pub(crate) struct ScrollPages<'a> {
     ops: &'a dyn QdrantOps,
     collection: String,
@@ -272,8 +301,7 @@ pub(crate) struct ScrollPages<'a> {
     shard_key: Option<PlanShardKey>,
     with_payload: PayloadSelectorReq,
     with_vector: VectorSelectorReq,
-    after: Option<PlanPointId>,
-    fell_back: bool,
+    cursor: Option<ScrollCursor>,
     done: bool,
 }
 
@@ -287,8 +315,7 @@ impl<'a> ScrollPages<'a> {
             shard_key: None,
             with_payload: PayloadSelectorReq::All(true),
             with_vector: VectorSelectorReq::All(true),
-            after: None,
-            fell_back: false,
+            cursor: None,
             done: false,
         }
     }
@@ -303,11 +330,9 @@ impl<'a> ScrollPages<'a> {
         self
     }
 
-    /// Start from a stored checkpoint cursor. Checkpoint cursors resume
-    /// exactly like the fetch that stored them, so they are never treated as
-    /// a last-id fallback.
-    pub(crate) fn resume(mut self, after: Option<PlanPointId>) -> Self {
-        self.after = after;
+    /// Continue from a stored checkpoint cursor with its original semantics.
+    pub(crate) fn resume(mut self, cursor: Option<ScrollCursor>) -> Self {
+        self.cursor = cursor;
         self
     }
 
@@ -322,27 +347,27 @@ impl<'a> ScrollPages<'a> {
     }
 
     /// Cursor the next page resumes from.
-    pub(crate) fn cursor(&self) -> Option<&PlanPointId> {
-        self.after.as_ref()
+    pub(crate) fn cursor(&self) -> Option<&ScrollCursor> {
+        self.cursor.as_ref()
     }
 
-    /// Next page, or `None` when the stream is exhausted.
-    ///
-    /// Fetches `batch_size + 1` points: the inclusive-offset repeat can
-    /// consume a whole page at `batch_size == 1`, so the stream only ends on a
-    /// page shorter than the probe (or an empty page after dropping the
-    /// repeat), never because a repeat-only page came back full.
+    /// Next page (at most `batch_size` points), or `None` when exhausted.
     pub(crate) async fn next(&mut self) -> Result<Option<Vec<serde_json::Value>>, Box<dyn Error>> {
         if self.done {
             return Ok(None);
         }
-        let probe_limit = u64::from(self.batch_size) + 1;
+        let batch = u64::from(self.batch_size);
+        let repeat = match &self.cursor {
+            Some(ScrollCursor::LastSeen(id)) => Some(id.clone()),
+            _ => None,
+        };
+        let limit = batch + u64::from(repeat.is_some());
         let op = PlannedOperation::Scroll {
             collection: self.collection.clone(),
             request: ScrollRequest {
                 filter: self.filter.clone(),
-                offset: self.after.clone(),
-                limit: Some(probe_limit),
+                offset: self.cursor.as_ref().map(|c| c.offset().clone()),
+                limit: Some(limit),
                 with_payload: Some(self.with_payload.clone()),
                 with_vector: Some(self.with_vector.clone()),
                 order_by: None,
@@ -350,32 +375,39 @@ impl<'a> ScrollPages<'a> {
             },
         };
         let response = self.ops.execute_planned(&op).await?;
-        let (points, next) = extract_scroll_page(&response);
-        // A full probe page (or a server cursor) proves more points follow.
-        let saw_more = next.is_some() || points.len() as u64 > u64::from(self.batch_size);
-        let mut points = points;
-        if self.fell_back {
-            points = drop_resumed_point(points, self.after.as_ref());
+        let mut points = extract_scroll_page(&response)?;
+        // A full page proves more points may follow; a short page ends the stream.
+        let full = points.len() as u64 >= limit;
+        if repeat.is_some() {
+            points = drop_resumed_point(points, repeat.as_ref());
         }
-        if points.is_empty() {
+        points.truncate(self.batch_size as usize);
+        let Some(last) = points.last() else {
             self.done = true;
             return Ok(None);
-        }
-        self.fell_back = next.is_none();
-        self.after = next_scroll_cursor(next, &points);
-        if !saw_more {
+        };
+        let last_id = last
+            .get("id")
+            .and_then(json_to_plan_point_id)
+            .ok_or_else(|| {
+                format!(
+                    "scroll on '{}' returned a point without a usable id; cannot advance the cursor",
+                    self.collection
+                )
+            })?;
+        self.cursor = Some(ScrollCursor::LastSeen(last_id));
+        if !full {
             self.done = true;
         }
         Ok(Some(points))
     }
 }
 
-/// Drop the resume-cursor point Qdrant repeats at page boundaries.
+/// Drop the last-seen point Qdrant repeats at page boundaries.
 ///
 /// Scroll `offset` is inclusive, so resuming from the previous page's last id
-/// re-emits that point first. The server `next_page_offset` already points
-/// past it — this only triggers on the last-id fallback — and point ids are
-/// unique per page, so the drop is a no-op for exclusive-offset backends.
+/// re-emits that point first. Point ids are unique per page, so the drop is a
+/// no-op for exclusive-offset backends.
 pub(crate) fn drop_resumed_point(
     mut points: Vec<serde_json::Value>,
     after: Option<&PlanPointId>,
@@ -390,22 +422,6 @@ pub(crate) fn drop_resumed_point(
         points.remove(0);
     }
     points
-}
-
-/// Prefer Qdrant's `next_page_offset`; fall back to the last point id on the page.
-///
-/// [`ScrollPages`] uses the fallback to keep cursor-less backends streaming;
-/// the inclusive-offset repeat it causes is removed by [`drop_resumed_point`].
-pub(crate) fn next_scroll_cursor(
-    next: Option<PlanPointId>,
-    points: &[serde_json::Value],
-) -> Option<PlanPointId> {
-    next.or_else(|| {
-        points
-            .last()
-            .and_then(|p| p.get("id"))
-            .and_then(json_to_plan_point_id)
-    })
 }
 
 #[cfg(test)]

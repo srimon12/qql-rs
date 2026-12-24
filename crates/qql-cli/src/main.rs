@@ -246,9 +246,9 @@ struct MigrateArgs {
     /// Override target replication_factor
     #[arg(long)]
     replication_factor: Option<u64>,
-    /// Override sharding method (`auto` or `custom`)
-    #[arg(long)]
-    sharding_method: Option<String>,
+    /// Override sharding method
+    #[arg(long, value_enum)]
+    sharding_method: Option<migrate::ShardingMethod>,
     /// Apply quantization on CREATE (scalar, binary, product, turbo)
     #[arg(long, value_enum)]
     quantize: Option<CliQuantize>,
@@ -258,15 +258,15 @@ struct MigrateArgs {
     /// Scalar quantization quantile
     #[arg(long, default_value_t = 0.99)]
     quantize_quantile: f64,
-    /// Product quantization compression (`x4`/`x8`/`x16`/`x32`)
-    #[arg(long, default_value = "x16")]
-    quantize_compression: String,
+    /// Product quantization compression
+    #[arg(long, value_enum, default_value_t = migrate::ProductCompression::default())]
+    quantize_compression: migrate::ProductCompression,
     /// Binary quantization encoding
-    #[arg(long, default_value = "one_bit")]
-    quantize_encoding: String,
-    /// Turbo quantization bits (`1`/`1.5`/`2`/`4`)
-    #[arg(long, default_value = "2")]
-    quantize_bits: String,
+    #[arg(long, value_enum, default_value_t = migrate::BinaryEncoding::default())]
+    quantize_encoding: migrate::BinaryEncoding,
+    /// Turbo quantization bits
+    #[arg(long, value_enum, default_value_t = migrate::TurboBits::default())]
+    quantize_bits: migrate::TurboBits,
     /// Fixed custom shard key for every upsert
     #[arg(long)]
     shard_key: Option<String>,
@@ -282,8 +282,8 @@ struct MigrateArgs {
     /// After verify, atomically point this alias at the target collection
     #[arg(long = "cutover")]
     cutover: Option<String>,
-    /// After a successful cutover, DROP the source collection
-    #[arg(long)]
+    /// After a successful, verified cutover, DROP the source collection
+    #[arg(long, requires = "cutover", conflicts_with = "no_verify")]
     drop_source_after_cutover: bool,
     /// Restrict the source scroll (`city = 'berlin'`)
     #[arg(long = "where")]
@@ -325,6 +325,18 @@ struct MigrateArgs {
     /// Quiet mode
     #[arg(long, short)]
     quiet: bool,
+}
+
+/// Typed migrate endpoint: the edge data directory, or the remote URL.
+fn endpoint_id(url: &str, edge: bool) -> Result<migrate::EndpointId, Box<dyn std::error::Error>> {
+    if !edge {
+        return Ok(migrate::EndpointId::remote(url));
+    }
+    #[cfg(feature = "edge")]
+    let config = config::EdgeConfig::load()?.apply_environment();
+    #[cfg(not(feature = "edge"))]
+    let config = config::EdgeConfig::default();
+    Ok(migrate::EndpointId::edge(config.data_dir))
 }
 
 #[derive(Clone, Copy, Debug, clap::ValueEnum)]
@@ -579,7 +591,7 @@ fn print_migrate_result(
                 "cutover_alias": stats.cutover_alias,
                 "source_dropped": stats.source_dropped,
                 "create": stats.plan.create,
-                "indexes": stats.plan.indexes,
+                "indexes": stats.plan.indexes.iter().map(|idx| idx.statement.as_str()).collect::<Vec<_>>(),
                 "shard_keys": stats.plan.shard_keys,
                 "restore_optimizers": stats.plan.restore_optimizers,
             })
@@ -792,11 +804,14 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let args = *args;
             let target_collection = args.to.unwrap_or_else(|| args.collection.clone());
             let target_url = args.target_url.unwrap_or_else(|| url.clone());
+            let source_edge = use_edge || args.source_edge;
+            let source_id = endpoint_id(&url, source_edge)?;
+            let target_id = endpoint_id(&target_url, args.target_edge)?;
             let checkpoint = args.checkpoint.unwrap_or_else(|| {
                 migrate::default_checkpoint_path(
-                    &url,
+                    &source_id,
                     &args.collection,
-                    &target_url,
+                    &target_id,
                     &target_collection,
                 )
             });
@@ -812,8 +827,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             let opts = migrate::MigrateOptions {
                 source_collection: args.collection.clone(),
                 target_collection: target_collection.clone(),
-                source_url: url.clone(),
-                target_url: target_url.clone(),
+                source: source_id,
+                target: target_id,
                 batch_size: args.batch_size,
                 workers: args.workers,
                 shard_number: args.shard_number,
@@ -858,7 +873,7 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 };
             let stats = commands::handle_migrate(
                 &url,
-                use_edge || args.source_edge,
+                source_edge,
                 &target_url,
                 args.target_edge,
                 args.target_api_key,
@@ -1074,5 +1089,86 @@ mod tests {
             qql_edge::wal_segment_capacity_bytes(Some(4)).unwrap(),
             Some(4 * 1024 * 1024)
         );
+    }
+
+    fn parse_migrate(extra: &[&str]) -> Result<MigrateArgs, clap::Error> {
+        let mut argv = vec!["qql", "migrate", "docs"];
+        argv.extend_from_slice(extra);
+        let cli = Cli::try_parse_from(argv)?;
+        match cli.command {
+            Some(Command::Migrate(args)) => Ok(*args),
+            _ => panic!("expected the migrate subcommand"),
+        }
+    }
+
+    #[test]
+    fn migrate_rejects_invalid_quantize_and_sharding_values_at_parse_time() {
+        for bad in [
+            ["--quantize-compression", "x3"],
+            ["--quantize-encoding", "three_bits"],
+            ["--quantize-bits", "3"],
+            ["--sharding-method", "random"],
+        ] {
+            let err = parse_migrate(&bad)
+                .err()
+                .expect("invalid value must fail parsing");
+            assert_eq!(err.kind(), clap::error::ErrorKind::InvalidValue, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn migrate_parses_typed_quantize_and_sharding_values() {
+        let args = parse_migrate(&[
+            "--quantize",
+            "turbo",
+            "--quantize-compression",
+            "x32",
+            "--quantize-encoding",
+            "one_and_half_bits",
+            "--quantize-bits",
+            "1.5",
+            "--sharding-method",
+            "custom",
+        ])
+        .expect("valid flags");
+        assert_eq!(args.quantize_compression, migrate::ProductCompression::X32);
+        assert_eq!(
+            args.quantize_encoding,
+            migrate::BinaryEncoding::OneAndHalfBits
+        );
+        assert_eq!(args.quantize_bits, migrate::TurboBits::OneAndHalf);
+        assert_eq!(args.sharding_method, Some(migrate::ShardingMethod::Custom));
+
+        let defaults = parse_migrate(&[]).expect("defaults");
+        assert_eq!(
+            defaults.quantize_compression,
+            migrate::ProductCompression::X16
+        );
+        assert_eq!(defaults.quantize_encoding, migrate::BinaryEncoding::OneBit);
+        assert_eq!(defaults.quantize_bits, migrate::TurboBits::Two);
+    }
+
+    #[test]
+    fn migrate_rejects_drop_source_without_verify_at_parse_time() {
+        let err = parse_migrate(&[
+            "--cutover",
+            "docs_live",
+            "--drop-source-after-cutover",
+            "--no-verify",
+        ])
+        .err()
+        .expect("--no-verify + --drop-source-after-cutover must fail");
+        assert_eq!(err.kind(), clap::error::ErrorKind::ArgumentConflict);
+        parse_migrate(&["--drop-source-after-cutover"])
+            .err()
+            .expect("--drop-source-after-cutover requires --cutover");
+    }
+
+    #[test]
+    fn edge_endpoint_differs_from_remote_url() {
+        let remote = endpoint_id("http://localhost:6333", false).expect("remote");
+        let edge = endpoint_id("http://localhost:6333", true).expect("edge");
+        assert_ne!(remote, edge);
+        assert!(matches!(edge, migrate::EndpointId::Edge(_)));
     }
 }

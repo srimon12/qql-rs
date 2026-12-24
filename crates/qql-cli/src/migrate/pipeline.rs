@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
+use std::fmt::Write as _;
 use std::future::Future;
 use std::pin::Pin;
 
@@ -9,15 +10,15 @@ type UpsertFut<'a> = Pin<Box<dyn Future<Output = Result<(), Box<dyn Error>>> + '
 
 use qql::executor::Executor;
 use qql_core::ast::{ShardKey, Value};
-use qql_plan::semantic::PlanPointId;
 use qql_plan::types::FilterExpression;
 
 use super::checkpoint::{self, Checkpoint, Phase};
+use super::discover::create_shard_key_sql;
 use super::options::{MigrateOptions, MigrateProgress, MissingShardKey};
 use super::pacer::Pacer;
 use super::retry::{self, Circuit};
 use super::schema::ensure_shard_key;
-use crate::dump::{ScrollPages, format_ident, point_to_upsert_object};
+use crate::dump::{ScrollCursor, ScrollPages, format_ident, point_to_upsert_object};
 
 #[derive(Debug)]
 pub(crate) struct IngestBatch {
@@ -26,7 +27,7 @@ pub(crate) struct IngestBatch {
 }
 
 struct WindowPage {
-    next_after: Option<PlanPointId>,
+    next_after: Option<ScrollCursor>,
     /// Upsert records converted from the raw scroll page. Points with colliding
     /// payload keys are preserved under `$payload`; only points missing an id are dropped.
     records: Vec<serde_json::Value>,
@@ -76,21 +77,21 @@ pub async fn stream_points(
     let consume = async {
         let mut circuit = Circuit::default();
         while let Some(window) = rx.recv().await {
+            let (next_after, written, skipped, batches) = window_totals(&window);
             let missing = upsert_window(
                 target,
                 opts,
-                &window,
+                window,
                 &mut prepared,
                 &mut created_keys,
                 &mut circuit,
-                pacer.as_deref(),
+                pacer.as_ref(),
             )
             .await?;
-            let (next_after, written, skipped, batches) = window_totals(&window);
             checkpoint.written += written.saturating_sub(missing);
             checkpoint.skipped += skipped + missing;
             checkpoint.batches += batches;
-            checkpoint.cursor = next_after.clone();
+            checkpoint.cursor = next_after;
             checkpoint.phase = Phase::Ingest;
             checkpoint::save(&opts.checkpoint_path, checkpoint)?;
             if let Some(cb) = progress {
@@ -123,7 +124,7 @@ pub async fn stream_points(
     }
 }
 
-fn window_totals(window: &[WindowPage]) -> (Option<PlanPointId>, usize, usize, usize) {
+fn window_totals(window: &[WindowPage]) -> (Option<ScrollCursor>, usize, usize, usize) {
     let written = window.iter().map(|p| p.records.len()).sum();
     let skipped = window.iter().map(|p| p.skipped).sum();
     let batches = window.len();
@@ -161,7 +162,7 @@ async fn fill_window(
 async fn upsert_window(
     target: &Executor,
     opts: &MigrateOptions,
-    window: &[WindowPage],
+    window: Vec<WindowPage>,
     prepared: &mut HashMap<String, qql::executor::PreparedStatement>,
     created_keys: &mut HashSet<String>,
     circuit: &mut Circuit,
@@ -173,7 +174,7 @@ async fn upsert_window(
         if page.records.is_empty() {
             continue;
         }
-        let (part, skipped) = split_by_shard(page.records.clone(), opts)?;
+        let (part, skipped) = split_by_shard(page.records, opts)?;
         missing += skipped;
         groups.extend(part);
     }
@@ -182,10 +183,7 @@ async fn upsert_window(
         if let Some(ref key) = group.shard_key
             && created_keys.insert(cache.clone())
         {
-            let stmt = format!(
-                "CREATE SHARD KEY {key} ON COLLECTION {}",
-                format_ident(&opts.target_collection)
-            );
+            let stmt = create_shard_key_sql(&opts.target_collection, key);
             retry::retry(circuit, None, || ensure_shard_key(target, &stmt)).await?;
         }
         if !prepared.contains_key(&cache) {
@@ -204,9 +202,9 @@ async fn upsert_window(
 fn upsert_template(collection: &str, shard_key: Option<&ShardKey>, wait: bool) -> String {
     let mut sql = format!("UPSERT INTO {} VALUES :rows", format_ident(collection));
     if let Some(key) = shard_key {
-        sql.push_str(&format!(" SHARD {key}"));
+        let _ = write!(sql, " SHARD {key}");
     }
-    sql.push_str(&format!(" WAIT {}", wait));
+    let _ = write!(sql, " WAIT {wait}");
     sql
 }
 
