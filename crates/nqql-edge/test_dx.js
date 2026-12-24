@@ -151,6 +151,11 @@ console.log(`Testing Node.js DX enhancements (${LABEL})...`);
 
 // 8. ExecutionReport and ScoredPoint (mocked report — pyqql parity)
 {
+  const mockPrefetch = [
+    { score: 0.8 },
+    null,
+    { score: null, prefetch: [{ score: 0.7 }, null] },
+  ];
   const mockPayload = {
     ok: true,
     succeeded: 3,
@@ -161,7 +166,13 @@ console.log(`Testing Node.js DX enhancements (${LABEL})...`);
         operation: 'QUERY',
         message: 'Found 2 hits',
         data: [
-          { id: 1, score: 0.95, payload: { name: 'first' }, vector: [0.1, 0.2] },
+          {
+            id: 1,
+            score: 0.95,
+            payload: { name: 'first' },
+            vector: [0.1, 0.2],
+            prefetch: mockPrefetch,
+          },
           { id: 'uuid-2', score: 0.82, payload: { name: 'second' } },
         ],
       },
@@ -196,6 +207,10 @@ console.log(`Testing Node.js DX enhancements (${LABEL})...`);
   assert.strictEqual(hits[1].score, 0.82);
   assert.strictEqual(hits[1].vector, null);
   assert.strictEqual(hits[1].shard_key, null);
+  assert.deepStrictEqual(hits[0].prefetch, mockPrefetch);
+  assert.strictEqual(hits[1].prefetch, null); // absent prefetch defaults to null
+  assert.strictEqual(hits[0].get('prefetch'), mockPrefetch);
+  assert.strictEqual(hits[1].get('prefetch', 'dflt'), 'dflt'); // null falls back
   assert.strictEqual(hits[0].payload, mockPayload.results[0].data[0].payload);
 
   // ids() accessor
@@ -268,6 +283,7 @@ console.log(`Testing Node.js DX enhancements (${LABEL})...`);
   assert.strictEqual(stripped.payload, null);
   assert.strictEqual(stripped.text, null);
   assert.strictEqual(stripped.id, 1);
+  assert.deepStrictEqual(stripped.prefetch, mockPrefetch);
   assert.strictEqual(hits[0].payload.name, 'first');
 
   // Facet report

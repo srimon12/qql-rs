@@ -12,7 +12,9 @@ use std::collections::HashMap;
 use pyo3::exceptions::{PyKeyError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyList, PyType};
-use qql::executor::{ExecData, ExecutionReport, FacetHit, GroupedSearchResult, SearchHit};
+use qql::executor::{
+    ExecData, ExecutionReport, FacetHit, GroupedSearchResult, PrefetchResult, SearchHit,
+};
 use qql_plan::{PlanFacetValue, PlanGroupId, PlanPointId, PlanVectorStruct};
 
 /// Convert a typed point id to its Python form (`int` or `str`).
@@ -95,6 +97,16 @@ impl PyScoredPoint {
         }
     }
 
+    /// Per-prefetch score tree when requested via `WITH PREFETCH SCORES`, or
+    /// `None`.
+    #[getter]
+    fn prefetch<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        match &self.inner.prefetch {
+            Some(prefetch) => Ok(pythonize::pythonize(py, prefetch)?),
+            None => Ok(py.None().into_bound(py)),
+        }
+    }
+
     /// Field access: attribute fields first, then payload keys.
     fn __getitem__<'py>(&self, py: Python<'py>, key: &str) -> PyResult<Bound<'py, PyAny>> {
         match key {
@@ -104,6 +116,7 @@ impl PyScoredPoint {
             "text" => self.text(py),
             "collection" => self.collection(py),
             "vector" => self.vector(py),
+            "prefetch" => self.prefetch(py),
             _ => self.payload_lookup(py, key),
         }
     }
@@ -120,7 +133,7 @@ impl PyScoredPoint {
         let default = default.unwrap_or_else(|| py.None().into_bound(py));
         match key {
             "id" | "score" => self.__getitem__(py, key),
-            "payload" | "text" | "collection" | "vector" => {
+            "payload" | "text" | "collection" | "vector" | "prefetch" => {
                 let value = self.__getitem__(py, key)?;
                 if value.is_none() {
                     Ok(default)
@@ -208,7 +221,10 @@ impl PyExecutionReport {
     /// an optional `ok` (default `True`) and `message`, and at most one typed
     /// payload key:
     ///
-    /// - `hits`: list of `{id, score?, payload?, collection?, vector?}`
+    /// - `hits`: list of
+    ///   `{id, score?, payload?, collection?, vector?, prefetch?}`;
+    ///   `prefetch` is a list of `{score, prefetch?}` dicts / `None` entries
+    ///   mirroring `with_prefetch_scores` per-prefetch results
     /// - `groups`: list of `{id, hits}`
     /// - `count`: int — a COUNT result, or a mutation's affected count on any
     ///   other operation
@@ -492,7 +508,8 @@ fn typed_field<T: serde::de::DeserializeOwned>(
         .map_err(|error| PyTypeError::new_err(format!("invalid {what}: {error}")))
 }
 
-/// One typed [`SearchHit`] from `{id, score?, payload?, collection?, vector?}`.
+/// One typed [`SearchHit`] from
+/// `{id, score?, payload?, collection?, vector?, prefetch?}`.
 fn hit_from_python(value: &Bound<'_, PyAny>) -> PyResult<SearchHit> {
     let hit = value
         .cast::<PyDict>()
@@ -511,14 +528,52 @@ fn hit_from_python(value: &Bound<'_, PyAny>) -> PyResult<SearchHit> {
     let vector: Option<PlanVectorStruct> = optional(hit, "vector")?
         .map(|value| typed_field(&value, "hit vector"))
         .transpose()?;
+    let prefetch = optional(hit, "prefetch")?
+        .map(|value| prefetch_list_from_python(&value))
+        .transpose()?;
     Ok(SearchHit {
         id,
         score,
         payload,
         collection,
         vector,
-        prefetch: None,
+        prefetch,
     })
+}
+
+/// Parse one `with_prefetch_scores` result tree: a list of `{score, prefetch?}`
+/// dicts or `None` entries (the point did not come out of that prefetch).
+fn prefetch_list_from_python(value: &Bound<'_, PyAny>) -> PyResult<Vec<Option<PrefetchResult>>> {
+    let list = value
+        .cast::<PyList>()
+        .map_err(|_| PyTypeError::new_err("hit prefetch must be a list"))?;
+    list.iter()
+        .map(|item| prefetch_item_from_python(&item))
+        .collect()
+}
+
+fn prefetch_item_from_python(value: &Bound<'_, PyAny>) -> PyResult<Option<PrefetchResult>> {
+    if value.is_none() {
+        return Ok(None);
+    }
+    let item = value
+        .cast::<PyDict>()
+        .map_err(|_| PyTypeError::new_err("each prefetch result must be a dict or None"))?;
+    let score = match item.get_item("score")? {
+        None => {
+            return Err(PyTypeError::new_err(
+                "each prefetch result must include score",
+            ));
+        }
+        Some(value) if value.is_none() => None,
+        Some(value) => Some(value.extract()?),
+    };
+    let prefetch = match item.get_item("prefetch")? {
+        None => None,
+        Some(value) if value.is_none() => None,
+        Some(value) => Some(prefetch_list_from_python(&value)?),
+    };
+    Ok(Some(PrefetchResult { score, prefetch }))
 }
 
 /// Typed hits from a Python iterable of hit dicts.

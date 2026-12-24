@@ -146,6 +146,69 @@ class TestDxImprovements(unittest.TestCase):
         self.assertEqual(rep.count(-10), 0)
         self.assertEqual(rep.groups(-10), [])
 
+    def test_scored_point_prefetch(self):
+        # `with_prefetch_scores` per-prefetch results round-trip through
+        # ExecutionReport.from_results and the native ScoredPoint views.
+        rep = sdk.ExecutionReport.from_results(
+            [
+                {
+                    "operation": "QUERY",
+                    "hits": [
+                        {
+                            "id": 1,
+                            "score": 0.9,
+                            "payload": {"title": "Doc"},
+                            "prefetch": [
+                                {"score": 0.8},
+                                None,
+                                {
+                                    "score": None,
+                                    "prefetch": [{"score": 0.7}, None],
+                                },
+                            ],
+                        },
+                        {"id": 2, "score": 0.5},
+                        {"id": 3, "score": 0.4, "prefetch": None},
+                    ],
+                }
+            ]
+        )
+        hits = rep.hits()
+        expected = [
+            {"score": 0.8},
+            None,
+            {"score": None, "prefetch": [{"score": 0.7}, None]},
+        ]
+        self.assertEqual(hits[0].prefetch, expected)
+        self.assertEqual(hits[0]["prefetch"], expected)
+        self.assertNotIn("prefetch", hits[0].prefetch[0])
+        self.assertIsNone(hits[0].prefetch[1])
+        self.assertIsNone(hits[0].prefetch[2]["score"])
+        self.assertIsNone(hits[1].prefetch)
+        self.assertIsNone(hits[1]["prefetch"])
+        self.assertIsNone(hits[2].prefetch)
+
+        self.assertEqual(hits[0].get("prefetch"), expected)
+        self.assertEqual(hits[1].get("prefetch", "default"), "default")
+        self.assertEqual(hits[2].get("prefetch", "default"), "default")
+
+        stripped = hits[0].without_payload()
+        self.assertIsNone(stripped.payload)
+        self.assertEqual(stripped.prefetch, expected)
+        self.assertEqual(hits[0].payload, {"title": "Doc"})
+
+        for bad in ("bad", {"score": 1.0}, [{"score": "bad"}], [{}], [42]):
+            with self.subTest(prefetch=bad):
+                with self.assertRaises(TypeError):
+                    sdk.ExecutionReport.from_results(
+                        [
+                            {
+                                "operation": "QUERY",
+                                "hits": [{"id": 1, "prefetch": bad}],
+                            }
+                        ]
+                    )
+
     def test_execution_report_groups_accessor(self):
         # GROUP BY results come back as typed `{id, hits}` dicts whose hits
         # are native ScoredPoint objects (pyqql parity with nqql's

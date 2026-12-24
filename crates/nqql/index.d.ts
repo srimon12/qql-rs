@@ -36,10 +36,16 @@ export class ScoredPoint {
   text: string | null;
   collection: string | null;
   vector: unknown | null;
+  prefetch: Array<PrefetchResult | null> | null;
   shard_key: string | number | bigint | null;
   get(key: string, defaultValue?: unknown): unknown;
   withoutPayload(): ScoredPoint;
   [key: string]: unknown;
+}
+
+export interface PrefetchResult {
+  score: number | null;
+  prefetch?: Array<PrefetchResult | null> | null;
 }
 
 export interface ExecResponse {
