@@ -20,7 +20,7 @@ pub(crate) fn convert_search_params(
 ) -> Result<SearchParams, QqlError> {
     if params.max_sparse_dims.is_some() {
         return Err(edge_error(
-            "PARAMS max_sparse_dims is not supported by qdrant-edge 0.9",
+            "PARAMS max_sparse_dims is not supported by the edge backend yet",
         ));
     }
     let idf = params
@@ -60,6 +60,7 @@ pub(crate) fn convert_search_params(
                 max_selectivity: acorn.max_selectivity.map(OrderedFloat),
             }),
         idf,
+        max_sparse_dims: None,
     })
 }
 

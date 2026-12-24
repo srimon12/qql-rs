@@ -273,7 +273,7 @@ macro_rules! memory_placement {
 pub(crate) fn edge_hnsw_spec(config: &qdrant_edge::HnswIndexConfig) -> qql_plan::HnswConfig {
     qql_plan::HnswConfig {
         m: Some(config.m as u64),
-        ef_construct: Some(config.ef_construct as u64),
+        ef_construct: Some(config.ef_construct() as u64),
         full_scan_threshold: Some(config.full_scan_threshold as u64),
         max_indexing_threads: Some(config.max_indexing_threads as u64),
         on_disk: config.on_disk,
@@ -426,6 +426,7 @@ mod tests {
             shard_key: None,
             order_value: None,
             location: None,
+            prefetch: None,
         }
     }
 
