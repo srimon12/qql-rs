@@ -3,7 +3,7 @@
 export const hero = {
 	headline: "SQL for Qdrant.",
 	lede: "One declarative statement for hybrid search, filters, mutations and schema. Runs everywhere Qdrant does.",
-	eyebrow: "Open source · MIT · v0.5.0",
+	eyebrow: "Open source · MIT · v0.6.0",
 	specimenTitle: "search.qql",
 	specimenMeta: "QQL · MIT",
 	specimenRoute: "POST /collections/medical/points/query",
@@ -148,7 +148,7 @@ export const faq = {
 		{
 			question: "Is it production-ready?",
 			answer:
-				"It is young: v0.5.0. Fail-closed defaults, OpenAPI contract tests, a conformance corpus, and a public gaps document. The API surface is stabilizing, not frozen.",
+				"It is young: v0.6.0. Fail-closed defaults, OpenAPI contract tests, a conformance corpus, and a public gaps document. The API surface is stabilizing, not frozen.",
 		},
 		{
 			question: "Can I try it without a cluster?",

@@ -16,7 +16,7 @@ qql-edge = "0.5"    # in-process qdrant-edge; features: fastembed-local, http-em
 tokio = { version = "1", features = ["full"] }
 ```
 
-Crate version is `0.5.0`; the QQL language version it speaks is 1.9.
+Crate version is `0.6.0`; the QQL language version it speaks is 1.9.
 There is no `edge` feature on `qql`; edge is the separate `qql-edge` crate.
 `qql` re-exports `Stmt`, `Value`, `ComparisonOp`, `inject_filter`, `Parser`,
 `QqlError`, and `PlannedOperation`.
