@@ -99,8 +99,9 @@ jobs:
           command: check advisories bans licenses sources
 
   # All artifacts for one OS build sequentially in a single matrix row. Keeping
-  # one macOS arm64 row avoids concurrent macos-15 runner requests, which
-  # queued and auto-cancelled during the v0.6.0 release run.
+  # one macOS 26 arm64 row (macos-26, pinned explicitly instead of macos-latest)
+  # avoids concurrent macOS runner requests, which queued and auto-cancelled
+  # during the v0.6.0 release run.
   build:
     name: Build (${{ matrix.target }})
     needs: preflight
@@ -126,7 +127,7 @@ jobs:
             exe: ".exe"
             manylinux: auto
             rustflags: ""
-          - os: macos-15
+          - os: macos-26
             target: aarch64-apple-darwin
             exe: ""
             manylinux: auto
