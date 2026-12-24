@@ -15,6 +15,22 @@ pub(crate) fn validate_query_stmt(query: &qql_core::ast::QueryStmt) -> Result<()
         _ => None,
     };
     let params = query.params.as_ref();
+    if params.is_some_and(|params| params.with_prefetch_scores.is_some()) {
+        if query.group.is_some() {
+            return Err(QqlError::validation(
+                "QQL-VALIDATION-WITH-PREFETCH-SCORES",
+                "with_prefetch_scores is not supported with GROUP BY",
+                None,
+            ));
+        }
+        if matches!(query.expression, QueryExpr::CrossRerank { .. }) {
+            return Err(QqlError::validation(
+                "QQL-VALIDATION-WITH-PREFETCH-SCORES",
+                "with_prefetch_scores is not supported with CROSS RERANK",
+                None,
+            ));
+        }
+    }
     let has_bm25_params =
         params.is_some_and(|params| params.bm25_k.is_some() || params.bm25_b.is_some());
     if has_bm25_params && !is_text_query(&query.expression) {

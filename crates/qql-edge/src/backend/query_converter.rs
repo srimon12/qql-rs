@@ -44,6 +44,7 @@ struct SharedQueryFields<'a> {
     with_vector: Option<&'a VectorSelectorReq>,
     limit: u64,
     offset: u64,
+    with_prefetch_scores: Option<bool>,
 }
 
 /// Reject the request-level fields qdrant-edge has no slot for.
@@ -93,7 +94,9 @@ fn convert_shared_query(fields: SharedQueryFields<'_>) -> Result<QueryRequest, Q
             .map(convert_with_payload)
             .transpose()?
             .unwrap_or(WithPayloadInterface::Bool(true)),
-        with_prefetch_scores: WithPrefetchScores::DISABLED,
+        with_prefetch_scores: WithPrefetchScores::from(
+            fields.with_prefetch_scores.unwrap_or(false),
+        ),
     })
 }
 
@@ -115,6 +118,7 @@ pub(crate) fn convert_query_request(request: &PlanQueryRequest) -> Result<QueryR
         with_vector: request.with_vector.as_ref(),
         limit: request.limit.unwrap_or(10),
         offset: request.offset.unwrap_or(0),
+        with_prefetch_scores: request.with_prefetch_scores,
     })
 }
 
@@ -153,6 +157,8 @@ pub(crate) fn convert_query_groups_request(
         // (`shape_candidates_query` overwrites both on every request).
         limit: request.limit,
         offset: 0,
+        // Grouped requests have no `with_prefetch_scores` wire field.
+        with_prefetch_scores: None,
     })?;
     Ok(qdrant_edge::GroupRequest::new(
         query,

@@ -55,6 +55,7 @@ async fn telemetry_none_where_backend_sends_none() {
             payload: Some(std::collections::HashMap::new()),
             collection: None,
             vector: None,
+            prefetch: None,
         }]),
     );
     let executor = Executor::new(Box::new(client), Some(test_config()));

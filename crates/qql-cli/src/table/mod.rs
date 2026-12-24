@@ -137,6 +137,7 @@ mod tests {
                 .map(|map| map.into_iter().collect()),
             collection: None,
             vector: None,
+            prefetch: None,
         }
     }
 

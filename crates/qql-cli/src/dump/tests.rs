@@ -287,6 +287,7 @@ fn extract_scroll_page_returns_typed_hits() {
             payload: Some(std::collections::HashMap::new()),
             collection: None,
             vector: None,
+            prefetch: None,
         },
         qql::executor::SearchHit {
             id: PlanPointId::String("a".into()),
@@ -294,6 +295,7 @@ fn extract_scroll_page_returns_typed_hits() {
             payload: None,
             collection: None,
             vector: None,
+            prefetch: None,
         },
     ];
     let response = BackendResponse {

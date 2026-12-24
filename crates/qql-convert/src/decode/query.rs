@@ -30,6 +30,7 @@ const QUERY_KEYS: &[&str] = &[
     "with_vector",
     "shard_key",
     "lookup_from",
+    "with_prefetch_scores",
 ];
 
 const QUERY_GROUP_KEYS: &[&str] = &[
@@ -196,6 +197,11 @@ fn base_query(obj: &json::Obj, path: &str, ctx: DecodeCtx<'_>) -> Result<QuerySt
         ),
     )?;
     ctx.opts.apply_read(&mut core.params);
+    if let Some(enabled) = json::opt_bool(obj, "with_prefetch_scores", path)? {
+        core.params
+            .get_or_insert_with(SearchParams::default)
+            .with_prefetch_scores = Some(enabled);
+    }
     Ok(QueryStmt {
         ctes: Vec::<Cte>::new(),
         collection: QueryCollection::Explicit(ctx.collection.to_string()),

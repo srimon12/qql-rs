@@ -302,6 +302,22 @@ pub fn score_from_wire(v: f64) -> f64 {
     score_f64(v as f32)
 }
 
+/// Score of one point inside a single prefetch stage (`with_prefetch_scores`).
+///
+/// Mirrors the request's prefetch tree: a `None` element in the enclosing
+/// `Vec` means the point did not come out of that prefetch, while `score = None`
+/// means it did come out of a prefetch that produces no score (order by,
+/// sample, no query).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrefetchResult {
+    /// Score the point had in this prefetch; `None` for a scoreless prefetch.
+    /// Serializes as `null` (never omitted).
+    pub score: Option<f64>,
+    /// Inner prefetch results in request order; `None` when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefetch: Option<Vec<Option<PrefetchResult>>>,
+}
+
 /// Normalized search hit returned inside `ExecResponse` data.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchHit {
@@ -329,6 +345,10 @@ pub struct SearchHit {
     /// Vector(s) returned when requested via `WITH VECTOR`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vector: Option<PlanVectorStruct>,
+    /// Per-prefetch scores when requested via `with_prefetch_scores = true`.
+    /// Absent from serialized hits when the feature was not requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefetch: Option<Vec<Option<PrefetchResult>>>,
 }
 
 /// Grouped query result: one group key with its ordered hits.
@@ -605,6 +625,7 @@ mod tests {
             payload: None,
             collection: None,
             vector: None,
+            prefetch: None,
         };
         let value = serde_json::to_value(&hit).expect("hit serializes");
         assert_eq!(value["score"], serde_json::json!(0.95));

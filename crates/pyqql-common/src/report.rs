@@ -517,6 +517,7 @@ fn hit_from_python(value: &Bound<'_, PyAny>) -> PyResult<SearchHit> {
         payload,
         collection,
         vector,
+        prefetch: None,
     })
 }
 

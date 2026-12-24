@@ -974,6 +974,10 @@ fn batch_shared_read_opts(
         ("bm25_b", params.bm25_b.is_some()),
         ("idf", params.idf.is_some()),
         ("max_sparse_dims", params.max_sparse_dims.is_some()),
+        (
+            "with_prefetch_scores",
+            params.with_prefetch_scores.is_some(),
+        ),
     ];
     if let Some((name, _)) = present.iter().find(|(_, is_some)| *is_some) {
         return Err(QqlError::validation(

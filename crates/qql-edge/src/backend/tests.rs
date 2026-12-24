@@ -1214,6 +1214,62 @@ fn acorn_params_execute_on_edge() {
     });
 }
 
+/// `with_prefetch_scores` runs on edge: the flag reaches `qdrant-edge` 0.10
+/// and each hit carries one typed result per PREFETCH stage.
+#[test]
+fn with_prefetch_scores_executes_on_edge() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    runtime.block_on(async {
+        let dir = temp_dir("prefetch-scores");
+        let _ = std::fs::remove_dir_all(&dir);
+        let backend = EdgeQdrant::new(&dir, false);
+        seed_docs(&backend).await;
+
+        let query = plan_one(
+            "QUERY FUSION RRF FROM docs \
+             PREFETCH (QUERY [1.0, 0.0, 0.0] USING dense LIMIT 3, \
+                       QUERY [0.0, 1.0, 0.0] USING dense LIMIT 3) \
+             PARAMS (with_prefetch_scores = true) LIMIT 3",
+        );
+        let response = backend
+            .execute_planned(&query)
+            .await
+            .expect("with_prefetch_scores query must execute offline");
+        let ExecData::Hits(hits) = &response.data else {
+            panic!("expected typed hits, got {:?}", response.data);
+        };
+        assert!(!hits.is_empty());
+        for hit in hits {
+            let prefetch = hit
+                .prefetch
+                .as_ref()
+                .expect("prefetch scores present for every hit");
+            assert_eq!(prefetch.len(), 2);
+            assert!(prefetch.iter().all(Option::is_some));
+        }
+
+        let disabled = plan_one(
+            "QUERY FUSION RRF FROM docs \
+             PREFETCH (QUERY [1.0, 0.0, 0.0] USING dense LIMIT 3, \
+                       QUERY [0.0, 1.0, 0.0] USING dense LIMIT 3) LIMIT 3",
+        );
+        let response = backend
+            .execute_planned(&disabled)
+            .await
+            .expect("default query without flag executes");
+        let ExecData::Hits(hits) = &response.data else {
+            panic!("expected typed hits, got {:?}", response.data);
+        };
+        assert!(hits.iter().all(|hit| hit.prefetch.is_none()));
+
+        backend.close().await.expect("close edge backend");
+        let _ = std::fs::remove_dir_all(dir);
+    });
+}
+
 /// `ALTER COLLECTION` applies the qdrant-edge config setters and persists
 /// them; params / quantization / excluded optimizer keys stay fail-closed
 /// per field.
