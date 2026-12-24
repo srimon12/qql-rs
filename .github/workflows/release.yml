@@ -93,6 +93,16 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
+  audit:
+    name: Release security gate (cargo deny)
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check advisories bans licenses sources
+
   package-crates:
     name: Package crates.io artifacts
     needs: gate
@@ -150,9 +160,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-auditable@0.7.8
 
       - name: Build standard qql CLI
-        run: cargo build --locked --release -p qql-cli --target ${{ matrix.target }}
+        run: cargo auditable build --locked --release -p qql-cli --target ${{ matrix.target }}
 
       - name: Package standard CLI archive
         shell: bash
@@ -175,7 +188,7 @@ jobs:
           "$bin" explain "QUERY [0.1, 0.2, 0.3] FROM docs LIMIT 1"
 
       - name: Build full qql CLI (with local edge + fastembed)
-        run: cargo build --locked --release -p qql-cli --features full --target ${{ matrix.target }}
+        run: cargo auditable build --locked --release -p qql-cli --features full --target ${{ matrix.target }}
 
       - name: Package full CLI archive
         shell: bash
@@ -501,6 +514,43 @@ jobs:
           path: dist/*.tgz
           if-no-files-found: error
 
+  sbom-rust:
+    name: Generate Rust workspace SBOM
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-cyclonedx@0.5.10,cyclonedx@0.33.1
+
+      - name: Generate merged workspace CycloneDX SBOM
+        shell: bash
+        env:
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          cargo cyclonedx --format json --all-features --manifest-path Cargo.toml
+          mapfile -t boms < <(find crates -name '*.cdx.json' -print | sort)
+          cyclonedx merge \
+            --input-files "${boms[@]}" \
+            --output-file "qql-rust-${VERSION}.cdx.json" \
+            --output-format json \
+            --hierarchical \
+            --name qql-rs \
+            --version "${VERSION}"
+          cyclonedx validate \
+            --input-file "qql-rust-${VERSION}.cdx.json" \
+            --fail-on-errors
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom-rust-${{ needs.gate.outputs.version }}
+          path: qql-rust-${{ needs.gate.outputs.version }}.cdx.json
+          if-no-files-found: error
+
   package-vscode:
     name: Package VS Code extension
     needs: gate
@@ -528,10 +578,23 @@ jobs:
           # vscode:prepublish runs the extension tests, lint, typecheck, compile.
           ./node_modules/.bin/vsce package -o qql-lang.vsix
 
+      - name: Generate CycloneDX SBOM from package-lock
+        working-directory: editors/vscode
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm sbom --sbom-format cyclonedx > "qql-lang-vscode-${{ needs.gate.outputs.version }}.cdx.json"
+
       - uses: actions/upload-artifact@v7
         with:
           name: vscode-extension-${{ needs.gate.outputs.version }}
           path: editors/vscode/qql-lang.vsix
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom-vscode-${{ needs.gate.outputs.version }}
+          path: editors/vscode/qql-lang-vscode-${{ needs.gate.outputs.version }}.cdx.json
           if-no-files-found: error
 
   artifacts-ready:
@@ -539,21 +602,127 @@ jobs:
     needs:
       [
         gate,
+        audit,
         package-crates,
         build-cli,
         build-python-core,
         build-python-edge,
         package-node,
         build-wasm,
+        sbom-rust,
         package-vscode,
       ]
     runs-on: ubuntu-latest
     steps:
       - run: echo "All release artifacts built successfully."
 
+  attest:
+    name: Attest release artifacts
+    needs: [gate, artifacts-ready]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: crates-*
+          path: release-artifacts
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: cli-*
+          path: release-artifacts
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: python-core-*
+          path: release-artifacts
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: python-edge-*
+          path: release-artifacts
+          merge-multiple: true
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: node-packages-${{ needs.gate.outputs.version }}
+          path: release-artifacts
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: wasm-package-${{ needs.gate.outputs.version }}
+          path: release-artifacts
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: vscode-extension-${{ needs.gate.outputs.version }}
+          path: release-artifacts
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: sbom-rust-${{ needs.gate.outputs.version }}
+          path: release-artifacts
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: sbom-vscode-${{ needs.gate.outputs.version }}
+          path: release-artifacts
+
+      - name: Generate release checksums
+        working-directory: release-artifacts
+        shell: bash
+        run: |
+          set -euo pipefail
+          sha256sum qql-*.tar.gz *.cdx.json > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Attest release artifacts (build provenance)
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            release-artifacts/*.crate
+            release-artifacts/*.tar.gz
+            release-artifacts/*.whl
+            release-artifacts/*.tgz
+            release-artifacts/*.vsix
+            release-artifacts/*.cdx.json
+            release-artifacts/SHA256SUMS
+
+      - name: Attest Rust SBOM (SBOM predicate)
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            release-artifacts/*.crate
+            release-artifacts/*.tar.gz
+            release-artifacts/*.whl
+            release-artifacts/*.tgz
+          sbom-path: release-artifacts/qql-rust-${{ needs.gate.outputs.version }}.cdx.json
+
+      - name: Attest VS Code SBOM (SBOM predicate)
+        uses: actions/attest@v4
+        with:
+          subject-path: release-artifacts/qql-lang.vsix
+          sbom-path: release-artifacts/qql-lang-vscode-${{ needs.gate.outputs.version }}.cdx.json
+
+      - name: Upload attested GitHub release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets-${{ needs.gate.outputs.version }}
+          path: |
+            release-artifacts/qql-*.tar.gz
+            release-artifacts/*.cdx.json
+            release-artifacts/SHA256SUMS
+          if-no-files-found: error
+
   publish-crates:
     name: Publish crates.io
-    needs: [gate, artifacts-ready]
+    needs: [gate, artifacts-ready, attest]
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     environment: release
@@ -602,7 +771,7 @@ jobs:
 
   publish-pyqql:
     name: Publish pyqql to PyPI
-    needs: [gate, artifacts-ready]
+    needs: [gate, artifacts-ready, attest]
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     environment: release-pyqql
@@ -620,10 +789,11 @@ jobs:
           packages-dir: dist
           verbose: true
           skip-existing: true
+          attestations: true
 
   publish-pyqql-edge:
     name: Publish pyqql-edge to PyPI
-    needs: [gate, artifacts-ready]
+    needs: [gate, artifacts-ready, attest]
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     environment: release-pyqql-edge
@@ -641,10 +811,11 @@ jobs:
           packages-dir: dist
           verbose: true
           skip-existing: true
+          attestations: true
 
   publish-node:
     name: Publish npm native bindings
-    needs: [gate, artifacts-ready]
+    needs: [gate, artifacts-ready, attest]
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     environment: release
@@ -713,20 +884,15 @@ jobs:
               echo "${spec} is already published; skipping."
               return 0
             fi
-            local tmpdir
-            tmpdir="$(mktemp -d)"
-            tar -xzf "$package" -C "$tmpdir"
-            # --provenance is automatic under Trusted Publishing; keep it
-            # explicit so re-runs remain auditable.
-            if npm publish "$tmpdir/package" \
+            # Publish the packed tarball unchanged so the attested bytes are
+            # exactly the bytes uploaded to the registry.
+            if npm publish "./$package" \
               --access public \
               --provenance \
               --registry https://registry.npmjs.org \
               --ignore-scripts; then
-              rm -rf "$tmpdir"
               return 0
             else
-              rm -rf "$tmpdir"
               return 1
             fi
           }
@@ -793,7 +959,7 @@ jobs:
 
   publish-wasm:
     name: Publish qql-wasm to npm
-    needs: [gate, artifacts-ready]
+    needs: [gate, artifacts-ready, attest]
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     environment: release
@@ -853,19 +1019,18 @@ jobs:
           if npm view "$spec" version --registry https://registry.npmjs.org >/dev/null 2>&1; then
             echo "${spec} is already published; skipping."
           else
-            tmpdir="$(mktemp -d)"
-            tar -xzf "$package" -C "$tmpdir"
-            npm publish "$tmpdir/package" \
+            # Publish the packed tarball unchanged so the attested bytes are
+            # exactly the bytes uploaded to the registry.
+            npm publish "./$package" \
               --access public \
               --provenance \
               --registry https://registry.npmjs.org \
               --ignore-scripts
-            rm -rf "$tmpdir"
           fi
 
   github-release:
     name: Publish GitHub release
-    needs: [gate, publish-crates, publish-pyqql, publish-pyqql-edge, publish-node, publish-wasm, build-cli]
+    needs: [gate, attest, publish-crates, publish-pyqql, publish-pyqql-edge, publish-node, publish-wasm]
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     permissions:
@@ -877,13 +1042,12 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          pattern: cli-*
+          name: release-assets-${{ needs.gate.outputs.version }}
           path: release-artifacts
-          merge-multiple: true
 
-      - name: Generate checksums
+      - name: Verify release checksums
         working-directory: release-artifacts
-        run: sha256sum *.tar.gz > SHA256SUMS
+        run: sha256sum -c SHA256SUMS
 
       - name: Generate release notes
         shell: bash
@@ -916,6 +1080,7 @@ jobs:
     needs:
       [
         gate,
+        attest,
         publish-crates,
         publish-pyqql,
         publish-pyqql-edge,

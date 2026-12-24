@@ -8,11 +8,11 @@ the corresponding Git tag is `v0.6.0`. The QQL language specification version
 
 | Registry | Packages |
 |---|---|
-| crates.io | `qql-core`, `qql-plan`, `qql-embed`, `qql-convert`, `qql`, `qql-edge`, `qql-cli` |
+| crates.io | `qql-core`, `qql-plan`, `qql-protocol`, `qql-embed`, `qql-convert`, `qql`, `qql-edge`, `qql-cli` |
 | PyPI | `pyqql`, `pyqql-edge` |
 | npm | `@veristamp/nqql`, `@veristamp/nqql-edge`, `qql-wasm` |
 | VS Code Marketplace | `srimon12.qql-lang` (extension version matches the workspace release; currently `0.6.0`) |
-| GitHub Releases | Standard (`qql-*`) and Full (`qql-full-*`) CLI archives and checksums (both contain a single `qql` binary) |
+| GitHub Releases | Standard (`qql-*`) and Full (`qql-full-*`) CLI archives, `SHA256SUMS`, and CycloneDX SBOMs (`qql-rust-<version>.cdx.json`, `qql-lang-vscode-<version>.cdx.json`) (archives contain a single `qql` binary) |
 
 `qql-conformance`, `qql-grammar-gen`, and the Rust implementation crates for
 Python, Node.js, and WASM set `publish = false` and must never be sent to
@@ -36,6 +36,10 @@ policy to tags matching `v*`, and add:
 
 - `CRATES_IO_TOKEN` for the crates.io publishing account;
 - `NPM_TOKEN` only for the first npm publication (optional after OIDC is wired).
+
+crates.io still uses `CRATES_IO_TOKEN` for the 0.6.0 release. Migrating
+crates.io publication to Trusted Publishing is an optional follow-up and is not
+required for this release.
 
 ### npm Trusted Publishing (required after first publish)
 
@@ -220,7 +224,11 @@ jobs. Download and inspect:
 - both Python wheels for each supported target;
 - root and platform npm tarballs;
 - the `qql-wasm` npm tarball;
-- the VS Code extension VSIX (`qql-lang.vsix`).
+- the VS Code extension VSIX (`qql-lang.vsix`);
+- the Rust workspace and VS Code CycloneDX SBOMs and `SHA256SUMS`.
+
+The manual run also executes the release security audit, SBOM generation, and
+artifact attestation jobs without any publishing jobs.
 
 Install the artifacts in clean temporary projects before approving the release.
 
@@ -253,15 +261,20 @@ Only the tag push can publish. The release gate verifies that:
 - the tag is new and not already released;
 - the tag version matches every package, including the VS Code extension;
 - the tagged commit is already contained in `origin/main`;
-- grammar generation and language conformance pass;
-- formatting, Clippy, tests, and packaging pass;
-- all platform artifacts finish building before any registry job begins.
+- grammar generation, language conformance, and formatting pass (Clippy and
+  tests are enforced by pull-request CI before the release reaches `main`);
+- the release security audit (`cargo deny check advisories bans licenses sources`)
+  passes;
+- the Rust workspace and VS Code SBOMs are generated;
+- all platform artifacts are built, checksummed, and attested before any
+  registry job begins.
 
 crates.io publication follows dependency order:
 
 ```text
 qql-core
 ├── qql-plan
+├── qql-protocol
 ├── qql-convert
 └── qql-embed
     └── qql
@@ -275,6 +288,59 @@ are published before their root dispatcher packages. GitHub Releases are
 published after all registries. The VS Code extension (`publish-vscode`) runs
 last, only after crates.io, PyPI, npm, and GitHub Releases all succeed, using
 Marketplace Trusted Publishing (OIDC, no PAT).
+
+## Verification and trust
+
+Release artifacts are built on GitHub-hosted runners by the tagged `Release`
+workflow. The trust root is keyless Sigstore OIDC through GitHub Artifact
+Attestations; no GPG or cosign keys are used.
+
+- **Build provenance**: every release artifact (crates `.crate`, CLI archives,
+  Python wheels, npm tarballs, the `qql-wasm` tarball, VSIX, both SBOMs, and
+  `SHA256SUMS`) gets a build provenance attestation from `actions/attest`.
+  Verify any downloaded file with:
+
+  ```bash
+  VERSION=0.6.0
+  gh attestation verify "qql-${VERSION}-x86_64-unknown-linux-gnu.tar.gz" --repo srimon12/qql-rs
+  gh attestation verify qql-lang.vsix --repo srimon12/qql-rs
+  gh attestation verify "pyqql-${VERSION}-"*.whl --repo srimon12/qql-rs
+  ```
+
+- **SBOMs**: `qql-rust-<version>.cdx.json` is one merged CycloneDX SBOM for the
+  Rust workspace (generated with `cargo-cyclonedx` and merged with the
+  CycloneDX CLI), and `qql-lang-vscode-<version>.cdx.json` is the VS Code
+  extension CycloneDX SBOM generated with `npm sbom --sbom-format cyclonedx`.
+  Both files are attached to the GitHub Release and have provenance
+  attestations; the Rust-built artifacts also carry an SBOM predicate
+  attestation for the Rust SBOM, and the VSIX carries one for the extension
+  SBOM. Verify with `gh attestation verify <sbom-file> --repo srimon12/qql-rs`.
+- **PyPI**: `pyqql` and `pyqql-edge` use PyPI Trusted Publishing with PEP 740
+  attestations enabled; each wheel is uploaded byte-for-byte from the attested
+  workflow artifact and PyPI exposes its attestation on the release page.
+- **npm**: every package is published with `--provenance` under npm Trusted
+  Publishing using the exact attested tarballs. Verify with
+  `npm view @veristamp/nqql@0.6.0 dist.attestations --json` or
+  `npm audit signatures` in a project that installed the packages.
+- **VS Code**: the Marketplace publication uses Trusted Publishing (OIDC, no
+  PAT) and uploads the exact attested `qql-lang.vsix`.
+- **Release audit gate**: before any registry job runs, the `audit` job runs
+  `cargo deny check advisories bans licenses sources` against `deny.toml`;
+  failure blocks all publishing. CLI binaries are built with `cargo-auditable`
+  to embed dependency metadata for offline inspection.
+- **Checksums**: `SHA256SUMS` covers the CLI archives and both SBOM files
+  attached to the GitHub Release; verify with `sha256sum -c SHA256SUMS` after
+  downloading them.
+
+crates.io publication still uses `cargo publish` with `CRATES_IO_TOKEN` for
+0.6.0. `cargo publish` repackages from the tagged source and generates a
+publish-time `Cargo.lock`, so registry `.crate` bytes can differ from the
+packaged `.crate` artifacts covered by the attestation; moving crates.io to
+Trusted Publishing is an optional follow-up.
+
+No Syft or Grype is used. Python wheels have no Python runtime dependencies and
+the npm platform/meta packages add no runtime dependencies beyond their Rust
+binaries, so no per-wheel pip SBOMs or extra per-package npm SBOMs are produced.
 
 ## Verify the public release
 
