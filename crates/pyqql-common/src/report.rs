@@ -97,8 +97,8 @@ impl PyScoredPoint {
         }
     }
 
-    /// Per-prefetch score tree when requested via `WITH PREFETCH SCORES`, or
-    /// `None`.
+    /// Per-prefetch score tree when requested via
+    /// `PARAMS (with_prefetch_scores = true)`, or `None`.
     #[getter]
     fn prefetch<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
         match &self.inner.prefetch {
