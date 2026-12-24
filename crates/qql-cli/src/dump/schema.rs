@@ -60,6 +60,12 @@ pub fn generate_create_statement(collection: &str, info: &CollectionInfo) -> Str
     if let Some(r) = p.replication_factor {
         with_parts.push(format!("replication_factor = {}", r));
     }
+    if let Some(ref strategy) = p.rescoring_strategy {
+        with_parts.push(format!(
+            "rescoring_strategy = '{}'",
+            escape_string(strategy)
+        ));
+    }
     if !with_parts.is_empty() {
         stmt.push_str(&format!(" WITH PARAMS ({})", with_parts.join(", ")));
     }

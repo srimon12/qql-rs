@@ -237,7 +237,7 @@ impl QdrantOps for EdgeQdrant {
         collection_name: &str,
         req: &UpdateCollectionRequest,
     ) -> Result<(), QqlError> {
-        if req.params.is_some() {
+        if req.params.is_some() || req.rescoring_strategy.is_some() {
             return Err(EdgeUnsupported::AlterCollectionParams.error());
         }
         if req.quantization_config.is_some() {

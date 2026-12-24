@@ -312,6 +312,24 @@ fn trait_create_collection_rejects_sharding_and_params() {
             .expect_err("replication params must fail closed on the trait path");
         assert_eq!(error.code, "QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS");
 
+        let mut rescored = request.clone();
+        rescored.rescoring_strategy = Some(qql_plan::RescoringStrategy::ByShard);
+        let error = backend
+            .create_collection(collection, &rescored)
+            .await
+            .expect_err("rescoring_strategy must fail closed on the trait path");
+        assert_eq!(error.code, "QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS");
+
+        let update = qql_plan::UpdateCollectionRequest {
+            rescoring_strategy: Some(qql_plan::RescoringStrategy::ByShard),
+            ..Default::default()
+        };
+        let error = backend
+            .update_collection(collection, &update)
+            .await
+            .expect_err("rescoring_strategy update must fail closed on the trait path");
+        assert_eq!(error.code, "QQL-EDGE-UNSUPPORTED-ALTER-PARAMS");
+
         backend
             .create_collection(collection, &request)
             .await

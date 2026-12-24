@@ -89,6 +89,9 @@ pub struct CollectionParamsSpec {
     /// Shard replication factor (`replication_factor`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replication_factor: Option<u64>,
+    /// Quantized rescoring strategy (`rescoring_strategy`, Qdrant 1.21).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rescoring_strategy: Option<String>,
 }
 
 /// A named sparse vector definition from collection config.
@@ -269,6 +272,10 @@ pub fn schema_from_rest_result(result: &serde_json::Value) -> CollectionSchema {
             .or_else(|| config_obj.get("optimizers_config"))
             .and_then(parse_config);
         schema.quantization = config_obj.get("quantization_config").and_then(parse_config);
+        schema.params.rescoring_strategy = config_obj
+            .get("rescoring_strategy")
+            .and_then(|v| v.as_str())
+            .map(String::from);
     }
 
     schema
@@ -356,6 +363,7 @@ mod tests {
                 "hnsw_config": {"m": 16, "ef_construct": 100, "unknown": 1},
                 "optimizer_config": {"deleted_threshold": 0.2, "unknown": 2},
                 "quantization_config": {"scalar": {"type": "int8"}},
+                "rescoring_strategy": "by_shard",
             },
             "payload_schema": {
                 "tenant_id": {"data_type": "keyword", "params": {"is_tenant": true}},
@@ -382,6 +390,7 @@ mod tests {
                     "on_disk_payload": true,
                     "payload_memory": "cold",
                     "replication_factor": 2,
+                    "rescoring_strategy": "by_shard",
                 },
                 "hnsw": {"m": 16, "ef_construct": 100},
                 "optimizers": {"deleted_threshold": 0.2},

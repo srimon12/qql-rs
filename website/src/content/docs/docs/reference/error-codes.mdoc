@@ -138,7 +138,7 @@ The same structured fields are projected differently by each host binding.
 | `QQL-VALIDATION-RECOMMEND-STRATEGY` | Unknown `RECOMMEND STRATEGY` |
 | `QQL-VALIDATION-RERANK-USING` | `RERANK` requires `USING <vector>` |
 | `QQL-VALIDATION-SCORE` | A score threshold must be finite |
-| `QQL-VALIDATION-SEARCH-PARAM` | Unknown search parameter, or an out-of-range / non-numeric `bm25_k` (`>= 0`) or `bm25_b` (`0..=1`), or `bm25_k` / `bm25_b` outside a native `AS TEXT` query |
+| `QQL-VALIDATION-SEARCH-PARAM` | Unknown search parameter, out-of-range / non-numeric `bm25_k` (`>= 0`) or `bm25_b` (`0..=1`), `bm25_k` / `bm25_b` outside a native `AS TEXT` query, or `max_sparse_dims` combined with `exact = true` |
 | `QQL-VALIDATION-SHARD-UNSUPPORTED` | A host binding tried to set `shardKey` on a statement type that cannot carry shard routing (e.g. DDL) |
 | `QQL-VALIDATION-SLICE` | `SLICE (total, index)` with `total < 1` or `index >= total` |
 | `QQL-VALIDATION-IDF` | `PARAMS (idf = …)` is not `'global'` or `WHERE <filter>` |
@@ -191,7 +191,7 @@ The same structured fields are projected differently by each host binding.
 | `QQL-PLAN-MMR` | `MMR DIVERSITY` outside `[0, 1]` or `CANDIDATES` outside `1..=16384` |
 | `QQL-PLAN-NON-FINITE` | A dynamic value contains NaN/infinity, which JSON cannot represent (it would silently become `null`) |
 | `QQL-PLAN-NON-FINITE-VECTOR` | An `UPSERT` or `UPDATE ... SET VECTOR` literal contains a non-finite (`NaN` or `Infinity`) vector element |
-| `QQL-PLAN-PARAMS` | A hand-built `PARAMS` combination the parser rejects (`max_selectivity` without `acorn`) |
+| `QQL-PLAN-PARAMS` | A hand-built `PARAMS` combination the parser rejects (`max_selectivity` without `acorn`; `max_sparse_dims` below 1 or combined with `exact = true`) |
 | `QQL-PLAN-POINT-ID` | A string point ID is not a UUID; point IDs must be unsigned integers or UUIDs |
 | `QQL-PLAN-PREFETCH-CTE` | `PREFETCH` references an unknown CTE |
 | `QQL-PLAN-PREFETCH-GROUP` | `GROUP BY` is not supported inside a `PREFETCH` source |

@@ -352,8 +352,13 @@ pub fn is_retryable(err: &QqlError) -> bool {
 /// [`QqlError`] (e.g. executor report messages).
 pub fn is_retryable_message(message: &str) -> bool {
     let lower = message.to_ascii_lowercase();
-    lower.contains("408")
-        || lower.contains("request timeout")
+    let mentions_408 = lower == "408"
+        || lower.starts_with("408 ")
+        || lower.contains("http 408")
+        || lower.contains("status 408")
+        || lower.contains("code 408")
+        || lower.contains("(408)");
+    mentions_408
         || lower.contains("429")
         || lower.contains("too many requests")
         || lower.contains("service unavailable")
@@ -476,6 +481,9 @@ mod tests {
             &QqlError::backend("QQL-BACKEND-HTTP", "request timeout", None).with_status(408)
         ));
         assert!(is_retryable_message("HTTP 408 Request Timeout"));
+        assert!(is_retryable_message("408"));
+        assert!(is_retryable_message("HTTP 408"));
+        assert!(!is_retryable_message("point 408 not found"));
         assert!(is_retryable_message("HTTP 503 Service Unavailable"));
         assert!(!is_retryable_message("vector size mismatch"));
     }

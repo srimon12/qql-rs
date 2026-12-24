@@ -68,11 +68,20 @@ fn validate_finite_vector_value(value: &PlanVectorValue) -> Result<(), QqlError>
                 ));
             }
         }
-        PlanVectorValue::Document { .. }
-        | PlanVectorValue::Image { .. }
-        | PlanVectorValue::Object { .. }
-        | PlanVectorValue::Param(_)
-        | PlanVectorValue::PositionalParam(_) => {}
+        PlanVectorValue::Document { options, .. } | PlanVectorValue::Image { options, .. } => {
+            if let Some(options) = options {
+                crate::value_serde::validate_finite_pairs(options)?;
+            }
+        }
+        PlanVectorValue::Object {
+            object, options, ..
+        } => {
+            crate::value_serde::validate_finite_value(object)?;
+            if let Some(options) = options {
+                crate::value_serde::validate_finite_pairs(options)?;
+            }
+        }
+        PlanVectorValue::Param(_) | PlanVectorValue::PositionalParam(_) => {}
     }
     Ok(())
 }
@@ -728,6 +737,42 @@ mod tests {
             ]));
         let err = lower_update_vector_request(uv).unwrap_err();
         assert_eq!(err.code, "QQL-PLAN-NON-FINITE-VECTOR");
+
+        let mut doc =
+            Parser::parse("UPSERT INTO docs VALUES {id: 1, vector: {text: 'a', model: 'm'}};")
+                .unwrap();
+        let Stmt::Upsert(ref mut u) = doc else {
+            panic!("expected Upsert");
+        };
+        if let PointEntry::Inline(point) = &mut u.points[0] {
+            point.vectors = Some(qql_core::ast::PointVectors::Unnamed(
+                qql_core::ast::VectorValue::Document {
+                    text: "a".into(),
+                    model: Some("m".into()),
+                    options: vec![("threshold".into(), Value::Float(f64::NAN))],
+                },
+            ));
+        }
+        let err = lower_upsert_request(u).unwrap_err();
+        assert_eq!(err.code, "QQL-PLAN-NON-FINITE", "{err:?}");
+
+        let mut object =
+            Parser::parse("UPSERT INTO docs VALUES {id: 1, vector: {object: {x: 1}, model: 'm'}};")
+                .unwrap();
+        let Stmt::Upsert(ref mut u) = object else {
+            panic!("expected Upsert");
+        };
+        if let PointEntry::Inline(point) = &mut u.points[0] {
+            point.vectors = Some(qql_core::ast::PointVectors::Unnamed(
+                qql_core::ast::VectorValue::Object {
+                    object: Box::new(Value::Dict(vec![("x".into(), Value::Float(f64::INFINITY))])),
+                    model: Some("m".into()),
+                    options: Vec::new(),
+                },
+            ));
+        }
+        let err = lower_upsert_request(u).unwrap_err();
+        assert_eq!(err.code, "QQL-PLAN-NON-FINITE", "{err:?}");
     }
 
     #[test]

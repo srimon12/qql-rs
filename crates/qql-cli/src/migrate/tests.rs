@@ -50,6 +50,7 @@ fn sample_info() -> CollectionInfo {
                 on_disk_payload: None,
                 payload_memory: None,
                 replication_factor: Some(1),
+                rescoring_strategy: None,
             },
             hnsw: None,
             optimizers: None,

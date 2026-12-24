@@ -119,6 +119,7 @@ fn create_named_hybrid_collection() {
         on_disk_payload: Some(true),
         payload_memory: None,
         replication_factor: None,
+        rescoring_strategy: Some("by_shard".into()),
     };
     let stmt = generate_create_statement("hybrid_docs", &info);
     assert!(stmt.starts_with("CREATE COLLECTION hybrid_docs ("));
@@ -128,6 +129,7 @@ fn create_named_hybrid_collection() {
     assert!(stmt.contains("WITH PARAMS ("));
     assert!(stmt.contains("shard_number = 2"));
     assert!(stmt.contains("on_disk_payload = true"));
+    assert!(stmt.contains("rescoring_strategy = 'by_shard'"));
     qql_core::parser::Parser::parse(&format!("{};", stmt)).expect("create should parse");
 }
 
@@ -521,7 +523,8 @@ fn schema_from_rest_result_feeds_create() {
             "optimizer_config": { "indexing_threshold": 20000, "max_optimization_threads": "auto" },
             "quantization_config": {
                 "scalar": { "type": "int8", "quantile": 0.99, "always_ram": true }
-            }
+            },
+            "rescoring_strategy": "by_shard"
         },
         "payload_schema": {
             "city": { "data_type": "keyword" }
@@ -548,6 +551,10 @@ fn schema_from_rest_result_feeds_create() {
     );
     assert!(
         create.contains("WITH QUANTIZATION (type = 'scalar', always_ram = true, quantile = 0.99)"),
+        "{create}"
+    );
+    assert!(
+        create.contains("rescoring_strategy = 'by_shard'"),
         "{create}"
     );
     qql_core::parser::Parser::parse(&create).expect("create from rest schema");
