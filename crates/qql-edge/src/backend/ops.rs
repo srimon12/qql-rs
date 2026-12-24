@@ -88,6 +88,7 @@ impl QdrantOps for EdgeQdrant {
                     hnsw: params
                         .hnsw_config
                         .map(|hnsw| {
+                            let hnsw = hnsw.with_resolved_ef_construct();
                             serde_json::to_value(hnsw)
                             .and_then(serde_json::from_value::<qql_plan::HnswConfig>)
                             .map_err(|error| {

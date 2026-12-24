@@ -55,9 +55,9 @@ pub enum EdgeUnsupported {
     StrictMode,
     /// `WITH METADATA` (no collection metadata in qdrant-edge).
     Metadata,
-    /// `HNSW (indexing_algorithm / indexing_effort)` (no PiPNN builder in qdrant-edge 0.9.0).
+    /// `HNSW (indexing_algorithm / indexing_effort)` (not mapped to qdrant-edge yet).
     IndexingAlgorithm,
-    /// `FUSION DBSF` with `PARAMS (weights = […])` (qdrant-edge 0.9.0 DBSF is unweighted).
+    /// `FUSION DBSF` with `PARAMS (weights = […])` (not mapped to qdrant-edge yet).
     WeightedDbsf,
     /// `BATCH { … } PARAMS (on_error = 'fail_query')` (no per-query isolation in qdrant-edge).
     BatchOnError,
@@ -191,10 +191,10 @@ impl EdgeUnsupported {
                 "qdrant-edge collection configs do not store arbitrary collection metadata"
             }
             Self::IndexingAlgorithm => {
-                "qdrant-edge 0.9.0 HnswConfig has no indexing_algorithm / indexing_effort (no PiPNN graph builder)"
+                "qql-edge does not map HNSW indexing_algorithm / indexing_effort to qdrant-edge yet"
             }
             Self::WeightedDbsf => {
-                "qdrant-edge 0.9.0 FusionInternal::Dbsf carries no per-prefetch weights"
+                "qql-edge does not map per-prefetch DBSF weights to qdrant-edge yet"
             }
             Self::BatchOnError => {
                 "qdrant-edge 0.9.0 has no typed per-query batch errors (QueryBatchError); a failing member aborts the local batch"

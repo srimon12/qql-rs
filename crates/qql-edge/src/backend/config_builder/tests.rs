@@ -44,8 +44,8 @@ fn partial_hnsw_config_merges_engine_defaults() {
     let edge = edge_hnsw_config(&partial_hnsw(Some(32))).expect("partial hnsw");
     assert_eq!(edge.m, 32);
     assert_eq!(
-        edge.ef_construct,
-        qdrant_edge::HnswIndexConfig::default().ef_construct
+        edge.ef_construct(),
+        qdrant_edge::HnswIndexConfig::default().ef_construct()
     );
 }
 
@@ -205,14 +205,14 @@ fn per_vector_hnsw_merges_over_global() {
         ..Default::default()
     };
     let config = build_edge_config(&req, false).expect("edge config");
-    assert_eq!(config.hnsw_config().ef_construct, 200);
+    assert_eq!(config.hnsw_config().ef_construct(), 200);
     let per_vector = config
         .vectors
         .get("dense")
         .and_then(|params| params.hnsw_config)
         .expect("per-vector HNSW");
     assert_eq!(per_vector.m, 32);
-    assert_eq!(per_vector.ef_construct, 200);
+    assert_eq!(per_vector.ef_construct(), 200);
 }
 
 /// Sparse index options (threshold, memory, datatype) are wired through;

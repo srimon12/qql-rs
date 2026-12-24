@@ -10,7 +10,7 @@ use qdrant_edge::external::ordered_float::OrderedFloat;
 use qdrant_edge::{
     ContextPair as EdgeContextPair, ContextQuery, DiscoverQuery, Fusion, Mmr, NamedQuery, Prefetch,
     QueryEnum, QueryRequest, RecommendQuery, Sample, ScoringQuery, VectorInternal,
-    WithPayloadInterface, WithVector,
+    WithPayloadInterface, WithPrefetchScores, WithVector,
 };
 
 use qql_core::error::QqlError;
@@ -93,6 +93,7 @@ fn convert_shared_query(fields: SharedQueryFields<'_>) -> Result<QueryRequest, Q
             .map(convert_with_payload)
             .transpose()?
             .unwrap_or(WithPayloadInterface::Bool(true)),
+        with_prefetch_scores: WithPrefetchScores::DISABLED,
     })
 }
 
@@ -326,13 +327,13 @@ fn convert_query(query: &QueryVariant, using: Option<&str>) -> Result<ScoringQue
                 k: 2,
                 weights: None,
             })),
-            "dbsf" => Ok(ScoringQuery::Fusion(Fusion::Dbsf)),
+            "dbsf" => Ok(ScoringQuery::Fusion(Fusion::Dbsf { weights: None })),
             other => Err(edge_error(format!("unsupported fusion method '{other}'"))),
         },
-        // qdrant-edge 0.9.0 DBSF is unweighted: fail closed rather than
-        // silently dropping the requested per-prefetch weights.
+        // qql-edge does not map per-prefetch DBSF weights yet: fail closed
+        // rather than silently dropping the requested weights.
         QueryVariant::Dbsf(dbsf) => match dbsf.dbsf.weights {
-            None => Ok(ScoringQuery::Fusion(Fusion::Dbsf)),
+            None => Ok(ScoringQuery::Fusion(Fusion::Dbsf { weights: None })),
             Some(_) => Err(crate::backend::unsupported::EdgeUnsupported::WeightedDbsf.error()),
         },
         QueryVariant::Rrf(rrf) => Ok(ScoringQuery::Fusion(Fusion::Rrf {

@@ -54,9 +54,9 @@ pub(crate) fn edge_hnsw_config_over(
     config: &HnswConfig,
     base: &qdrant_edge::HnswIndexConfig,
 ) -> Result<qdrant_edge::HnswIndexConfig, QqlError> {
-    // qdrant-edge 0.9.0 has no PiPNN graph builder: its `HnswConfig` carries
-    // no `indexing_algorithm` / `indexing_effort`, so fail closed instead of
-    // silently building a different graph than the statement asked for.
+    // qql-edge does not map PiPNN graph-builder knobs to qdrant-edge yet, so
+    // fail closed instead of silently building a different graph than the
+    // statement asked for.
     if config.indexing_algorithm.is_some() || config.indexing_effort.is_some() {
         return Err(EdgeUnsupported::IndexingAlgorithm.error());
     }
@@ -65,7 +65,7 @@ pub(crate) fn edge_hnsw_config_over(
         merged.m = usize_config("hnsw.m", m)?;
     }
     if let Some(ef_construct) = config.ef_construct {
-        merged.ef_construct = usize_config("hnsw.ef_construct", ef_construct)?;
+        merged.ef_construct = Some(usize_config("hnsw.ef_construct", ef_construct)?);
     }
     if let Some(full_scan_threshold) = config.full_scan_threshold {
         merged.full_scan_threshold = usize_config("hnsw.full_scan_threshold", full_scan_threshold)?;

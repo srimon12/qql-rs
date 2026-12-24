@@ -1261,7 +1261,7 @@ fn alter_collection_applies_engine_config() {
             let shard = backend.open_shard("docs").await.expect("open shard");
             let config = shard.config();
             assert_eq!(config.hnsw_config().m, 32, "partial ALTER must keep m");
-            assert_eq!(config.hnsw_config().ef_construct, 200);
+            assert_eq!(config.hnsw_config().ef_construct(), 200);
             assert_eq!(config.optimizers().indexing_threshold, Some(500));
             assert_eq!(config.optimizers().deleted_threshold, Some(0.3));
         }
@@ -1273,7 +1273,7 @@ fn alter_collection_applies_engine_config() {
             let shard = reopened.open_shard("docs").await.expect("reopen shard");
             let config = shard.config();
             assert_eq!(config.hnsw_config().m, 32);
-            assert_eq!(config.hnsw_config().ef_construct, 200);
+            assert_eq!(config.hnsw_config().ef_construct(), 200);
             assert_eq!(config.optimizers().indexing_threshold, Some(500));
             assert_eq!(config.optimizers().deleted_threshold, Some(0.3));
         }
@@ -1398,7 +1398,7 @@ fn alter_collection_applies_per_vector_hnsw_diff() {
             let hnsw = dense.hnsw_config.expect("per-vector HNSW");
             assert_eq!(hnsw.m, 32);
             // Unset diff fields inherit the collection-wide value.
-            assert_eq!(hnsw.ef_construct, 64);
+            assert_eq!(hnsw.ef_construct(), 64);
             assert!(
                 config
                     .vectors
@@ -1426,7 +1426,7 @@ fn alter_collection_applies_per_vector_hnsw_diff() {
                 .and_then(|params| params.hnsw_config)
                 .expect("per-vector HNSW");
             assert_eq!(hnsw.m, 32, "partial diff keeps m");
-            assert_eq!(hnsw.ef_construct, 200);
+            assert_eq!(hnsw.ef_construct(), 200);
         }
 
         backend.close().await.expect("close edge backend");
@@ -1440,7 +1440,7 @@ fn alter_collection_applies_per_vector_hnsw_diff() {
                 .and_then(|params| params.hnsw_config)
                 .expect("persisted per-vector HNSW");
             assert_eq!(hnsw.m, 32);
-            assert_eq!(hnsw.ef_construct, 200);
+            assert_eq!(hnsw.ef_construct(), 200);
         }
 
         for (query, key) in [
