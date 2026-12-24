@@ -1,11 +1,11 @@
 {
   "repo": "qdrant/qdrant",
-  "ref": "v1.20.3",
-  "commit": "0e7061a7ad2e0660ca7507ad154eb2e95e6f51c6",
+  "ref": "v1.21.0",
+  "commit": "59dc45d1027ff33546093a6448b28a53d719544b",
   "sources": {
     "collections.proto": {
       "path": "lib/api/src/grpc/proto/collections.proto",
-      "sha256": "f044b88125147b26590c2ba519fe9155ec7255240b020f7a1c2443224dee78ef"
+      "sha256": "6ed5228e92a89b0a70e5c3dd8102d9de4874620edefe26bbe52fba1d8db8a536"
     },
     "collections_service.proto": {
       "path": "lib/api/src/grpc/proto/collections_service.proto",
@@ -17,7 +17,7 @@
     },
     "points.proto": {
       "path": "lib/api/src/grpc/proto/points.proto",
-      "sha256": "422af2cc992fc64a0727854d23405ebb2f5b11f35db1da4956aa49d6611445c5"
+      "sha256": "e9505d2a751d9e7be571a1172ead2f6d6660772dfdb7e2ac3d12053727428553"
     },
     "points_service.proto": {
       "path": "lib/api/src/grpc/proto/points_service.proto",
@@ -29,7 +29,7 @@
     },
     "snapshots_service.proto": {
       "path": "lib/api/src/grpc/proto/snapshots_service.proto",
-      "sha256": "978695ac42470a204da1a4f425edb07a85db43adb22efdd4e5a6fdc7b23abf78"
+      "sha256": "d2b1723a9c43fce68858962b8f00958e7dc77f608fc915e76cd3f5dfdb2ab4e0"
     },
     "quota_internal.proto": {
       "path": "lib/api/src/grpc/proto/quota_internal.proto",
@@ -41,7 +41,7 @@
     },
     "openapi.json": {
       "path": "docs/redoc/master/openapi.json",
-      "sha256": "8f726528b14ed2dcb81311ec6f7e51c54be0ab5233da007c8c247ac759b7f2b2"
+      "sha256": "7051dca4d44fa2895d97cf34211fc32948d6cb0bf487f278ec0b798da09a84cd"
     }
   }
 }

@@ -21,7 +21,7 @@ service Snapshots {
 }
 
 message CreateFullSnapshotRequest {
-  // Wait until the snapshot is created? Default is true.
+  // Wait until the snapshot is created? Default is true. If false, the snapshot is created in the background and the response has no snapshot description.
   optional bool wait = 1;
 }
 
@@ -30,14 +30,14 @@ message ListFullSnapshotsRequest {}
 message DeleteFullSnapshotRequest {
   // Name of the full snapshot
   string snapshot_name = 1;
-  // Wait until the snapshot is deleted? Default is true.
+  // Wait until the snapshot is deleted? Default is true. If false, the snapshot is deleted in the background.
   optional bool wait = 2;
 }
 
 message CreateSnapshotRequest {
   // Name of the collection
   string collection_name = 1;
-  // Wait until the snapshot is created? Default is true.
+  // Wait until the snapshot is created? Default is true. If false, the snapshot is created in the background and the response has no snapshot description.
   optional bool wait = 2;
 }
 
@@ -51,7 +51,7 @@ message DeleteSnapshotRequest {
   string collection_name = 1;
   // Name of the collection snapshot
   string snapshot_name = 2;
-  // Wait until the snapshot is deleted? Default is true.
+  // Wait until the snapshot is deleted? Default is true. If false, the snapshot is deleted in the background.
   optional bool wait = 3;
 }
 
@@ -67,6 +67,7 @@ message SnapshotDescription {
 }
 
 message CreateSnapshotResponse {
+  // Description of the created snapshot. Not set if the request had `wait` set to false.
   SnapshotDescription snapshot_description = 1;
   // Time spent to process
   double time = 2;

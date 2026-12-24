@@ -70,7 +70,9 @@ fn validate_finite_vector_value(value: &PlanVectorValue) -> Result<(), QqlError>
         }
         PlanVectorValue::Document { .. }
         | PlanVectorValue::Image { .. }
-        | PlanVectorValue::Object { .. } => {}
+        | PlanVectorValue::Object { .. }
+        | PlanVectorValue::Param(_)
+        | PlanVectorValue::PositionalParam(_) => {}
     }
     Ok(())
 }
