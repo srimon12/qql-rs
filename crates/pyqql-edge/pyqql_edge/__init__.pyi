@@ -49,6 +49,16 @@ class QqlExecutionError(OperationalError, RuntimeError): ...
 class QqlTransportError(OperationalError, RuntimeError): ...
 class QqlBackendError(OperationalError, RuntimeError): ...
 
+class _PrefetchResultRequired(TypedDict):
+    score: Optional[float]
+
+
+class PrefetchResult(_PrefetchResultRequired, total=False):
+    """One `with_prefetch_scores` stage result; `prefetch` nests inner stages."""
+
+    prefetch: Optional[List[Optional["PrefetchResult"]]]
+
+
 class ScoredPoint:
     """Native typed hit returned by ExecutionReport.hits()."""
 
@@ -58,6 +68,7 @@ class ScoredPoint:
     text: Optional[str]
     collection: Optional[str]
     vector: Optional[Any]
+    prefetch: Optional[List[Optional[PrefetchResult]]]
     def __getitem__(self, key: str) -> Any: ...
     def get(self, key: str, default: Any = None) -> Any: ...
     def without_payload(self) -> "ScoredPoint": ...
@@ -110,7 +121,8 @@ class ExecutionReport:
     @classmethod
     def from_results(cls, results: List[Dict[str, Any]]) -> "ExecutionReport":
         """Build an offline report from result specs; a spec may carry
-        `batch_error` (`{code, message, point_id?}`), which is kept as given."""
+        `batch_error` (`{code, message, point_id?}`), which is kept as given.
+        Hits may carry `prefetch` (`[{score, prefetch?} | None, ...]`)."""
         ...
     @property
     def ok(self) -> bool: ...

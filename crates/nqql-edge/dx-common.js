@@ -178,6 +178,7 @@ class ScoredPoint {
     this.text = data.payload?.text ?? null;
     this.collection = data.collection ?? null;
     this.vector = data.vector ?? null;
+    this.prefetch = data.prefetch ?? null;
     this.shard_key = data.shard_key ?? null;
     defineOwnProperties(this, data);
   }
@@ -194,6 +195,7 @@ class ScoredPoint {
       key === 'text' ||
       key === 'collection' ||
       key === 'vector' ||
+      key === 'prefetch' ||
       key === 'shard_key'
     ) {
       const value = this[key];
