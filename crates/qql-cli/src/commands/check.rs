@@ -89,7 +89,14 @@ pub async fn handle_check(
         .as_ref()
         .is_some_and(|s| statements_need_embeddings(s));
     let mut observed_dim: Option<usize> = None;
-    if !needs_embed {
+    if stmts.is_none() {
+        stages.push(
+            "embed",
+            "skip",
+            None,
+            "embed: skipped because the statement did not parse".to_string(),
+        );
+    } else if !needs_embed {
         stages.push(
             "embed",
             "skip",
@@ -345,9 +352,17 @@ fn parse_and_bind(
     params: Option<&serde_json::Value>,
 ) -> Result<Vec<qql_core::ast::Stmt>, String> {
     let mut statements = qql_core::parser::Parser::parse_all(query).map_err(|e| e.to_string())?;
-    if let Some(p) = params {
-        for stmt in &mut statements {
-            qql_core::params_json::bind_stmt_with_params(stmt, p).map_err(|e| e.to_string())?;
+    let plan = params
+        .map(|p| qql_core::params_json::plan_statement_params(p, statements.len()))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    if let Some(plan) = &plan {
+        for (index, stmt) in statements.iter_mut().enumerate() {
+            qql_core::params_json::bind_stmt_with_params(
+                stmt,
+                qql_core::params_json::param_for(plan, index),
+            )
+            .map_err(|e| e.to_string())?;
         }
     }
     Ok(statements)

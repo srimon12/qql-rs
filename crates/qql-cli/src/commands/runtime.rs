@@ -184,9 +184,15 @@ pub(crate) fn explain_source(
     params: Option<&serde_json::Value>,
 ) -> Result<String, qql_core::error::QqlError> {
     let mut statements = qql_core::parser::Parser::parse_all(source)?;
-    if let Some(params) = params {
-        for stmt in &mut statements {
-            qql_core::params_json::bind_stmt_with_params(stmt, params)?;
+    let plan = params
+        .map(|p| qql_core::params_json::plan_statement_params(p, statements.len()))
+        .transpose()?;
+    if let Some(plan) = &plan {
+        for (index, stmt) in statements.iter_mut().enumerate() {
+            qql_core::params_json::bind_stmt_with_params(
+                stmt,
+                qql_core::params_json::param_for(plan, index),
+            )?;
         }
     }
     Ok(match statements.as_slice() {

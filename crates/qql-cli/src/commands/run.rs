@@ -38,7 +38,10 @@ async fn handle_run(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let bound = Bound::from_json(params)?;
     let executor = executor(backend)?;
-    check_embedder_availability(&executor, query, params)?;
+    if let Err(error) = check_embedder_availability(&executor, query, params) {
+        let _ = executor.close().await;
+        return Err(error);
+    }
     let result = bound
         .execute(&executor, query, qql::executor::OnError::Stop)
         .await;
@@ -132,7 +135,10 @@ async fn handle_run_file(
         let stmt_params = plan
             .as_ref()
             .map(|plan| qql_core::params_json::param_for(plan, index));
-        check_embedder_availability(&executor, statement, stmt_params)?;
+        if let Err(error) = check_embedder_availability(&executor, statement, stmt_params) {
+            let _ = executor.close().await;
+            return Err(error);
+        }
     }
     let mut ok_count = 0;
     let mut fail_count = 0;
