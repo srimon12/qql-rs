@@ -145,6 +145,7 @@ The same structured fields are projected differently by each host binding.
 | `QQL-VALIDATION-USING` | This query expression does not accept `USING` |
 | `QQL-VALIDATION-VECTOR` | Invalid vector value |
 | `QQL-VALIDATION-VECTOR-KIND` | Query inputs mix dense and sparse vector values |
+| `QQL-VALIDATION-WITH-PREFETCH-SCORES` | `PARAMS (with_prefetch_scores = ...)` on `GROUP BY` / `CROSS RERANK`, or `true` without a `PREFETCH` |
 | `QQL-VALIDATION-UPSERT-BATCH` | `upsert_many` / `upsertMany` called with `batch_size` / `batchSize` below 1 |
 | `QQL-VALIDATION-BATCH-EMPTY` | Empty `BATCH` block — at least one member statement is required |
 | `QQL-VALIDATION-BATCH-MEMBER` | `BATCH` member is not a batchable query or mutation |
@@ -712,6 +713,7 @@ QQL-VALIDATION-UPSERT-PAYLOAD
 QQL-VALIDATION-USING
 QQL-VALIDATION-VECTOR
 QQL-VALIDATION-VECTOR-KIND
+QQL-VALIDATION-WITH-PREFETCH-SCORES
 QQL-VECTOR-KIND
 ```
 
