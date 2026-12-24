@@ -114,6 +114,28 @@ impl Bound {
             }
         }
     }
+
+    /// Run `EXPLAIN ANALYZE` on a single `query` with these bindings.
+    pub(crate) async fn explain_analyze(
+        &self,
+        executor: &qql::executor::Executor,
+        query: &str,
+        on_error: qql::executor::OnError,
+    ) -> Result<qql::executor::AnalyzeReport, qql_core::error::QqlError> {
+        match self {
+            Self::None => executor.explain_analyze(query, on_error).await,
+            Self::Named(map) => {
+                executor
+                    .explain_analyze_with_params(query, map, on_error)
+                    .await
+            }
+            Self::Positional(items) => {
+                executor
+                    .explain_analyze_with_positional_params(query, items, on_error)
+                    .await
+            }
+        }
+    }
 }
 
 #[cfg(test)]
