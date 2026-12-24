@@ -76,74 +76,60 @@ impl QdrantOps for EdgeQdrant {
             .iter()
             .map(|(name, params)| -> Result<_, QqlError> {
                 Ok(qql::backend::VectorSpec {
-                name: (!name.is_empty()).then(|| name.clone()),
-                size: params.size as u64,
-                distance: match params.distance {
-                    qdrant_edge::Distance::Cosine => "Cosine",
-                    qdrant_edge::Distance::Dot => "Dot",
-                    qdrant_edge::Distance::Euclid => "Euclid",
-                    qdrant_edge::Distance::Manhattan => "Manhattan",
-                }
-                .to_string(),
-                hnsw: params
-                    .hnsw_config
-                    .map(|hnsw| {
-                        let value = serde_json::to_value(hnsw).map_err(|error| {
-                            info_config_error(
-                                collection,
-                                format!(
-                                    "failed to serialize HNSW config for collection info: {error}"
-                                ),
-                            )
-                        })?;
-                        value.as_object().cloned().ok_or_else(|| {
-                            info_config_error(
-                                collection,
-                                "HNSW config serialized to a non-object for collection info",
-                            )
-                        })
-                    })
-                    .transpose()?,
-                quantization: params
-                    .quantization_config
-                    .as_ref()
-                    .map(|quant| {
-                        serde_json::to_value(quant).map_err(|error| {
-                            info_config_error(
-                                collection,
-                                format!(
-                                    "failed to serialize quantization config for collection info: {error}"
-                                ),
-                            )
-                        })
-                    })
-                    .transpose()?,
-                multivector: params.multivector_config.as_ref().map(|mv| {
-                    let mut map = serde_json::Map::new();
-                    map.insert(
-                        "comparator".into(),
-                        serde_json::Value::String(match mv.comparator {
-                            qdrant_edge::MultiVectorComparator::MaxSim => "max_sim".into(),
-                        }),
-                    );
-                    map
-                }),
-                on_disk: params.on_disk,
-                datatype: params.datatype.map(|dt| {
-                    match dt {
-                        qdrant_edge::VectorStorageDatatype::Float32 => "float32",
-                        qdrant_edge::VectorStorageDatatype::Float16 => "float16",
-                        qdrant_edge::VectorStorageDatatype::Uint8 => "uint8",
-                        qdrant_edge::VectorStorageDatatype::Turbo4 => "turbo4",
- qdrant_edge::VectorStorageDatatype::Turbo8 => "turbo8",
- qdrant_edge::VectorStorageDatatype::Turbo16 => "turbo16",
+                    name: (!name.is_empty()).then(|| name.clone()),
+                    size: params.size as u64,
+                    distance: match params.distance {
+                        qdrant_edge::Distance::Cosine => "Cosine",
+                        qdrant_edge::Distance::Dot => "Dot",
+                        qdrant_edge::Distance::Euclid => "Euclid",
+                        qdrant_edge::Distance::Manhattan => "Manhattan",
                     }
-                    .to_string()
-                }),
-                // The engine persists `on_disk` only; the plan's 1.19 `memory`
-                // tier is not recoverable from a loaded shard, so the
-                // projection reports `None`.
-                memory: None,
+                    .to_string(),
+                    hnsw: params
+                        .hnsw_config
+                        .map(|hnsw| {
+                            serde_json::to_value(hnsw)
+                            .and_then(serde_json::from_value::<qql_plan::HnswConfig>)
+                            .map_err(|error| {
+                                info_config_error(
+                                    collection,
+                                    format!(
+                                        "failed to read HNSW config for collection info: {error}"
+                                    ),
+                                )
+                            })
+                        })
+                        .transpose()?,
+                    quantization: params
+                        .quantization_config
+                        .as_ref()
+                        .map(edge_quantization_spec),
+                    multivector: params.multivector_config.as_ref().map(|mv| {
+                        let mut map = serde_json::Map::new();
+                        map.insert(
+                            "comparator".into(),
+                            serde_json::Value::String(match mv.comparator {
+                                qdrant_edge::MultiVectorComparator::MaxSim => "max_sim".into(),
+                            }),
+                        );
+                        map
+                    }),
+                    on_disk: params.on_disk,
+                    datatype: params.datatype.map(|dt| {
+                        match dt {
+                            qdrant_edge::VectorStorageDatatype::Float32 => "float32",
+                            qdrant_edge::VectorStorageDatatype::Float16 => "float16",
+                            qdrant_edge::VectorStorageDatatype::Uint8 => "uint8",
+                            qdrant_edge::VectorStorageDatatype::Turbo4 => "turbo4",
+                            qdrant_edge::VectorStorageDatatype::Turbo8 => "turbo8",
+                            qdrant_edge::VectorStorageDatatype::Turbo16 => "turbo16",
+                        }
+                        .to_string()
+                    }),
+                    // The engine persists `on_disk` only; the plan's 1.19 `memory`
+                    // tier is not recoverable from a loaded shard, so the
+                    // projection reports `None`.
+                    memory: None,
                 })
             })
             .collect::<Result<Vec<_>, QqlError>>()?;
@@ -151,38 +137,24 @@ impl QdrantOps for EdgeQdrant {
             .sparse_vectors
             .iter()
             .map(|(name, params)| {
-                // Engine-boundary JSON, not an envelope: `SparseVectorSpec::index`
-                // is typed as an optional JSON map, so this map feeds the typed
-                // constructor directly.
-                let mut index = serde_json::Map::new();
-                if let Some(threshold) = params.full_scan_threshold {
-                    index.insert(
-                        "full_scan_threshold".into(),
-                        serde_json::json!(threshold as u64),
-                    );
-                }
-                if let Some(on_disk) = params.on_disk {
-                    index.insert("on_disk".into(), serde_json::Value::Bool(on_disk));
-                }
-                if let Some(datatype) = params.datatype {
-                    index.insert(
-                        "datatype".into(),
-                        serde_json::Value::String(
-                            match datatype {
-                                qdrant_edge::VectorStorageDatatype::Float32 => "float32",
-                                qdrant_edge::VectorStorageDatatype::Float16 => "float16",
-                                qdrant_edge::VectorStorageDatatype::Uint8 => "uint8",
-                                qdrant_edge::VectorStorageDatatype::Turbo4 => "turbo4",
-                                qdrant_edge::VectorStorageDatatype::Turbo8 => "turbo8",
-                                qdrant_edge::VectorStorageDatatype::Turbo16 => "turbo16",
-                            }
-                            .into(),
-                        ),
-                    );
-                }
+                let index = qql_plan::SparseIndexParams {
+                    full_scan_threshold: params.full_scan_threshold.map(|t| t as u64),
+                    on_disk: params.on_disk,
+                    memory: None,
+                    datatype: params.datatype.and_then(|datatype| {
+                        qql_plan::types::VectorDatatype::parse(match datatype {
+                            qdrant_edge::VectorStorageDatatype::Float32 => "float32",
+                            qdrant_edge::VectorStorageDatatype::Float16 => "float16",
+                            qdrant_edge::VectorStorageDatatype::Uint8 => "uint8",
+                            qdrant_edge::VectorStorageDatatype::Turbo4 => "turbo4",
+                            qdrant_edge::VectorStorageDatatype::Turbo8 => "turbo8",
+                            qdrant_edge::VectorStorageDatatype::Turbo16 => "turbo16",
+                        })
+                    }),
+                };
                 qql::backend::SparseVectorSpec {
                     name: name.clone(),
-                    index: (!index.is_empty()).then_some(index),
+                    index: (index != qql_plan::SparseIndexParams::default()).then_some(index),
                     modifier: params.modifier.map(|modifier| match modifier {
                         qdrant_edge::Modifier::Idf => "idf".into(),
                         qdrant_edge::Modifier::None => "none".into(),

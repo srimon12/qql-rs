@@ -20,7 +20,7 @@ pub(crate) use convert::parse_convert_vars;
 pub(crate) use convert::source_is_canonical;
 pub use convert::{ConvertArgs, handle_convert, handle_fmt};
 pub use doctor::handle_doctor;
-pub use dump_migrate::{handle_dump, handle_migrate};
+pub use dump_migrate::{handle_dump, handle_migrate, handle_restore};
 pub use edge::handle_configure_edge;
 #[cfg(feature = "edge")]
 pub use edge::{handle_edge_bootstrap, handle_edge_optimize};

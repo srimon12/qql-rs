@@ -3,25 +3,26 @@
 use super::runtime::{Backend, executor, executor_for};
 use crate::dump;
 use crate::migrate;
+use crate::restore;
 
 pub async fn handle_dump(
     backend: Backend<'_>,
-    collection: &str,
-    output: &str,
-    batch_size: u32,
-    bulk_threshold_kb: u64,
+    opts: &dump::DumpOptions<'_>,
     progress: Option<&(dyn Fn(dump::DumpProgress) + Sync)>,
 ) -> Result<dump::DumpStats, Box<dyn std::error::Error>> {
     let executor = executor(backend)?;
-    let result = dump::dump_collection(
-        &executor,
-        collection,
-        output,
-        batch_size,
-        bulk_threshold_kb,
-        progress,
-    )
-    .await;
+    let result = dump::dump_collection(&executor, opts, progress).await;
+    executor.close().await?;
+    result
+}
+
+pub async fn handle_restore(
+    backend: Backend<'_>,
+    opts: &restore::RestoreOptions,
+    progress: Option<restore::RestoreProgress<'_>>,
+) -> Result<restore::RestoreStats, Box<dyn std::error::Error>> {
+    let executor = executor(backend)?;
+    let result = restore::restore(&executor, opts, progress).await;
     executor.close().await?;
     result
 }

@@ -270,16 +270,11 @@ pub async fn run_repl(
                     );
                     continue;
                 }
-                match crate::dump::dump_collection(
-                    &executor,
-                    dump_parts[0],
-                    dump_parts[1],
-                    50,
-                    crate::bulk::DEFAULT_BULK_INDEXING_THRESHOLD,
-                    None,
-                )
-                .await
-                {
+                let dump_opts = crate::dump::DumpOptions {
+                    batch_size: 50,
+                    ..crate::dump::DumpOptions::new(dump_parts[0], dump_parts[1])
+                };
+                match crate::dump::dump_collection(&executor, &dump_opts, None).await {
                     Ok(stats) => crate::output::print_success(&format!(
                         "Dumped collection '{}' to {} ({} written, {} skipped, {} batches)",
                         dump_parts[0], dump_parts[1], stats.written, stats.skipped, stats.batches

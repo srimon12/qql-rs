@@ -16,7 +16,10 @@ use serde_json::Value;
 use super::discover::create_shard_key_sql;
 use super::errors::{Class, classify, classify_message};
 use super::options::{MigrateOptions, MigratePlan, PlannedIndex, QuantizeKind, QuantizeSpec};
-use crate::dump::{format_ident, generate_create_statement, generate_index_statements};
+use crate::dump::format_ident;
+use crate::schema_ddl::{
+    create_collection_sql, create_index_sql, is_tenant_index, promote_tenant_index,
+};
 
 pub use crate::bulk::{restore_optimizers_statement, suppress_indexing};
 
@@ -40,11 +43,10 @@ pub fn apply_overrides(info: &mut CollectionInfo, opts: &MigrateOptions) {
     }
     if let Some(ref spec) = opts.quantize {
         let q = quantize_config(spec);
-        let q_value = serde_json::to_value(&q).unwrap_or(Value::Null);
-        info.schema.quantization = Some(q);
         for vector in &mut info.schema.vectors {
-            vector.quantization = Some(q_value.clone());
+            vector.quantization = Some(q.clone());
         }
+        info.schema.quantization = Some(q);
     }
 }
 
@@ -88,8 +90,13 @@ pub fn quantize_config(spec: &QuantizeSpec) -> QuantizationConfig {
 /// Build the declarative target plan from source info + overrides.
 ///
 /// `--dry-run` prints exactly this plan and [`prepare_target`] executes exactly
-/// this plan, so the two cannot drift.
-pub fn build_plan(info: &CollectionInfo, opts: &MigrateOptions) -> MigratePlan {
+/// this plan, so the two cannot drift. DDL is emitted through the AST
+/// ([`crate::schema_ddl`]); a schema QQL cannot express exactly fails here,
+/// before any target I/O.
+pub fn build_plan(
+    info: &CollectionInfo,
+    opts: &MigrateOptions,
+) -> Result<MigratePlan, Box<dyn Error>> {
     let mut info = info.clone();
     apply_overrides(&mut info, opts);
     let original_indexing_threshold = info
@@ -100,26 +107,22 @@ pub fn build_plan(info: &CollectionInfo, opts: &MigrateOptions) -> MigratePlan {
     if opts.fast_bulk {
         suppress_indexing(&mut info, opts.bulk_indexing_threshold);
     }
-    let create = generate_create_statement(&opts.target_collection, &info);
-    let mut indexes: Vec<PlannedIndex> = info
+    if let Some(field) = opts.shard_key_field.as_deref() {
+        promote_tenant_index(&mut info.schema, field);
+    }
+    let create = create_collection_sql(&opts.target_collection, &info.schema)?;
+    let mut indexes = info
         .schema
         .payload_indexes
         .iter()
-        .flat_map(|spec| {
-            let tenant = spec.is_tenant == Some(true)
-                || spec.params.get("is_tenant") == Some(&Value::Bool(true));
-            generate_index_statements(&opts.target_collection, std::slice::from_ref(spec))
-                .into_iter()
-                .map(move |statement| PlannedIndex {
-                    field: spec.field.clone(),
-                    statement,
-                    tenant,
-                })
+        .map(|spec| {
+            Ok(PlannedIndex {
+                field: spec.field.clone(),
+                statement: create_index_sql(&opts.target_collection, spec)?,
+                tenant: is_tenant_index(spec),
+            })
         })
-        .collect();
-    if let Some(field) = opts.shard_key_field.as_deref() {
-        promote_tenant_index(&mut indexes, &opts.target_collection, field);
-    }
+        .collect::<Result<Vec<_>, Box<dyn Error>>>()?;
     indexes.sort_by(|a, b| a.statement.cmp(&b.statement));
     let shard_keys = opts
         .shard_key
@@ -135,13 +138,13 @@ pub fn build_plan(info: &CollectionInfo, opts: &MigrateOptions) -> MigratePlan {
     let restore_optimizers = opts.fast_bulk.then(|| {
         restore_optimizers_statement(&opts.target_collection, original_indexing_threshold)
     });
-    MigratePlan {
+    Ok(MigratePlan {
         create,
         indexes,
         shard_keys,
         restore_optimizers,
         original_indexing_threshold,
-    }
+    })
 }
 
 /// Apply `plan` to the target: collection, payload indexes, shard keys.
@@ -317,37 +320,4 @@ pub(crate) async fn run_sql(exec: &Executor, sql: &str) -> Result<(), Box<dyn Er
         .map(|r| r.message.clone())
         .unwrap_or_else(|| format!("statement failed: {sql}"));
     Err(msg.into())
-}
-
-fn tenant_index_statement(collection: &str, field: &str) -> String {
-    format!(
-        "CREATE INDEX ON COLLECTION {} FOR {} TYPE keyword WITH (is_tenant = true)",
-        format_ident(collection),
-        format_ident(field)
-    )
-}
-
-fn promote_tenant_index(indexes: &mut Vec<PlannedIndex>, collection: &str, field: &str) {
-    if let Some(existing) = indexes.iter_mut().find(|idx| idx.field == field) {
-        if !existing.tenant {
-            existing.statement = if existing.statement.contains("is_tenant = false") {
-                existing
-                    .statement
-                    .replacen("is_tenant = false", "is_tenant = true", 1)
-            } else if existing.statement.contains(" WITH (") {
-                existing
-                    .statement
-                    .replacen(" WITH (", " WITH (is_tenant = true, ", 1)
-            } else {
-                format!("{} WITH (is_tenant = true)", existing.statement)
-            };
-            existing.tenant = true;
-        }
-    } else {
-        indexes.push(PlannedIndex {
-            field: field.to_string(),
-            statement: tenant_index_statement(collection, field),
-            tenant: true,
-        });
-    }
 }
