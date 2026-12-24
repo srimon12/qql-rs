@@ -65,7 +65,7 @@ Binary: `target/release/qql` (or `~/.cargo/bin/qql` for installs).
 | `qql setup` | Connection wizard → `~/.qql/config.json` (`0600`) |
 | `qql config …` | Persistent settings (`show`, `get`, `set`, `path`, `edge`) |
 | `qql convert [file.json]` | REST JSON / curl / JSONL → QQL; `--out <path>` atomic write, `--check` verify (fails on stale `--out`); legacy `/points/{search,recommend,discover}` reads and `PUT /points/payload` are input-only |
-| `qql dump <coll> out.qql` | Export collection as QQL (schema DDL via the canonical formatter; custom-sharded collections emit `CREATE SHARD KEY` + `SHARD`-routed batches). `--where <filter>`, `--shard-key <key>`, and `-` (stdout) narrow or stream the dump |
+| `qql dump <coll> out.qql` | Export collection as QQL (schema DDL via the canonical formatter; custom-sharded collections emit `CREATE SHARD KEY` + `SHARD`-routed batches). `--schema-only`, `--where <filter>`, `--shard-key <key>`, and `-` (stdout) narrow or stream the dump |
 | `qql restore <dump.qql>` | Stream a dump back in (`--to <name>`, `--recreate`, `--resume`, `--workers`, `--max-rps`; stops on the first DDL failure; `-` reads stdin) |
 | `qql migrate <coll> --to <name>` | Version-agnostic collection migration (schema + points) |
 | `qql record` | Transparent REST recorder → JSONL + QQL (built-in) |

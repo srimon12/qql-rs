@@ -172,6 +172,9 @@ enum Command {
         output: String,
         #[arg(long, default_value = "100")]
         batch_size: u32,
+        /// Dump only schema DDL (CREATE COLLECTION, CREATE INDEX, CREATE SHARD KEY) without points
+        #[arg(long, conflicts_with_all = ["where_clause", "shard_key"])]
+        schema_only: bool,
         /// Only dump points matching this QQL filter (e.g. "city = 'Berlin'")
         #[arg(long = "where", value_name = "FILTER")]
         where_clause: Option<String>,
@@ -878,6 +881,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             collection,
             output,
             batch_size,
+            schema_only,
             where_clause,
             shard_key,
             bulk_threshold_kb,
@@ -895,6 +899,7 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
                 collection: &collection,
                 output: &output,
                 batch_size,
+                schema_only,
                 bulk_threshold_kb,
                 where_clause: where_clause.as_deref(),
                 shard_key: shard_key.as_deref(),

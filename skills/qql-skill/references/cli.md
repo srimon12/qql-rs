@@ -14,7 +14,7 @@ Precedence: `--url` / `--api-key` > `QDRANT_URL` / `QDRANT_API_KEY` > `~/.qql/co
 | Cluster | `qql setup [--url U] [--yes]` · `qql config show\|get\|set\|path\|edge` | Config wizard / settings |
 | Cluster | `qql doctor [--json]` | Reachability, auth, embedder, dimensions |
 | Cluster | `qql repl` (alias `connect`) | REPL (`\f` format, `\d` doctor, `\p` params, `explain --analyze`) |
-| Cluster | `qql dump <coll> <out.qql\|-> [--where F] [--shard-key K] [--json]` | Backup script (typed schema + points) |
+| Cluster | `qql dump <coll> <out.qql\|-> [--schema-only] [--where F] [--shard-key K] [--json]` | Backup script (typed schema + points) |
 | Cluster | `qql restore <file\|-> [--to c] [--recreate] [--resume] [--checkpoint f] [--workers N] [--max-rps N]` | Stream a dump back in; stops on first DDL failure, retries transient UPSERT errors |
 | Cluster | `qql migrate <coll> --to X` | Live schema + point copy |
 | Edge | `qql --edge run ...` · `qql edge bootstrap <coll> --from <url>` · `qql edge optimize <coll>` | Local `qdrant-edge` |
