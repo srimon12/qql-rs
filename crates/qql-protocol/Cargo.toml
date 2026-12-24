@@ -6,7 +6,6 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Qdrant REST protocol surface for QQL: closed result IR, strict OpenAPI response parsing, schema and telemetry"
 documentation = "https://docs.rs/qql-protocol"
 readme = "README.md"
