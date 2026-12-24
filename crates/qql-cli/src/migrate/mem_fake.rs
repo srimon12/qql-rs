@@ -94,6 +94,7 @@ fn hit(point: &Value) -> SearchHit {
             .get("vector")
             .filter(|v| !v.is_null())
             .map(|v| serde_json::from_value::<PlanVectorStruct>(v.clone()).expect("vector")),
+        prefetch: None,
     }
 }
 

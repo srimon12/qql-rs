@@ -40,6 +40,7 @@ fn test_search_hit_carries_typed_vector() {
         vector: Some(PlanVectorStruct::Single(PlanVectorValue::Dense(vec![
             0.5, 0.25, 0.125,
         ]))),
+        prefetch: None,
     };
     assert_eq!(hit.id, qql_plan::PlanPointId::Number(1));
     assert_eq!(hit.score, 0.88);
@@ -82,6 +83,7 @@ fn test_exec_response_and_report_helpers() {
         payload: None,
         collection: None,
         vector: None,
+        prefetch: None,
     };
     let query_resp = ExecResponse {
         ok: true,

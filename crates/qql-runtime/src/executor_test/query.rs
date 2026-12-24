@@ -25,6 +25,7 @@ fn hit(id: PlanPointId, score: f64, payload: &[(&str, &str)]) -> SearchHit {
         },
         collection: None,
         vector: None,
+        prefetch: None,
     }
 }
 
@@ -612,6 +613,7 @@ async fn get_points_bare_array_result_yields_hits() {
                 )])),
                 collection: None,
                 vector: None,
+                prefetch: None,
             },
             SearchHit {
                 id: PlanPointId::Number(1787),
@@ -622,6 +624,7 @@ async fn get_points_bare_array_result_yields_hits() {
                 )])),
                 collection: None,
                 vector: None,
+                prefetch: None,
             },
         ]),
     );

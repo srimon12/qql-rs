@@ -84,6 +84,10 @@ impl<'a> AstLowerer<'a> {
                         "consistency" => {
                             params.consistency = Some(read_consistency(value, &key, key_span)?)
                         }
+                        // Request-level `/points/query` body field.
+                        "with_prefetch_scores" => {
+                            params.with_prefetch_scores = Some(boolean(value, &key, key_span)?)
+                        }
                         // Qdrant 1.20.3 query-batch error mode; the planner
                         // accepts it only on a `BATCH { … }` query header.
                         "on_error" => params.on_error = Some(batch_error_mode(value, key_span)?),

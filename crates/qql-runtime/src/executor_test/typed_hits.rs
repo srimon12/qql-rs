@@ -21,6 +21,7 @@ fn hit(id: u64, score: f64) -> SearchHit {
         payload: None,
         collection: None,
         vector: None,
+        prefetch: None,
     }
 }
 
@@ -106,6 +107,7 @@ fn exec_data_accessors_and_emptiness() {
         payload: None,
         collection: None,
         vector: Some(PlanVectorStruct::Single(PlanVectorValue::Dense(vec![0.5]))),
+        prefetch: None,
     }]);
     assert_eq!(hits.hits().unwrap()[0].id, qql_plan::PlanPointId::Number(1));
     assert!(!hits.is_empty());

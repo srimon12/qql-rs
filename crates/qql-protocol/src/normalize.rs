@@ -223,6 +223,7 @@ mod tests {
             payload: None,
             collection: None,
             vector: None,
+            prefetch: None,
         }
     }
 

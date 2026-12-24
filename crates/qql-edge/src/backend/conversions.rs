@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use qdrant_edge::{PointId, Record};
 
-use qql::executor::{FacetHit, GroupedSearchResult, SearchHit, score_f64};
+use qql::executor::{FacetHit, GroupedSearchResult, PrefetchResult, SearchHit, score_f64};
 use qql_core::error::QqlError;
 use qql_plan::{PlanFacetValue, PlanGroupId, PlanPointId, PlanVectorStruct, PlanVectorValue};
 
@@ -122,6 +122,25 @@ pub(crate) fn from_edge_scored_point_to_hit(point: qdrant_edge::ScoredPoint) -> 
         payload: point.payload.map(from_edge_payload),
         collection: None,
         vector: point.vector.map(edge_vector_to_typed),
+        prefetch: point.prefetch.map(edge_prefetch_results_to_typed),
+    }
+}
+
+/// Engine prefetch result tree → typed protocol tree, preserving scores
+/// through the same [`score_f64`] normalization as top-level hit scores.
+fn edge_prefetch_results_to_typed(
+    results: qdrant_edge::PrefetchResults,
+) -> Vec<Option<PrefetchResult>> {
+    results
+        .into_iter()
+        .map(|result| result.map(edge_prefetch_result_to_typed))
+        .collect()
+}
+
+fn edge_prefetch_result_to_typed(result: qdrant_edge::PrefetchResult) -> PrefetchResult {
+    PrefetchResult {
+        score: result.score.map(score_f64),
+        prefetch: result.prefetch.map(edge_prefetch_results_to_typed),
     }
 }
 
@@ -134,6 +153,7 @@ pub(crate) fn from_edge_record_to_hit(record: Record) -> SearchHit {
         payload: record.payload.map(from_edge_payload),
         collection: None,
         vector: record.vector.map(edge_vector_to_typed),
+        prefetch: None,
     }
 }
 
@@ -481,6 +501,55 @@ mod tests {
         assert_eq!(payload.0.get("price"), Some(&serde_json::json!(10)));
         // No record for id 2: the hit keeps whatever it had (none here).
         assert!(groups[0].hits[1].payload.is_none());
+    }
+
+    #[test]
+    fn prefetch_results_map_recursively_from_edge_points() {
+        let mut point = edge_hit(7, 0.9);
+        point.prefetch = Some(vec![
+            Some(qdrant_edge::PrefetchResult {
+                score: Some(0.75),
+                prefetch: Some(vec![
+                    Some(qdrant_edge::PrefetchResult {
+                        score: None,
+                        prefetch: None,
+                    }),
+                    Some(qdrant_edge::PrefetchResult {
+                        score: Some(0.0),
+                        prefetch: None,
+                    }),
+                ]),
+            }),
+            None,
+            Some(qdrant_edge::PrefetchResult {
+                score: None,
+                prefetch: None,
+            }),
+        ]);
+        let hit = from_edge_scored_point_to_hit(point);
+        assert_eq!(
+            hit.prefetch,
+            Some(vec![
+                Some(PrefetchResult {
+                    score: Some(0.75),
+                    prefetch: Some(vec![
+                        Some(PrefetchResult {
+                            score: None,
+                            prefetch: None,
+                        }),
+                        Some(PrefetchResult {
+                            score: Some(0.0),
+                            prefetch: None,
+                        }),
+                    ]),
+                }),
+                None,
+                Some(PrefetchResult {
+                    score: None,
+                    prefetch: None,
+                }),
+            ])
+        );
     }
 
     #[test]

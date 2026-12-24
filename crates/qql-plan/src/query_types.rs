@@ -38,6 +38,10 @@ pub struct QueryRequest {
     /// Search tuning (`hnsw_ef`, `exact`, ACORN, quantization, IDF).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub params: Option<SearchParamsRequest>,
+    /// Return the score of each point in every prefetch (top-level body field,
+    /// not part of `params`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub with_prefetch_scores: Option<bool>,
     /// Minimum similarity score required to keep a hit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub score_threshold: Option<f64>,

@@ -427,6 +427,14 @@ pub struct SearchParams {
     pub timeout: Option<u64>,
     /// Request-level read consistency (OpenAPI query param / proto field).
     pub consistency: Option<ReadConsistency>,
+    /// Request-level prefetch score toggle (`with_prefetch_scores = true|false`).
+    /// Top-level body field on `/points/query`, not body `SearchParams`.
+    /// Requires at least one `PREFETCH` when true.
+    #[cfg_attr(
+        feature = "serde",
+        serde(default, skip_serializing_if = "Option::is_none")
+    )]
+    pub with_prefetch_scores: Option<bool>,
     /// Query-batch error isolation (`PARAMS (on_error = 'fail_query')`).
     /// Valid only on a `BATCH { … }` query-batch header (Qdrant 1.20.3
     /// `QueryRequestBatch.on_error` / `QueryBatchPoints.on_error`).

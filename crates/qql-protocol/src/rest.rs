@@ -23,7 +23,8 @@ use qql_plan::{
 };
 
 use crate::response::{
-    BackendResponse, ExecData, FacetHit, GroupedSearchResult, SearchHit, score_from_wire,
+    BackendResponse, ExecData, FacetHit, GroupedSearchResult, PrefetchResult, SearchHit,
+    score_from_wire,
 };
 use crate::schema::CollectionInfo;
 use crate::telemetry::ServerTelemetry;
@@ -397,13 +398,64 @@ fn parse_hit(value: Value) -> Result<SearchHit, QqlError> {
             },
         )?),
     };
+    let prefetch = match record.remove("prefetch") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(items)) => Some(parse_prefetch_results(items)?),
+        Some(other) => {
+            return Err(envelope_err(format!(
+                "point prefetch must be an array or null, got {other}"
+            )));
+        }
+    };
     Ok(SearchHit {
         id,
         score,
         payload,
         collection: None,
         vector,
+        prefetch,
     })
+}
+
+/// Parse a `prefetch` array: elements are objects or `null` (point absent
+/// from that prefetch).
+fn parse_prefetch_results(items: Vec<Value>) -> Result<Vec<Option<PrefetchResult>>, QqlError> {
+    items.into_iter().map(parse_prefetch_result).collect()
+}
+
+fn parse_prefetch_result(value: Value) -> Result<Option<PrefetchResult>, QqlError> {
+    let mut record = match value {
+        Value::Null => return Ok(None),
+        Value::Object(map) => map,
+        other => {
+            return Err(envelope_err(format!(
+                "prefetch result must be an object or null, got {other}"
+            )));
+        }
+    };
+    let score = match record.remove("score") {
+        None | Some(Value::Null) => None,
+        Some(Value::Number(number)) => {
+            Some(score_from_wire(number.as_f64().ok_or_else(|| {
+                envelope_err("prefetch score is not a finite number")
+            })?))
+        }
+        Some(other) => {
+            return Err(envelope_err(format!(
+                "prefetch score must be a number or null, got {other}"
+            )));
+        }
+    };
+    let prefetch = match record.remove("prefetch") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(items)) => Some(parse_prefetch_results(items)?),
+        Some(other) => {
+            return Err(envelope_err(format!(
+                "prefetch results must be an array or null, got {other}"
+            )));
+        }
+    };
+    Ok(Some(PrefetchResult { score, prefetch }))
 }
 
 /// OpenAPI `QueryBatchError { code, message, point_id? }`. Unknown future
@@ -658,6 +710,97 @@ mod tests {
         assert_eq!(hits[0].score, 0.95f64);
         let value = serde_json::to_value(&hits[0]).expect("hit serializes");
         assert_eq!(value["score"], json!(0.95));
+    }
+
+    #[test]
+    fn parse_hit_prefetch_results_strictly() {
+        // Absent/null top-level prefetch: None, and absent from serialized hit.
+        let response = parse_planned(
+            &planned("SCROLL FROM docs LIMIT 1"),
+            json!({"result": {"points": [{"id": 1, "score": 0.9}]}, "status": "ok"}),
+        )
+        .expect("strict parse");
+        let hits = response.data.hits().expect("hits");
+        assert_eq!(hits[0].prefetch, None);
+        let value = serde_json::to_value(&hits[0]).expect("hit serializes");
+        assert!(value.get("prefetch").is_none(), "{value}");
+
+        // Nested tree with all three element states: scored, unscored
+        // (`score: null`), and missing (`null` element). Multi-level nesting
+        // and 0.0 scores survive untouched.
+        let prefetch_json = json!([
+            {"score": 0.75, "prefetch": [{"score": null}, {"score": 0.0}]},
+            {"score": null},
+            null,
+        ]);
+        let response = parse_planned(
+            &planned("SCROLL FROM docs LIMIT 1"),
+            json!({"result": {"points": [{
+                "id": 1,
+                "score": 0.9,
+                "prefetch": prefetch_json,
+            }]}, "status": "ok"}),
+        )
+        .expect("strict parse");
+        let hits = response.data.hits().expect("hits");
+        assert_eq!(
+            hits[0].prefetch,
+            Some(vec![
+                Some(PrefetchResult {
+                    score: Some(0.75),
+                    prefetch: Some(vec![
+                        Some(PrefetchResult {
+                            score: None,
+                            prefetch: None,
+                        }),
+                        Some(PrefetchResult {
+                            score: Some(0.0),
+                            prefetch: None,
+                        }),
+                    ]),
+                }),
+                Some(PrefetchResult {
+                    score: None,
+                    prefetch: None,
+                }),
+                None,
+            ])
+        );
+        let value = serde_json::to_value(&hits[0]).expect("hit serializes");
+        assert_eq!(value["prefetch"], prefetch_json);
+
+        // Unscored serializes `score: null` (never omitted); nested prefetch
+        // omits the key when absent.
+        let unscored = serde_json::to_value(PrefetchResult {
+            score: None,
+            prefetch: None,
+        })
+        .unwrap();
+        assert_eq!(unscored, json!({"score": null}));
+        let nested = serde_json::to_value(PrefetchResult {
+            score: Some(0.5),
+            prefetch: Some(vec![None]),
+        })
+        .unwrap();
+        assert_eq!(nested, json!({"score": 0.5, "prefetch": [null]}));
+
+        // Malformed shapes fail closed with the envelope error.
+        for bad in [
+            json!({"id": 1, "prefetch": {}}),
+            json!({"id": 1, "prefetch": "x"}),
+            json!({"id": 1, "prefetch": [1]}),
+            json!({"id": 1, "prefetch": [{"score": "high"}]}),
+            json!({"id": 1, "prefetch": [{"score": true}]}),
+            json!({"id": 1, "prefetch": [{"prefetch": {}}]}),
+            json!({"id": 1, "prefetch": [{"prefetch": [1]}]}),
+        ] {
+            let err = parse_planned(
+                &planned("SCROLL FROM docs LIMIT 1"),
+                json!({"result": {"points": [bad]}, "status": "ok"}),
+            )
+            .expect_err("malformed prefetch must fail");
+            assert_eq!(err.code, "QQL-BACKEND-ENVELOPE");
+        }
     }
 
     #[test]

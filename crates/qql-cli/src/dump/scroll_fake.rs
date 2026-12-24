@@ -129,6 +129,7 @@ impl QdrantOps for FakeScrollOps {
                 }),
                 collection: None,
                 vector: None,
+                prefetch: None,
             })
             .collect();
         Ok(BackendResponse {

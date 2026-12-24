@@ -899,11 +899,13 @@ fn plan_batch(batch: &qql_core::ast::BatchStmt) -> Result<PlannedOperation, QqlE
                 ));
             }
             if let Some(params) = batch.params.as_ref()
-                && (params.timeout.is_some() || params.consistency.is_some())
+                && (params.timeout.is_some()
+                    || params.consistency.is_some()
+                    || params.with_prefetch_scores.is_some())
             {
                 return Err(QqlError::validation(
                     "QQL-VALIDATION-BATCH-PARAMS",
-                    "PARAMS timeout / consistency have no representation on mutation batches",
+                    "PARAMS timeout / consistency / with_prefetch_scores have no representation on mutation batches",
                     None,
                 ));
             }
@@ -974,6 +976,10 @@ fn batch_shared_read_opts(
         ("bm25_b", params.bm25_b.is_some()),
         ("idf", params.idf.is_some()),
         ("max_sparse_dims", params.max_sparse_dims.is_some()),
+        (
+            "with_prefetch_scores",
+            params.with_prefetch_scores.is_some(),
+        ),
     ];
     if let Some((name, _)) = present.iter().find(|(_, is_some)| *is_some) {
         return Err(QqlError::validation(

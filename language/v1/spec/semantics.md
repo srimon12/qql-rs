@@ -203,6 +203,7 @@ Request-level options (not body `SearchParams` on the wire):
 |---|---|---|
 | `timeout` | Positive integer seconds | REST query `timeout`; gRPC `timeout` |
 | `consistency` | Non-negative integer factor, or `majority` / `quorum` / `all` | REST query `consistency`; gRPC `read_consistency` |
+| `with_prefetch_scores` | Boolean; `true` requires at least one `PREFETCH`. Valid only on `/points/query`: rejected with `GROUP BY`, `CROSS RERANK`, `PREFETCH` sources, `QUERY POINTS`, and `BATCH` headers | REST body top-level `with_prefetch_scores` (not `SearchParams`); gRPC `QueryPoints.with_prefetch_scores` (`WithPrefetchScoresSelector`) |
 
 Body search parameters (OpenAPI `SearchParams`):
 
@@ -252,6 +253,20 @@ by the lowerer, so unknown keys fail `QQL-VALIDATION-SEARCH-PARAM`. Only
 `FUSION DBSF`, `weights` lowers to `{"dbsf": {"weights": […]}}` (REST) /
 `Query.dbsf` (gRPC), Qdrant 1.20.3; Qdrant Edge 0.9.0 has no weighted DBSF and
 fails `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS`. The formatter emits `weights`.
+
+`PARAMS (with_prefetch_scores = true | false)` (Qdrant 1.21) requests the
+score each point had in every `PREFETCH` stage. `true` requires at least one
+prefetch (a `HYBRID` query expands to two synthetic prefetches); `false` is
+harmless without one. Invalid placement fails
+`QQL-VALIDATION-WITH-PREFETCH-SCORES` (`GROUP BY`, `CROSS RERANK`, or `true`
+without a prefetch), `QQL-PLAN-PREFETCH-PARAMS` (`PREFETCH` sources), or
+`QQL-VALIDATION-BATCH-PARAMS` (a `BATCH` header; keep it on member queries).
+It lowers to the top-level REST body field `with_prefetch_scores` and gRPC
+`QueryPoints.with_prefetch_scores`. Hits carry a recursive `prefetch` array
+(`null` when the point did not come out of that stage; an object with
+`score: null` when the stage produces no score, plus optional nested
+`prefetch`). `qql-record`/`qql-convert` decodes the top-level REST field back
+to `PARAMS (with_prefetch_scores = …)`.
 
 `PARAMS (on_error = 'fail_batch' | 'fail_query')` (Qdrant 1.20.3) is valid only
 on a `BATCH { … }` query-batch header; on a single `QUERY`, a batch member, a
@@ -582,6 +597,7 @@ invalid fixtures are normative for those cases.
 | `QQL-VALIDATION-UPDATE-VECTOR` | An `UPDATE … SET VECTOR VALUES` row is empty, missing `id`/`vector`, or carries extra keys |
 | `QQL-VALIDATION-UPSERT-ID` | An UPSERT point lacks a valid `id` key |
 | `QQL-VALIDATION-BATCH-ON-ERROR` | `PARAMS (on_error = …)` outside a query `BATCH { … }` header, or a mode other than `fail_batch` / `fail_query` |
+| `QQL-VALIDATION-WITH-PREFETCH-SCORES` | `PARAMS (with_prefetch_scores = …)` on `GROUP BY` / `CROSS RERANK`, or `true` without a `PREFETCH` |
 | `QQL-VALIDATION-UPSERT-BATCH` | `upsert_many` / `upsertMany` called with `batch_size` / `batchSize` below 1 |
 | `QQL-VALIDATION-MMR` | MMR `DIVERSITY` is outside `[0, 1]` or not finite |
 | `QQL-VALIDATION-HYBRID` | Invalid `USING HYBRID` / `QUERY HYBRID` combination |

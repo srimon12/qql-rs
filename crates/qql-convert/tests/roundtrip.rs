@@ -88,6 +88,49 @@ fn create_text_index_bm25_scoring_decodes() {
 }
 
 #[test]
+fn query_with_prefetch_scores_decodes_top_level_field() {
+    expect_one(
+        r#"{"query": {"nearest": [0.1]}, "prefetch": [{"query": {"nearest": [0.2]}}], "with_prefetch_scores": true, "limit": 5}"#,
+        "QUERY [0.1]\nFROM docs\nPREFETCH (QUERY [0.2])\nPARAMS (with_prefetch_scores = true)\nLIMIT 5",
+    );
+    expect_one(
+        r#"{"query": {"nearest": [0.1]}, "with_prefetch_scores": false}"#,
+        "QUERY [0.1] FROM docs PARAMS (with_prefetch_scores = false)",
+    );
+    // Null is omitted; non-boolean values fail closed.
+    expect_one(
+        r#"{"query": {"nearest": [0.1]}, "with_prefetch_scores": null}"#,
+        "QUERY [0.1] FROM docs",
+    );
+    let err = convert_err(r#"{"query": {"nearest": [0.1]}, "with_prefetch_scores": "yes"}"#);
+    assert!(
+        matches!(err, ConvertError::InvalidField { ref path, .. } if path == "body.with_prefetch_scores"),
+        "{err:?}"
+    );
+    // The field is top-level, not inside body params.
+    let err =
+        convert_err(r#"{"query": {"nearest": [0.1]}, "params": {"with_prefetch_scores": true}}"#);
+    assert!(
+        matches!(err, ConvertError::InvalidField { ref path, .. } if path == "body.params.with_prefetch_scores"),
+        "{err:?}"
+    );
+    // Groups use a different endpoint body and reject the field.
+    let err = convert_err(&wrapped(
+        "POST",
+        "/collections/docs/points/query/groups",
+        serde_json::json!({
+            "query": {"nearest": [0.1]},
+            "group_by": "city",
+            "with_prefetch_scores": true,
+        }),
+    ));
+    assert!(
+        matches!(err, ConvertError::InvalidField { ref path, .. } if path == "body.with_prefetch_scores"),
+        "{err:?}"
+    );
+}
+
+#[test]
 fn query_controls() {
     expect_one(
         r#"{"query": {"nearest": [0.1]}, "limit": 5, "offset": 2, "score_threshold": 0.5,

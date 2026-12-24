@@ -19,7 +19,7 @@ use qql_plan::{
 };
 
 use crate::executor::response::{
-    BackendResponse, ExecData, FacetHit, GroupedSearchResult, SearchHit, score_f64,
+    BackendResponse, ExecData, FacetHit, GroupedSearchResult, PrefetchResult, SearchHit, score_f64,
 };
 use crate::executor::telemetry::{
     HardwareUsage, InferenceUsage, ModelUsage, ServerTelemetry, ServerUsage,
@@ -123,16 +123,48 @@ fn vector_to_typed(
     vectors.map(vectors_output_to_owned).transpose()
 }
 
+/// Decode proto `ScoredPoint.prefetch` recursively. An empty repeated field
+/// means the feature was not requested (`None`); an element without a `kind`
+/// oneof means the point did not come out of that prefetch (`None` element).
+fn prefetch_results_to_typed(
+    results: Vec<qdrant::PrefetchResult>,
+) -> Option<Vec<Option<PrefetchResult>>> {
+    if results.is_empty() {
+        return None;
+    }
+    Some(
+        results
+            .into_iter()
+            .map(|result| {
+                use qdrant::prefetch_result::Kind;
+                let nested = prefetch_results_to_typed(result.prefetch);
+                match result.kind? {
+                    Kind::Score(score) => Some(PrefetchResult {
+                        score: Some(score_f64(score)),
+                        prefetch: nested,
+                    }),
+                    Kind::Unscored(_) => Some(PrefetchResult {
+                        score: None,
+                        prefetch: nested,
+                    }),
+                }
+            })
+            .collect(),
+    )
+}
+
 /// Proto `ScoredPoint` → [`SearchHit`]. `version`, `shard_key` and
 /// `order_value` are absent from the hit IR. The proto `float` score rounds
 /// once through [`score_f64`], matching the REST ingestion path.
 pub(crate) fn scored_point_to_hit(mut p: qdrant::ScoredPoint) -> Result<SearchHit, QqlError> {
+    let prefetch = prefetch_results_to_typed(std::mem::take(&mut p.prefetch));
     Ok(SearchHit {
         id: point_id_to_plan(p.id.take())?,
         score: score_f64(p.score),
         payload: payload_to_typed(p.payload),
         collection: None,
         vector: vector_to_typed(p.vectors.take())?,
+        prefetch,
     })
 }
 
@@ -144,6 +176,7 @@ pub(crate) fn retrieved_point_to_hit(mut p: qdrant::RetrievedPoint) -> Result<Se
         payload: payload_to_typed(p.payload),
         collection: None,
         vector: vector_to_typed(p.vectors.take())?,
+        prefetch: None,
     })
 }
 

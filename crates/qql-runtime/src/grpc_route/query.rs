@@ -40,6 +40,13 @@ pub(crate) fn to_query_points(
         // Proto QueryPoints.timeout / read_consistency (not SearchParams body).
         timeout: req.timeout,
         read_consistency: req.consistency.as_ref().map(to_read_consistency),
+        with_prefetch_scores: req.with_prefetch_scores.map(|enabled| {
+            qdrant::WithPrefetchScoresSelector {
+                selector_options: Some(
+                    qdrant::with_prefetch_scores_selector::SelectorOptions::Enable(enabled),
+                ),
+            }
+        }),
         ..Default::default()
     })
 }

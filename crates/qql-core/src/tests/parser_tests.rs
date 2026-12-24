@@ -515,6 +515,27 @@ fn params_timeout_and_consistency() {
 }
 
 #[test]
+fn params_with_prefetch_scores_parses_and_formats() {
+    let stmt =
+        Parser::parse("QUERY 'x' FROM docs PARAMS (with_prefetch_scores = true) LIMIT 5;").unwrap();
+    let Stmt::Query(q) = &stmt else { panic!() };
+    assert_eq!(q.params.as_ref().unwrap().with_prefetch_scores, Some(true));
+    let formatted = crate::fmt::format_stmt(&stmt);
+    assert!(
+        formatted.contains("with_prefetch_scores = true"),
+        "{formatted}"
+    );
+    assert!(
+        Parser::parse("QUERY 'x' FROM docs PARAMS (with_prefetch_scores = 1) LIMIT 5;").is_err()
+    );
+    let err = Parser::parse(
+        "QUERY 'x' FROM docs PARAMS (with_prefetch_scores = true, with_prefetch_scores = false) LIMIT 5;",
+    )
+    .unwrap_err();
+    assert_eq!(err.code, "QQL-PARSE-DUPLICATE-KEY");
+}
+
+#[test]
 fn params_idf_global_and_corpus() {
     let s = Parser::parse("QUERY 'x' FROM docs PARAMS (idf = 'global') LIMIT 5;").unwrap();
     let Stmt::Query(q) = s else { panic!() };

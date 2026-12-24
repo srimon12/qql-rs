@@ -442,6 +442,9 @@ pub(crate) fn render_search_params(params: &SearchParams) -> String {
             render_read_consistency(consistency)
         ));
     }
+    if let Some(value) = params.with_prefetch_scores {
+        parts.push(format!("with_prefetch_scores = {}", value));
+    }
     if let Some(mode) = params.on_error {
         parts.push(format!("on_error = '{}'", mode.as_str()));
     }
