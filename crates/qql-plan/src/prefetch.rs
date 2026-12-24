@@ -63,17 +63,7 @@ pub fn lower_prefetch_with_ctes(
             None,
         ));
     }
-    // Per-request read opts have no prefetch-stage representation either:
-    // they would be silently dropped (unlike body `PARAMS`, which lower).
-    if let Some(params) = source_query.params.as_ref()
-        && (params.timeout.is_some() || params.consistency.is_some())
-    {
-        return Err(QqlError::validation(
-            "QQL-PLAN-PREFETCH-PARAMS",
-            "PREFETCH sources cannot carry PARAMS timeout / consistency",
-            None,
-        ));
-    }
+    reject_prefetch_source_params(source_query.params.as_ref())?;
 
     let (query, using, nested_prefetch, source_filter, source_params, source_limit, source_score) = {
         let (variant, using, nested) = build_query_with_prefetch(source_query, source_scope)?;
@@ -124,6 +114,27 @@ pub fn lower_prefetch_with_ctes(
         }),
         prefetch: nested_prefetch,
     })
+}
+
+/// Per-request read opts have no prefetch-stage representation: they would be
+/// silently dropped (unlike body `PARAMS`, which lower). Shared by inline/CTE
+/// `PREFETCH` sources and client-side `CROSS RERANK` candidate stages.
+pub(crate) fn reject_prefetch_source_params(
+    params: Option<&qql_core::ast::SearchParams>,
+) -> Result<(), QqlError> {
+    if let Some(params) = params
+        && (params.timeout.is_some()
+            || params.consistency.is_some()
+            || params.on_error.is_some()
+            || params.with_prefetch_scores.is_some())
+    {
+        return Err(QqlError::validation(
+            "QQL-PLAN-PREFETCH-PARAMS",
+            "PREFETCH sources cannot carry PARAMS timeout / consistency / on_error / with_prefetch_scores",
+            None,
+        ));
+    }
+    Ok(())
 }
 
 /// Build the wire query variant for a statement, plus its `USING` target and
@@ -226,24 +237,12 @@ pub(crate) fn build_query_with_prefetch(
                 lookup_from: None,
                 prefetch: None,
             };
-            let variant = if let Some(params) = &query.params {
-                if params.rrf_k.is_some() || params.rrf_weights.is_some() {
-                    QueryVariant::Rrf(RrfQuery {
-                        rrf: RrfParams {
-                            k: params.rrf_k,
-                            weights: params.rrf_weights.clone(),
-                        },
-                    })
-                } else {
-                    QueryVariant::Fusion {
-                        fusion: fusion_name.into(),
-                    }
-                }
-            } else {
+            let variant = fusion_variant(
                 QueryVariant::Fusion {
                     fusion: fusion_name.into(),
-                }
-            };
+                },
+                query.params.as_ref(),
+            );
             Ok((variant, None, vec![dense_prefetch, sparse_prefetch]))
         }
         QueryExpr::Rerank {
@@ -295,17 +294,15 @@ pub(crate) fn build_query_with_prefetch(
             ))
         }
         _ => {
-            let mut variant = lower_query_expr(&query.expression)?;
+            let mut variant =
+                fusion_variant(lower_query_expr(&query.expression)?, query.params.as_ref());
             if let Some(params) = &query.params
-                && (params.rrf_k.is_some() || params.rrf_weights.is_some())
-                && let QueryVariant::Fusion { fusion } = &variant
-                && fusion == "rrf"
+                && (params.bm25_k.is_some() || params.bm25_b.is_some())
+                && let QueryVariant::Text(text) = &mut variant
             {
-                variant = QueryVariant::Rrf(RrfQuery {
-                    rrf: RrfParams {
-                        k: params.rrf_k,
-                        weights: params.rrf_weights.clone(),
-                    },
+                text.bm25 = Some(Bm25Params {
+                    k: params.bm25_k,
+                    b: params.bm25_b,
                 });
             }
             let using = expression_using(&query.expression).map(str::to_owned);
@@ -326,8 +323,8 @@ pub(crate) fn build_query_with_prefetch(
 }
 
 /// Single definition of the `USING bm25` model default: an unspecified
-/// `USING bm25` target resolves to Qdrant's server-side BM25 model — the same
-/// model `qql-embed`'s sparse pipeline is wire-compatible with. All lowering
+/// `USING bm25` target resolves to Qdrant's server-side BM25 model (`qql-embed`
+/// delegates `qdrant/bm25` legs to it). All lowering
 /// sites must go through this helper so the default cannot drift.
 pub(crate) fn default_model_for_using(using: Option<&str>) -> Option<String> {
     using
@@ -385,4 +382,36 @@ pub(crate) fn extract_lookup_from(query: &QueryStmt) -> Option<LookupRequest> {
         }
     }
     None
+}
+
+/// Upgrade a named `{"fusion": …}` variant to its parameterized form when
+/// `PARAMS` carries fusion knobs: `rrf_k` / `weights` → `{"rrf": …}` and
+/// `weights` on DBSF → `{"dbsf": {"weights": …}}` (Qdrant 1.20.3).
+fn fusion_variant(
+    variant: QueryVariant,
+    params: Option<&qql_core::ast::SearchParams>,
+) -> QueryVariant {
+    let Some(params) = params else {
+        return variant;
+    };
+    match &variant {
+        QueryVariant::Fusion { fusion }
+            if fusion == "rrf" && (params.rrf_k.is_some() || params.weights.is_some()) =>
+        {
+            QueryVariant::Rrf(RrfQuery {
+                rrf: RrfParams {
+                    k: params.rrf_k,
+                    weights: params.weights.clone(),
+                },
+            })
+        }
+        QueryVariant::Fusion { fusion } if fusion == "dbsf" && params.weights.is_some() => {
+            QueryVariant::Dbsf(DbsfQuery {
+                dbsf: DbsfParams {
+                    weights: params.weights.clone(),
+                },
+            })
+        }
+        _ => variant,
+    }
 }

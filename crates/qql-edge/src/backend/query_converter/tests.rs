@@ -263,6 +263,44 @@ fn test_order_by_start_from_rejects_unrepresentable_values() {
     assert!(error.message.contains("start_from"), "{error}");
 }
 
+#[test]
+fn test_with_prefetch_scores_conversion() {
+    let mut request = request_with_filter(qql_plan::types::FilterExpression::Compound(
+        qql_plan::types::FilterCompound {
+            must: vec![city_match()],
+            must_not: vec![],
+            should: vec![],
+            min_should: None,
+        },
+    ));
+    let default = convert_query_request(&request).expect("default conversion");
+    assert_eq!(
+        default.with_prefetch_scores,
+        qdrant_edge::WithPrefetchScores::DISABLED
+    );
+
+    request.with_prefetch_scores = Some(true);
+    let enabled = convert_query_request(&request).expect("enabled conversion");
+    assert_eq!(
+        enabled.with_prefetch_scores,
+        qdrant_edge::WithPrefetchScores::Bool(true)
+    );
+
+    request.with_prefetch_scores = Some(false);
+    let disabled = convert_query_request(&request).expect("disabled conversion");
+    assert_eq!(
+        disabled.with_prefetch_scores,
+        qdrant_edge::WithPrefetchScores::Bool(false)
+    );
+
+    let groups =
+        convert_query_groups_request(&groups_request("district", 5, 3)).expect("group conversion");
+    assert_eq!(
+        groups.query.with_prefetch_scores,
+        qdrant_edge::WithPrefetchScores::DISABLED
+    );
+}
+
 /// ACORN params are a first-class `SearchParams` field on qdrant-edge
 /// 0.8; the typed converter must pass them through, not reject them.
 #[test]
@@ -277,6 +315,7 @@ fn test_acorn_search_params_conversion() {
         indexed_only: None,
         quantization: None,
         idf: None,
+        max_sparse_dims: None,
     };
     let converted = convert_search_params(&params).expect("acorn conversion");
     let acorn = converted.acorn.expect("acorn present");
@@ -581,6 +620,7 @@ fn request_with_filter(filter: qql_plan::types::FilterExpression) -> PlanQueryRe
         shard_key: None,
         timeout: None,
         consistency: None,
+        with_prefetch_scores: None,
     }
 }
 

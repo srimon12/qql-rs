@@ -30,6 +30,7 @@ const QUERY_KEYS: &[&str] = &[
     "with_vector",
     "shard_key",
     "lookup_from",
+    "with_prefetch_scores",
 ];
 
 const QUERY_GROUP_KEYS: &[&str] = &[
@@ -141,16 +142,40 @@ pub(crate) fn core_query(
 
     let using = json::opt_string(obj, "using", path)?;
     let mut expression = attach_using(interface.expression, using.as_deref(), path)?;
+    if interface.text.is_some() {
+        // Native TextQuery: `using` names the payload text field.
+        match &mut expression {
+            qql_core::ast::QueryExpr::Nearest {
+                using: Some(target),
+                ..
+            } => target.kind = Some(qql_core::ast::VectorKind::Text),
+            _ => {
+                return Err(crate::json::invalid(
+                    child(path, "using"),
+                    "a text query requires `using` (the payload text field)",
+                ));
+            }
+        }
+    }
     expression = attach_prefetch(expression, prefetches, path)?;
 
     let mut params = match obj.get("params").filter(|v| !v.is_null()) {
         None => None,
         Some(value) => decode_params(value, &child(path, "params"))?,
     };
-    if let Some(rrf) = interface.rrf {
+    if let Some(rrf) = interface.rrf
+        && (rrf.k.is_some() || rrf.weights.is_some())
+    {
         let params = params.get_or_insert_with(SearchParams::default);
         params.rrf_k = rrf.k;
-        params.rrf_weights = rrf.weights;
+        params.weights = rrf.weights;
+    }
+    if let Some(text) = interface.text
+        && (text.k.is_some() || text.b.is_some())
+    {
+        let params = params.get_or_insert_with(SearchParams::default);
+        params.bm25_k = text.k;
+        params.bm25_b = text.b;
     }
 
     Ok(CoreQuery {
@@ -172,6 +197,11 @@ fn base_query(obj: &json::Obj, path: &str, ctx: DecodeCtx<'_>) -> Result<QuerySt
         ),
     )?;
     ctx.opts.apply_read(&mut core.params);
+    if let Some(enabled) = json::opt_bool(obj, "with_prefetch_scores", path)? {
+        core.params
+            .get_or_insert_with(SearchParams::default)
+            .with_prefetch_scores = Some(enabled);
+    }
     Ok(QueryStmt {
         ctes: Vec::<Cte>::new(),
         collection: QueryCollection::Explicit(ctx.collection.to_string()),

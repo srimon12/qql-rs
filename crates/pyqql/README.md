@@ -6,8 +6,8 @@ Native Python bindings for QQL (parser, plan, execute) via PyO3.
 
 Write Qdrant operations as QQL instead of hand-built JSON. Same language as the
 CLI and other SDKs: hybrid search, multitenancy (`inject_filter` + `SHARD`),
-schema-as-code, REST or gRPC. Language surface tracks **Qdrant ≥ 1.19**
-(quotas, `memory` placement, `MATCH PREFIX` / `SLICE`, sparse `idf`, `turbo4`).
+schema-as-code, REST or gRPC. API surface tracks **Qdrant 1.21** (pinned
+`v1.21.0`; servers ≥ 1.19 support the older surface).
 
 ## Install
 
@@ -57,7 +57,7 @@ client.execute(stmt)
 | `bind(query, params)` | Substitute `:name` (dict) or `?` (list) |
 | `execute` / `execute_async` | One-shot free functions (`params=` same as `bind`) |
 | `execute_hits` / `execute_async_hits` | One-shot free functions returning `List[ScoredPoint]` |
-| `ExecutionReport.hits/points/facet/count/groups` | Typed result accessors on every report |
+| `ExecutionReport.hits/points/facet/count/groups` | Typed result accessors on every report (`ScoredPoint.prefetch` holds `with_prefetch_scores` trees; `from_results` accepts hit `prefetch`) |
 | `connect(url, ...)` + cursor | PEP 249 driver: `execute`/`executemany`/`fetchone`/`fetchmany`/`fetchall`/`nextset`/iteration, `description`, `rowcount`; `commit()` no-op, `rollback()` raises |
 | `Client.explain_analyze` | Static plan + measured client/server timings for one statement |
 | `report.telemetry` | Per-result server telemetry (`time_s`, hardware/inference `usage`) when reported |

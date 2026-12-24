@@ -9,36 +9,56 @@ pub(crate) fn validate_query_stmt(query: &qql_core::ast::QueryStmt) -> Result<()
     }
     validate_query_expr(&query.expression)?;
 
-    let has_rrf_params = query
-        .params
-        .as_ref()
-        .is_some_and(|params| params.rrf_k.is_some() || params.rrf_weights.is_some());
-    let accepts_rrf_params = matches!(
-        &query.expression,
-        QueryExpr::Fusion {
-            method: qql_core::ast::FusionMethod::Rrf,
-            ..
-        } | QueryExpr::Hybrid {
-            fusion: qql_core::ast::FusionMethod::Rrf,
-            ..
+    let fusion = match &query.expression {
+        QueryExpr::Fusion { method, .. } => Some(*method),
+        QueryExpr::Hybrid { fusion, .. } => Some(*fusion),
+        _ => None,
+    };
+    let params = query.params.as_ref();
+    if params.is_some_and(|params| params.with_prefetch_scores.is_some()) {
+        if query.group.is_some() {
+            return Err(QqlError::validation(
+                "QQL-VALIDATION-WITH-PREFETCH-SCORES",
+                "with_prefetch_scores is not supported with GROUP BY",
+                None,
+            ));
         }
-    );
-    if has_rrf_params && !accepts_rrf_params {
+        if matches!(query.expression, QueryExpr::CrossRerank { .. }) {
+            return Err(QqlError::validation(
+                "QQL-VALIDATION-WITH-PREFETCH-SCORES",
+                "with_prefetch_scores is not supported with CROSS RERANK",
+                None,
+            ));
+        }
+    }
+    let has_bm25_params =
+        params.is_some_and(|params| params.bm25_k.is_some() || params.bm25_b.is_some());
+    if has_bm25_params && !is_text_query(&query.expression) {
         return Err(QqlError::validation(
-            "QQL-PLAN-RRF-PARAMS",
-            "rrf_k and rrf_weights are valid only with RRF fusion",
+            "QQL-VALIDATION-SEARCH-PARAM",
+            "bm25_k and bm25_b are valid only with a native text query (USING <field> AS TEXT)",
             None,
         ));
     }
-    if let Some(weights) = query
-        .params
-        .as_ref()
-        .and_then(|params| params.rrf_weights.as_ref())
+    if params.is_some_and(|params| params.rrf_k.is_some())
+        && fusion != Some(qql_core::ast::FusionMethod::Rrf)
     {
+        return Err(QqlError::validation(
+            "QQL-PLAN-RRF-PARAMS",
+            "rrf_k is valid only with RRF fusion",
+            None,
+        ));
+    }
+    if let Some(weights) = params.and_then(|params| params.weights.as_ref()) {
+        if fusion.is_none() {
+            return Err(QqlError::validation(
+                "QQL-PLAN-RRF-PARAMS",
+                "weights are valid only with FUSION RRF or FUSION DBSF",
+                None,
+            ));
+        }
         let prefetch_count = match &query.expression {
-            QueryExpr::Fusion { prefetch, .. }
-            | QueryExpr::Rerank { prefetch, .. }
-            | QueryExpr::CrossRerank { prefetch, .. } => prefetch.len(),
+            QueryExpr::Fusion { prefetch, .. } => prefetch.len(),
             QueryExpr::Hybrid { .. } => 2,
             _ => 0,
         };
@@ -46,7 +66,7 @@ pub(crate) fn validate_query_stmt(query: &qql_core::ast::QueryStmt) -> Result<()
             return Err(QqlError::validation(
                 "QQL-PLAN-RRF-WEIGHTS",
                 format!(
-                    "rrf_weights contains {} values but fusion has {} prefetches",
+                    "weights contains {} values but fusion has {} prefetches",
                     weights.len(),
                     prefetch_count
                 ),
@@ -109,7 +129,68 @@ pub(crate) fn validate_query_expr(expression: &QueryExpr) -> Result<(), QqlError
     Ok(())
 }
 
+/// `QUERY TEXT '…' USING <field> AS TEXT`: native Qdrant TextQuery.
+pub(crate) fn is_text_query(expression: &QueryExpr) -> bool {
+    matches!(
+        expression,
+        QueryExpr::Nearest { using: Some(target), .. } if target.kind == Some(VectorKind::Text)
+    )
+}
+
+/// The only shape `AS TEXT` accepts: `QUERY TEXT '…'` on a nearest query,
+/// without MODEL / embedding options / MMR / AS MULTI (nothing is embedded).
+fn validate_text_target(expression: &QueryExpr) -> Result<(), QqlError> {
+    match expression {
+        QueryExpr::Nearest {
+            input, using, mmr, ..
+        } => {
+            let Some(target) = using.as_ref().filter(|t| t.kind == Some(VectorKind::Text)) else {
+                return Ok(());
+            };
+            if target.name.is_empty() {
+                return Err(query_kind_error(
+                    "USING <field> AS TEXT requires a payload field name",
+                ));
+            }
+            if target.multi {
+                return Err(query_kind_error("AS TEXT cannot be combined with AS MULTI"));
+            }
+            if mmr.is_some() {
+                return Err(query_kind_error(
+                    "MMR is not supported with a native text query (AS TEXT)",
+                ));
+            }
+            match input {
+                QueryInput::Text { model, options, .. } => {
+                    if model.is_some() || !options.is_empty() {
+                        return Err(query_kind_error(
+                            "AS TEXT runs a native text query: MODEL and embedding options do not apply",
+                        ));
+                    }
+                    Ok(())
+                }
+                _ => Err(query_kind_error(
+                    "USING <field> AS TEXT accepts only a TEXT '…' query input",
+                )),
+            }
+        }
+        QueryExpr::Recommend { using, .. }
+        | QueryExpr::Context { using, .. }
+        | QueryExpr::Discover { using, .. }
+        | QueryExpr::RelevanceFeedback { using, .. }
+        | QueryExpr::Rerank { using, .. }
+            if using.as_ref().and_then(|t| t.kind) == Some(VectorKind::Text) =>
+        {
+            Err(query_kind_error(
+                "AS TEXT is valid only on QUERY TEXT '…' (native text query)",
+            ))
+        }
+        _ => Ok(()),
+    }
+}
+
 pub(crate) fn validate_query_target_kinds(expression: &QueryExpr) -> Result<(), QqlError> {
+    validate_text_target(expression)?;
     let (target, inputs): (Option<&VectorTarget>, Vec<&QueryInput>) = match expression {
         QueryExpr::Nearest { input, using, .. } => (using.as_ref(), vec![input]),
         QueryExpr::Recommend {

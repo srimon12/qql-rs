@@ -4,7 +4,7 @@
 
 # QQL Documentation
 
-**QQL** is a typed query language for [Qdrant](https://qdrant.tech): one grammar, one plan IR, three backends (REST, gRPC, edge). The language surface tracks **Qdrant ≥ 1.19.0** (OpenAPI / public protos pinned in `qql-runtime`).
+**QQL** is a typed query language for [Qdrant](https://qdrant.tech): one grammar, one plan IR, three backends (REST, gRPC, edge). The Qdrant API surface is pinned to **v1.21.0** (OpenAPI / public protos in `qql-runtime`); servers ≥ 1.19.0 support the older surface. Edge runs on `qdrant-edge` 0.10.0.
 
 ## Proposition
 
@@ -36,7 +36,19 @@ Every backend answer is one typed `ExecData` variant (`Hits | Groups | Count | F
 | `datatype = 'turbo4'` | Dense TurboQuant 4-bit storage |
 | Route affinity | **Client API only** (`RestQdrant` / `GrpcQdrant::with_route_affinity`, `pyqql.Client(route_affinity=…)`, `nqql` `{ routeAffinity }`, WASM `setRouteAffinity`) — not QQL grammar |
 
-See [syntax.md](syntax.md) and [filters.md](filters.md) for examples.
+### Qdrant 1.20–1.21 additions (QQL 1.9, no new keywords)
+
+| Feature | Notes |
+|---------|-------|
+| `QUERY TEXT … USING <field> AS TEXT` | Native BM25 over a payload text index (`scoring = 'bm25'`); `PARAMS (bm25_k, bm25_b)` overrides |
+| `WHERE field MATCH SUBSTRING '…'` | Keyword substring match; `prefix = true` index serves it |
+| PiPNN, Turbo datatypes, nested indexes, `weights`, batch `on_error` | See [website language docs](https://qql.veristamp.in/docs/language/collections-indexes/) |
+| `PARAMS (with_prefetch_scores = true\|false)` | Request-level `/points/query` flag; hits carry a recursive `prefetch` score tree; REST/gRPC/edge (`qdrant-edge` 0.10) parity |
+| `PARAMS (max_sparse_dims = N)` | Positive sparse search ceiling; rejects `exact = true`; edge rejects with `QQL-EDGE-QUERY` |
+| `WITH PARAMS (rescoring_strategy = 'auto'\|'by_segment'\|'by_shard')` | Quantized rescoring strategy on CREATE/ALTER; edge rejects |
+| Validation guards | `GEO_DISTANCE` lat/lon bounds, `SCROLL LIMIT 0`, non-finite `UPSERT`/`UPDATE … SET VECTOR` vectors, sparse Turbo datatypes |
+
+See [syntax.md](syntax.md), [filters.md](filters.md), and [the website docs](https://qql.veristamp.in/docs/) for examples.
 
 ## Guides in this folder
 

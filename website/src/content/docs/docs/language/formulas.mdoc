@@ -62,11 +62,15 @@ candidate score when no `DEFAULTS` entry overrides it.
 | `SQRT`, `LOG`, `LN`, `ACOSH` | `NAME(expr) [DEFAULT = n]` | Optional `[DEFAULT = n]` guards bounded domains against `NaN` crashes |
 | `POW` | `POW(base, exponent)` | Exponentiation |
 | `MAX` / `MIN` | `MAX(expr, expr, …)` | Largest/smallest of n ≥ 1 operands |
-| `GEO_DISTANCE` | `GEO_DISTANCE(lat, lon, field)` or `GEO_DISTANCE({lat: ..., lon: ...}, field)` | Distance in meters |
+| `GEO_DISTANCE` | `GEO_DISTANCE(lat, lon, field)` or `GEO_DISTANCE({lat: ..., lon: ...}, field)` | Distance in meters; finite origin with `lat` in `[-90, 90]` and `lon` in `[-180, 180]` |
 | `MATCH` / `MATCH_ANY` | `MATCH(field, value)` or `MATCH_ANY(field, list)` | Payload condition in formulas |
 | `EXP_DECAY`, `GAUSS_DECAY`, `LIN_DECAY` | `NAME(field, TARGET = n, SCALE = n, ...)` | Named or positional decay parameters |
 | `datetime` | `DATETIME('2026-01-01')` | Literal timestamp (canonical uppercase; lowercase still parses) |
 | `datetime_key` | `DATETIME_KEY('published_at')` | Payload timestamp field |
+
+`GEO_DISTANCE` origin coordinates are validated at plan time: non-finite values
+or `lat` outside `[-90, 90]` / `lon` outside `[-180, 180]` fail closed with
+`QQL-PLAN-GEO-COORDS` before any request is sent.
 
 ## Clamp and shape scores
 
@@ -127,8 +131,8 @@ edge expressions with no JSON round-trip. `CASE WHEN` conditions and datetime
 `TARGET = "…Z"` inference (payload field infers `datetime_key`) apply on gRPC
 as well as REST. On edge, `score` resolves to the reserved score variable
 (not a payload field named `score`), and `MAX` / `MIN` / `ACOSH` fail closed
-with `QQL-EDGE-UNSUPPORTED-FORMULA-FUNCTION` (qdrant-edge 0.8 has no such
-`Expression` variants) — use remote Qdrant for those functions.
+with `QQL-EDGE-UNSUPPORTED-FORMULA-FUNCTION` (not mapped to the engine yet) —
+use remote Qdrant for those functions.
 {% /aside %}
 
 Keep formula inputs indexed and measurable before adding them to a production

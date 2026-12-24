@@ -297,6 +297,8 @@ pub enum TokenKind {
     Prefetch,
     /// The `PREFIX` keyword.
     Prefix,
+    /// The `SUBSTRING` keyword (`MATCH SUBSTRING`, Qdrant 1.20).
+    Substring,
     /// The `QUANTIZATION` keyword.
     Quantization,
     /// The `QUERY` keyword.
@@ -587,6 +589,7 @@ gen_as_str! {
     Pow => "POW",
     Prefetch => "PREFETCH",
     Prefix => "PREFIX",
+    Substring => "SUBSTRING",
     Quantization => "QUANTIZATION",
     Query => "QUERY",
     Quota => "QUOTA",

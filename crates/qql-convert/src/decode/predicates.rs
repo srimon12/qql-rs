@@ -51,6 +51,11 @@ pub(crate) fn decode_match(
                 text: json::required(obj, "phrase", path)
                     .and_then(|v| Ok(json::string_at(v, &child(path, "phrase"))?.to_string()))?,
             },
+            "substring" => FilterExpr::MatchSubstring {
+                field: field.to_string(),
+                substring: json::required(obj, "substring", path)
+                    .and_then(|v| Ok(json::string_at(v, &child(path, "substring"))?.to_string()))?,
+            },
             "prefix" => FilterExpr::MatchPrefix {
                 field: field.to_string(),
                 prefix: json::required(obj, "prefix", path)

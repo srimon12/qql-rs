@@ -4,11 +4,11 @@ Node N-API bindings for **local** QQL: qdrant-edge + FastEmbed, no remote Qdrant
 
 ## Proposition
 
-Same language as `@veristamp/nqql`, executed in-process (qdrant-edge **0.8**).
+Same language as `@veristamp/nqql`, executed in-process (qdrant-edge **0.10**).
 Cluster features (custom `SHARD`, `GROUP BY … LOOKUP FROM`, **`SHOW QUOTAS` /
 `SET QUOTA`**, …) return explicit `QQL-EDGE-UNSUPPORTED-*` errors. Sparse
-`PARAMS (idf = …)`, ACORN search params, `GROUP BY`, and HNSW/optimizer
-`ALTER COLLECTION` are supported offline.
+`PARAMS (idf = …)`, ACORN search params, `PARAMS (with_prefetch_scores)`,
+`GROUP BY`, and HNSW/optimizer `ALTER COLLECTION` are supported offline.
 
 ## Install
 
@@ -78,7 +78,7 @@ Quotas and custom sharding require remote Qdrant; `GROUP BY` runs offline
 IDF works: `PARAMS (idf = 'global')` or `PARAMS (idf = WHERE tenant_id = 'acme')`.
 
 There is deliberately no `HttpEmbedder` class here: the edge SDK configures its
-embedder at construction through `localExecutor` (on-device ONNX / BM25) or
+embedder at construction through `localExecutor` (on-device ONNX; sparse BM25 via `qdrant_edge::EdgeBm25`) or
 `httpExecutor` (OpenAI-compatible endpoint), not per `Client`. Server-only
 options — `url`, `apiKey`/`api_key`, `useGrpc`/`use_grpc`,
 `routeAffinity`/`route_affinity`, `embedder` — are rejected with a `TypeError`

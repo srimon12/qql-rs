@@ -10,6 +10,7 @@ fn test_execution_report_counts_mixed_results() {
             message: "ok".to_string(),
             data: None,
             telemetry: None,
+            batch_error: None,
         },
         ExecResponse {
             ok: false,
@@ -17,6 +18,7 @@ fn test_execution_report_counts_mixed_results() {
             message: "failed".to_string(),
             data: None,
             telemetry: None,
+            batch_error: None,
         },
     ]);
 
@@ -38,6 +40,7 @@ fn test_search_hit_carries_typed_vector() {
         vector: Some(PlanVectorStruct::Single(PlanVectorValue::Dense(vec![
             0.5, 0.25, 0.125,
         ]))),
+        prefetch: None,
     };
     assert_eq!(hit.id, qql_plan::PlanPointId::Number(1));
     assert_eq!(hit.score, 0.88);
@@ -80,6 +83,7 @@ fn test_exec_response_and_report_helpers() {
         payload: None,
         collection: None,
         vector: None,
+        prefetch: None,
     };
     let query_resp = ExecResponse {
         ok: true,
@@ -87,6 +91,7 @@ fn test_exec_response_and_report_helpers() {
         message: "Found 1 hits".into(),
         data: Some(ExecData::Hits(vec![hit])),
         telemetry: None,
+        batch_error: None,
     };
 
     assert_eq!(query_resp.ids(), vec![42]);
@@ -100,6 +105,7 @@ fn test_exec_response_and_report_helpers() {
         message: "Count: 15".into(),
         data: Some(ExecData::Count(15)),
         telemetry: None,
+        batch_error: None,
     };
     assert_eq!(count_resp.count(), Some(15));
 
@@ -118,6 +124,7 @@ fn test_exec_response_and_report_helpers() {
             },
         ])),
         telemetry: None,
+        batch_error: None,
     };
     let facet_pairs = facet_resp.facet().expect("should parse facet pairs");
     assert_eq!(facet_pairs.len(), 2);

@@ -30,36 +30,11 @@ Three embedding strategies produce an [`Executor`] backed by [`EdgeQdrant`]:
 
 CLIP is dual-encoder dense. Multivector is ColBERT bags only. Late-interaction
 `RERANK` uses multi; cross-encoder uses `CROSS RERANK` + `reranker_model`.
-Sparse defaults to local wire-compatible BM25 (Qdrant `qdrant/bm25`-identical
-token IDs via qdrant-edge); set `sparse_model` for real SPLADE/BGE-M3
-sparse inference.
-
-### Tuning the local BM25 encoder
-
-`LocalExecutorOptions { bm25_k1, bm25_b, bm25_avg_len, bm25_language,
-bm25_tokenizer, … }` (and the `FastEmbedderOptions` equivalents) tune the
-**document-side** local BM25 encoder used when no `sparse_model` is
-configured. Defaults stay `1.2 / 0.75 / 256` (Qdrant `qdrant/bm25`); language
-(30 stopword lists, 17 stemmers), tokenizer (`word`/`whitespace`/`prefix`/
-`multilingual`), folding, and token length limits forward to Qdrant's own
-pipeline. It is a client-side, write-path-only
-knob: query weights stay unit, server-side inference is untouched, and vectors
-already written keep their weights — re-ingest to apply. Invalid values fail
-closed with `QQL-VALIDATION-CONFIG`. Same knobs on `HttpEmbedderOptions` for
-the edge HTTP executor (dense via HTTP, sparse still local).
-
-```rust
-// Title-heavy corpus: average title is ~8 tokens, not 256.
-let mut exec = local_executor_with_options(
-    "/tmp/qql-titles",
-    LocalExecutorOptions {
-        bm25_avg_len: Some(8.0),
-        ..Default::default()
-    },
-)?;
-// CREATE COLLECTION titles (sparse SPARSE);
-// UPSERT INTO titles VALUES {id: 1, text: 'a short title'};  // uses avg_len=8
-```
+Sparse defaults to qdrant-edge's own `EdgeBm25` (`qdrant/bm25`); set
+`sparse_model` for real SPLADE/BGE-M3 sparse inference. For BM25 over a
+payload field, use the native text query: `CREATE INDEX … TYPE text WITH
+(scoring = 'bm25')` and `QUERY TEXT 'q' FROM c USING <field> AS TEXT`
+(qdrant-edge `TextQueryBuilder`).
 
 ```rust
 // Offline CLIP text + vision
@@ -120,7 +95,7 @@ configured `base_path`.
   value persists in `edge_config.json`, so later loads without the knob keep it.
   The Python (`local_executor(..., wal_segment_mb=N)`) and Node
   (`localExecutor(dir, { walSegmentMb: N })`) edge SDKs expose the same knob in
-  whole MiB; qdrant-edge 0.8's own Python binding cannot set it.
+  whole MiB.
 - **Snapshot seeding**: `qql_edge::{unpack_snapshot, inspect_shard}` wrap the
   engine's snapshot API (unpack into a directory, then load and count) so callers
   never unpack or merge archives by hand.
@@ -161,7 +136,7 @@ Intel Mac users should disable default features and use `http-embedding` or
 
 ## Boundaries
 
-- Built on **qdrant-edge 0.8** (retrieve API, optional `score_threshold`, **IDF** on search params)
+- Built on **qdrant-edge 0.10** (retrieve API, optional `score_threshold`, **IDF** on search params, `with_prefetch_scores` prefetch result tree)
 - No `UPDATE ... SET VECTOR` via batch — uses individual route dispatch
 - gRPC is not available in edge mode (no protobuf dependency)
 - Edge uses qdrant-edge's native query engine for nearest, sparse, hybrid,
@@ -169,32 +144,35 @@ Intel Mac users should disable default features and use `http-embedding` or
   sample, formula, relevance-feedback, and order-by queries; point-reference
   and text inputs that cannot be embedded locally are rejected
 - Model-based sparse inference, multivector, and `CROSS RERANK` require the matching models to be opted in
-- Sparse (`sparse_model`) defaults to local wire-compatible BM25 (Qdrant `qdrant/bm25`-identical token IDs via qdrant-edge); opt in with `sparse_model: Some("splade".into())` for real ONNX sparse inference. The local BM25 document encoder is tunable via `bm25_k1` / `bm25_b` / `bm25_avg_len` (client-side, write-path only; invalid values fail closed with `QQL-VALIDATION-CONFIG`)
+- Sparse (`sparse_model`) defaults to qdrant-edge `EdgeBm25` (`qdrant/bm25`); opt in with `sparse_model: Some("splade".into())` for real ONNX sparse inference.
 - `IMAGE` expects local filesystem paths (no remote URL fetch)
 - Query/update “batch” is fan-out, not a single native batch RPC
 - Route affinity is a remote-client transport feature (`RestQdrant` /
   `GrpcQdrant` and the `pyqql` / `nqql` / wasm client options); it does not
   apply to in-process edge
 
-### Qdrant 1.19 language surface on edge
+### Qdrant 1.19–1.21 language surface on edge
 
 | Feature | Edge |
 |---------|------|
-| `PARAMS (idf = 'global' \| WHERE <filter>)` | **Supported** (qdrant-edge 0.8) |
-| `PARAMS (acorn = …, max_selectivity = …)` | **Supported** (qdrant-edge 0.8 wires ACORN into HNSW search) |
+| `PARAMS (idf = 'global' \| WHERE <filter>)` | **Supported** (qdrant-edge 0.10) |
+| `PARAMS (with_prefetch_scores = true \| false)` | **Supported** (qdrant-edge 0.10; per-prefetch hit tree matches REST/gRPC) |
+| `PARAMS (max_sparse_dims = N)` | **Unsupported** — rejected with `QQL-EDGE-QUERY` (use remote Qdrant) |
+| `PARAMS (acorn = …, max_selectivity = …)` | **Supported** (qdrant-edge 0.10 wires ACORN into HNSW search) |
 | `QUERY … GROUP BY field [SIZE n] [LIMIT/OFFSET]` | **Supported** (qdrant-edge grouping driver; hits hydrated per output selector) |
 | `ALTER COLLECTION … WITH HNSW / WITH OPTIMIZERS` / `WITH VECTOR <name> (HNSW (…))` | **Supported** (persisted via `set_hnsw_config` / `set_optimizers_config` / `set_vector_hnsw_config`; the per-vector diff merges over the vector's effective config and pins the merged block) |
 | `CREATE COLLECTION … WITH PARAMS (on_disk_payload = …)` | **Supported** (persisted on the shard config) |
+| `WITH PARAMS (rescoring_strategy = …)` | **Unsupported** — create `QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS`, alter `QQL-EDGE-UNSUPPORTED-ALTER-PARAMS` |
 | Per-vector `WITH VECTOR` / `WITH HNSW` / `WITH QUANTIZATION` / `WITH SPARSE` | **Supported** — lowered onto `EdgeVectorParams` / `EdgeSparseVectorParams`; sparse storage is always mmap, its `on_disk` selects the index placement |
-| `memory = 'pinned'\|'cached'\|'cold'` on vectors/sparse | **Mapped** to the engine's RAM/mmap switch (`pinned` → RAM, `cached`/`cold` → mmap; qdrant-edge 0.8 has no memory tiers) |
-| `datatype` on dense/sparse | **Supported** (`float32`/`float16`/`uint8`; `turbo4` is dense-only and fails closed on sparse) |
+| `memory = 'pinned'\|'cached'\|'cold'` on vectors/sparse | **Mapped** to the engine's RAM/mmap switch (`pinned` → RAM, `cached`/`cold` → mmap; qdrant-edge has no memory tiers) |
+| `datatype` on dense/sparse | **Supported** (`float32`/`float16`/`uint8`; dense also `turbo4`/`turbo8`/`turbo16`; sparse Turbo fails closed with `QQL-PLAN-COLLECTION-CONFIG`) |
 | Background optimization | **None** — call `optimize_collection` / `qql edge optimize`; `prevent_unoptimized` hides deferred points until then |
 | `WHERE field MATCH PREFIX '…'` / `WHERE SLICE (total, index)` | Supported when the offline filter converter accepts them |
 | `SHOW QUOTAS` / `SET QUOTA` | **Unsupported** — cluster REST `/quotas` only → `QQL-EDGE-UNSUPPORTED-QUOTA` |
 | `SHARD` / `GROUP BY … LOOKUP FROM` / timeout / consistency | Still unsupported (table below) |
 
 ```sql
--- Sparse IDF corpus works offline (edge 0.8+)
+-- Sparse IDF corpus works offline (qdrant-edge 0.10)
 QUERY TEXT 'search' FROM docs USING sparse
   PARAMS (idf = 'global')
   LIMIT 10;
@@ -229,18 +207,24 @@ Offline rejects use a fixed catalog (`backend/unsupported.rs`). Messages include
 | `QQL-EDGE-UNSUPPORTED-GROUP-LOOKUP` | `GROUP BY … LOOKUP FROM` (no lookup collection) |
 | `QQL-EDGE-UNSUPPORTED-SHARD` | `SHARD` routing or collection sharding options |
 | `QQL-EDGE-UNSUPPORTED-SHARD-KEY` | `CREATE`/`DROP SHARD KEY` |
-| `QQL-EDGE-UNSUPPORTED-ALTER-PARAMS` | `ALTER COLLECTION … WITH PARAMS` |
+| `QQL-EDGE-UNSUPPORTED-ALTER-PARAMS` | `ALTER COLLECTION … WITH PARAMS` (including `rescoring_strategy`) |
 | `QQL-EDGE-UNSUPPORTED-ALTER-QUANTIZATION` | `ALTER COLLECTION … QUANTIZATION` |
 | `QQL-EDGE-UNSUPPORTED-VECTOR-DIFF` | per-vector `ALTER COLLECTION … WITH VECTOR <name>` fields other than `hnsw_config` (`quantization_config` / `on_disk` / `memory`) |
 | `QQL-EDGE-UNSUPPORTED-SPARSE-DIFF` | per-sparse-vector `ALTER COLLECTION … WITH SPARSE <name>` |
-| `QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS` | create-time `WITH PARAMS` other than `on_disk_payload` |
+| `QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS` | create-time `WITH PARAMS` other than `on_disk_payload` (including `rescoring_strategy`) |
 | `QQL-EDGE-UNSUPPORTED-OPTIMIZER-KEY` | `OPTIMIZERS` keys the engine excludes (`memmap_threshold`, `flush_interval_sec`, `max_optimization_threads`) |
 | `QQL-EDGE-UNSUPPORTED-TIMEOUT` | `PARAMS (timeout = …)` |
 | `QQL-EDGE-UNSUPPORTED-CONSISTENCY` | `PARAMS (consistency = …)` |
 | `QQL-EDGE-UNSUPPORTED-QUOTA` | `SHOW QUOTAS` / `SET QUOTA` (cluster REST `/quotas` only) |
 | `QQL-EDGE-UNSUPPORTED-RECOMMEND-STRATEGY` | `RECOMMEND STRATEGY average_vector` (use `best_score` / `sum_scores`) |
-| `QQL-EDGE-UNSUPPORTED-FORMULA-FUNCTION` | `MAX` / `MIN` / `ACOSH` formulas (no engine `Expression` variants) |
+| `QQL-EDGE-UNSUPPORTED-FORMULA-FUNCTION` | `MAX` / `MIN` / `ACOSH` formulas (not mapped to the engine yet) |
 | `QQL-EDGE-UNSUPPORTED-POINT-REF` | point-id query inputs without embedded vectors |
+| `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS` | weighted `FUSION DBSF` (per-prefetch weights not mapped yet; weighted RRF works) |
+| `QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM` | PiPNN `HNSW (indexing_algorithm / indexing_effort)` |
+| `QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR` | `BATCH ... PARAMS (on_error = 'fail_query')` (`fail_batch` works) |
+| `QQL-EDGE-UNSUPPORTED-STRICT-MODE` | `WITH STRICT_MODE` (including `require_tenant_filter`) |
+| `QQL-EDGE-UNSUPPORTED-WAL` | per-collection `WITH WAL` |
+| `QQL-EDGE-UNSUPPORTED-METADATA` | `WITH METADATA` |
 | `QQL-EDGE-UNSUPPORTED-ROUTE` | unmapped REST projection |
 
 Operational errors (`QQL-EDGE-SPAWN`, filter convert, etc.) stay separate.

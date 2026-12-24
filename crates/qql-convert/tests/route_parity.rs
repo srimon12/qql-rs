@@ -90,6 +90,8 @@ const QUERY_CORPUS: &[&str] = &[
     "QUERY TEXT 'q' MODEL 'e5' FROM docs USING dense PARAMS (consistency = 2) LIMIT 5;",
     "QUERY TEXT 'q' MODEL 'e5' FROM docs USING sparse PARAMS (idf = 'global') LIMIT 5;",
     "QUERY TEXT 'q' MODEL 'e5' FROM docs USING sparse PARAMS (idf = WHERE tenant = 'acme') LIMIT 5;",
+    "QUERY FUSION RRF FROM docs PREFETCH (QUERY TEXT 'x' MODEL 'e5' USING dense LIMIT 20) PARAMS (with_prefetch_scores = true) LIMIT 5;",
+    "QUERY TEXT 'q' MODEL 'e5' FROM docs PARAMS (with_prefetch_scores = false) LIMIT 5;",
     "QUERY TEXT 'q' MODEL 'e5' FROM docs SHARD 101 LIMIT 5;",
     // 3. RECOMMEND
     "QUERY RECOMMEND POSITIVE (1, 2) NEGATIVE (3) STRATEGY best_score FROM docs USING dense LIMIT 10;",

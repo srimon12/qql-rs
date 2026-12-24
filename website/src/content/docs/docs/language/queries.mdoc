@@ -58,6 +58,7 @@ In QQL, `QUERY` includes point payloads by default (`WITH PAYLOAD true`). You on
 | Need | Expression | Why |
 |---|---|---|
 | Similar documents from one input | `QUERY TEXT`, `VECTOR`, or `POINT` | Standard nearest-neighbor search |
+| Keyword relevance over a text field | `QUERY TEXT … USING <field> AS TEXT` | Native Qdrant BM25 over a payload text index |
 | Combine semantic and lexical candidates | `QUERY HYBRID` or `USING HYBRID` | Dense and sparse result sets are fused |
 | Bias results toward examples | `QUERY RECOMMEND` | Positive and negative point IDs define the intent |
 | Diversify similar results | `QUERY MMR` | Re-ranks a candidate set by relevance and diversity |
@@ -90,7 +91,7 @@ retrieval](/docs/guides/hybrid-retrieval/) for multi-stage tuning.
 kind of input*. The name and the role are independent:
 
 ```text
-USING <name> [AS DENSE | AS SPARSE | AS MULTI | AS MULTIVECTOR]
+USING <name> [AS DENSE | AS SPARSE | AS MULTI | AS MULTIVECTOR | AS TEXT]
 ```
 
 `AS DENSE` and `AS SPARSE` declare the role of the query target: text is then
@@ -101,6 +102,36 @@ third kind beside dense and sparse; the role stays dense and text is embedded
 into `[[f32, ...], ...]` multi-dense shape. When `AS` is omitted, the role is
 resolved from the collection schema at plan time. An explicit structural vector
 input that contradicts a declared role fails with `QQL-PLAN-VECTOR-KIND`.
+
+`AS TEXT` is different: it does not name a vector at all. `USING <field> AS TEXT`
+targets a **payload field with a full-text index** and runs Qdrant's native
+text query; nothing is embedded (see below).
+
+## Native full-text BM25 (`AS TEXT`)
+
+On Qdrant Server `1.20+` and `qdrant-edge` `0.10.0`, a text payload index
+created with `scoring = 'bm25'` ranks documents with BM25 inside Qdrant. Query it
+with `USING <field> AS TEXT`; `bm25_k` and `bm25_b` in `PARAMS` override the
+defaults per query (`k >= 0`, `b` in `[0, 1]`):
+
+{% qqlExample title="Native BM25 text query" %}
+```sql
+CREATE INDEX ON COLLECTION docs FOR body TYPE text WITH (tokenizer = 'code', scoring = 'bm25');
+
+QUERY TEXT 'vector database' FROM docs USING body AS TEXT LIMIT 10;
+
+QUERY TEXT 'vector database' FROM docs USING body AS TEXT
+WHERE lang = 'en'
+PARAMS (bm25_k = 1.2, bm25_b = 0.75)
+LIMIT 10;
+```
+{% /qqlExample %}
+
+The query input must be a plain `TEXT '…'` string: `MODEL` and embedding
+options, `MMR`, and `AS MULTI` fail with `QQL-PLAN-VECTOR-KIND`, and `bm25_k` /
+`bm25_b` on any other query fail with `QQL-VALIDATION-SEARCH-PARAM`. A text
+query is also a normal `PREFETCH` stage, so it fuses with dense retrieval; see
+[Hybrid retrieval](/docs/guides/hybrid-retrieval/#native-full-text-bm25-as-text).
 
 ## Build an explicit multi-stage pipeline
 
@@ -264,9 +295,27 @@ LIMIT 10;
 
 ## Search parameters: sparse IDF corpus
 
-Query-level `PARAMS` accept search controls such as `hnsw_ef`, `exact`,
-`acorn`, `quantization`, `timeout`, and `consistency`. For sparse retrieval
-on Qdrant 1.19+, set a per-query IDF corpus:
+Query-level `PARAMS` is a generic `key = value` list in the grammar. The key
+set and value shapes are a closed list checked by the parser and planner, so an
+unknown key fails `QQL-VALIDATION-SEARCH-PARAM` instead of reaching Qdrant.
+Only `idf = WHERE <filter>` has dedicated syntax.
+
+| Key | Value | Applies to |
+|---|---|---|
+| `hnsw_ef` | positive integer | Search stages |
+| `max_sparse_dims` | positive integer | Sparse search ceiling (Qdrant 1.21); cannot be combined with `exact = true` |
+| `exact`, `acorn`, `indexed_only` | boolean | Search stages (`acorn` pairs with `max_selectivity`) |
+| `quantization` | object with `ignore` / `rescore` booleans and positive `oversampling` | Search stages |
+| `idf` | `'global'` or `WHERE <filter>` | Sparse scoring |
+| `bm25_k`, `bm25_b` | number (`k >= 0`, `b` in `[0, 1]`) | `USING <field> AS TEXT` only |
+| `rrf_k` | positive integer | `FUSION RRF` only |
+| `weights` | non-empty list of finite, non-negative numbers | `FUSION RRF` and `FUSION DBSF` ([Fusion weights](#fusion-weights)) |
+| `rrf_weights` | same as `weights` | Backward-compatible RRF alias of `weights` |
+| `with_prefetch_scores` | boolean | Request-level `QueryRequest.with_prefetch_scores` (Qdrant 1.21); `/points/query` (and query `BATCH` members) ([Prefetch scores](#prefetch-scores-qdrant-121)) |
+| `timeout`, `consistency` | positive integer seconds; `majority` / `quorum` / `all` / factor | Request level |
+| `on_error` | `'fail_batch'` or `'fail_query'` | `BATCH { ... }` query-batch header only ([Batches](/docs/language/scripts-errors/#batch-independent-operations)) |
+
+For sparse retrieval on Qdrant 1.19+, set a per-query IDF corpus:
 
 | Form | Meaning |
 |---|---|
@@ -311,6 +360,137 @@ LIMIT 10;
 Shard keys bind like any other placeholder: `SHARD :tenant` takes its value
 from SDK `params`, with strings routed as keywords and non-negative integers
 as numbers.
+
+## Fusion weights
+
+`PARAMS (weights = [...])` assigns one weight per `PREFETCH` stage, in order, for
+both `FUSION RRF` and `FUSION DBSF`. The list must be non-empty, finite, and
+non-negative, and its length must equal the prefetch count. `rrf_weights` still
+works as an alias on RRF; setting `weights` and `rrf_weights` together fails
+`QQL-VALIDATION-SEARCH-PARAM`, and `weights` on a non-fusion query fails
+`QQL-PLAN-RRF-PARAMS`. `rrf_k` stays RRF-only.
+
+{% qqlExample title="Weighted DBSF and weighted RRF" %}
+```sql
+WITH
+  dense AS (QUERY 'shoes' FROM products USING semantic AS DENSE LIMIT 100),
+  sparse AS (QUERY 'shoes' FROM products USING lexical AS SPARSE LIMIT 100)
+QUERY FUSION DBSF
+FROM products
+PREFETCH (dense, sparse)
+PARAMS (weights = [0.75, 0.25])
+LIMIT 10;
+
+WITH
+  dense AS (QUERY 'shoes' FROM products USING semantic AS DENSE LIMIT 100),
+  sparse AS (QUERY 'shoes' FROM products USING lexical AS SPARSE LIMIT 100)
+QUERY FUSION RRF
+FROM products
+PREFETCH (dense, sparse)
+PARAMS (rrf_k = 60, weights = [2, 1])
+LIMIT 10;
+```
+{% /qqlExample %}
+
+Weighted DBSF (`{"dbsf": {"weights": [...]}}` on REST, `Query.dbsf` on gRPC)
+needs Qdrant Server `1.20.3`+. The edge backend does not map per-prefetch DBSF
+weights to the engine yet, so `weights` on `FUSION DBSF` fails closed with
+`QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS`; weighted RRF works on Edge. The
+formatter always emits `weights`, never `rrf_weights`. See
+[Hybrid retrieval](/docs/guides/hybrid-retrieval/) for choosing weights.
+
+## Prefetch scores (Qdrant 1.21)
+
+`PARAMS (with_prefetch_scores = true | false)` asks Qdrant to return the score
+each hit had in every `PREFETCH` stage. It is a query-tail `PARAMS` boolean, not
+a `WITH` clause. The option is request-level: REST sends the top-level
+`QueryRequest.with_prefetch_scores` field (not `SearchParams`) and gRPC sets
+`QueryPoints.with_prefetch_scores`. It works on `/points/query` and on member
+queries of a `/points/query/batch` (put it in each member's `PARAMS`, never on
+the `BATCH` header). It is not valid for grouped requests (`/points/query/groups`).
+
+{% qqlExample title="Hybrid retrieval with per-stage scores" %}
+```sql
+QUERY FUSION DBSF
+FROM runbooks
+PREFETCH (
+  QUERY 'zero downtime deployment' USING dense LIMIT 100,
+  QUERY TEXT 'zero downtime deployment' USING body AS TEXT LIMIT 100
+)
+PARAMS (weights = [0.75, 0.25], with_prefetch_scores = true)
+LIMIT 10;
+```
+{% /qqlExample %}
+
+When enabled, every hit carries a `prefetch` array mirroring the request's
+prefetch tree at every nesting level. Element `i` belongs to request prefetch
+`i`:
+
+```json
+{
+  "id": 7,
+  "score": 0.93,
+  "prefetch": [
+    { "score": 0.75, "prefetch": [{ "score": null }, { "score": 0.0 }] },
+    null,
+    { "score": null }
+  ]
+}
+```
+
+- `null` element — the point did not come out of that prefetch.
+- `{ "score": null }` — the point came out of a prefetch that produces no score
+  (sample, order-by, or no query). `score: 0.0` is a real signed score and is
+  preserved, not treated as absent.
+- `prefetch` inside an element — inner prefetch results in request order; the
+  key is absent on leaves.
+- A single prefetch still returns a one-element array, never a bare object.
+- Prefetch scores are the raw stage scores before the parent query rescores
+  them; with `FUSION DBSF`, normalization applies to the fused top-level score,
+  not to the recorded stage scores.
+- Omitting the flag (or setting `false`) omits `prefetch` from hits. `true`
+  without a prefetch fails; `false` without one is an explicit no-op.
+
+Validation is fail-closed and matches every backend and `qql convert`:
+
+| Placement | Error |
+|---|---|
+| `GROUP BY` or `CROSS RERANK` with the flag | `QQL-VALIDATION-WITH-PREFETCH-SCORES` |
+| `with_prefetch_scores = true` with no `PREFETCH` (`HYBRID` supplies two) | `QQL-VALIDATION-WITH-PREFETCH-SCORES` |
+| On a `PREFETCH` source (inline, CTE source, or `CROSS RERANK` candidate) | `QQL-PLAN-PREFETCH-PARAMS` |
+| On a `BATCH { ... }` header | `QQL-VALIDATION-BATCH-PARAMS` |
+| On `QUERY POINTS` (which rejects all `PARAMS`) | `QQL-VALIDATION-POINTS-CLAUSE` |
+| Non-boolean value | `QQL-VALIDATION-SEARCH-PARAM` |
+
+REST, gRPC, and edge (`qdrant-edge` 0.10+) normalize to the same typed tree:
+gRPC's unset `PrefetchResult.kind` is an absent element (`null`), and
+`PrefetchResultUnscored` is `{ "score": null }`. Python, Node, and WASM
+`ScoredPoint` objects expose the same structure as `prefetch` (`None`/`null`
+when absent). `qql convert` decodes the top-level REST field back to
+`PARAMS (with_prefetch_scores = …)`.
+
+## Sparse search ceiling (Qdrant 1.21)
+
+`PARAMS (max_sparse_dims = N)` caps the number of sparse query dimensions
+considered by Qdrant's approximate sparse search to the top `N` by absolute
+weight. `N` must be a positive integer and cannot be combined with
+`exact = true` (`QQL-VALIDATION-SEARCH-PARAM` at parse, `QQL-PLAN-PARAMS` for a
+hand-built statement). It lowers to `SearchParams.max_sparse_dims` on REST and
+gRPC and decodes in `qql convert`.
+
+{% qqlExample title="Approximate sparse search ceiling" %}
+```sql
+QUERY 'search'
+FROM docs
+USING sparse
+PARAMS (max_sparse_dims = 64)
+LIMIT 10;
+```
+{% /qqlExample %}
+
+Qdrant Server `1.21+` executes it. The edge backend rejects
+`PARAMS (max_sparse_dims = …)` with `QQL-EDGE-QUERY`; use remote Qdrant for
+this option.
 
 ## Parameter binding & prepared queries
 

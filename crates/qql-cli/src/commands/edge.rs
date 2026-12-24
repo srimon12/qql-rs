@@ -22,22 +22,6 @@ pub fn handle_configure_edge(
                 .into(),
         );
     }
-    // Fail closed at save time: numeric ranges plus language/tokenizer/
-    // stemmer names, via the engine's own resolver.
-    qql::embedder::Bm25TextConfig::resolve(
-        config.bm25_k1,
-        config.bm25_b,
-        config.bm25_avg_len,
-        config.bm25_language.as_deref(),
-        config.bm25_tokenizer.as_deref(),
-        config.bm25_lowercase,
-        config.bm25_ascii_folding,
-        config.bm25_stopwords.clone(),
-        config.bm25_stemmer.as_deref(),
-        config.bm25_min_token_len,
-        config.bm25_max_token_len,
-        config.bm25_stopwords_languages.clone(),
-    )?;
     let path = crate::config::EdgeConfig::write_object(&merged)?;
     println!("Saved edge configuration to {}", path.display());
     println!("Use it with: qql --edge run \"SHOW COLLECTIONS\"");
@@ -122,6 +106,7 @@ pub async fn handle_edge_optimize(
         Err(error) => {
             if json {
                 print_edge_json_error("edge-optimize", collection, error.as_ref());
+                return Err(crate::output::ReportedFailure::boxed(error.to_string()));
             }
             Err(error)
         }
@@ -261,6 +246,7 @@ pub async fn handle_edge_bootstrap(
         Err(error) => {
             if json {
                 print_edge_json_error("edge-bootstrap", collection, error.as_ref());
+                return Err(crate::output::ReportedFailure::boxed(error.to_string()));
             }
             Err(error)
         }

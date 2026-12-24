@@ -12,7 +12,9 @@ use std::collections::HashMap;
 use pyo3::exceptions::{PyKeyError, PyTypeError};
 use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyDict, PyList, PyType};
-use qql::executor::{ExecData, ExecutionReport, FacetHit, GroupedSearchResult, SearchHit};
+use qql::executor::{
+    ExecData, ExecutionReport, FacetHit, GroupedSearchResult, PrefetchResult, SearchHit,
+};
 use qql_plan::{PlanFacetValue, PlanGroupId, PlanPointId, PlanVectorStruct};
 
 /// Convert a typed point id to its Python form (`int` or `str`).
@@ -95,6 +97,16 @@ impl PyScoredPoint {
         }
     }
 
+    /// Per-prefetch score tree when requested via
+    /// `PARAMS (with_prefetch_scores = true)`, or `None`.
+    #[getter]
+    fn prefetch<'py>(&self, py: Python<'py>) -> PyResult<Bound<'py, PyAny>> {
+        match &self.inner.prefetch {
+            Some(prefetch) => Ok(pythonize::pythonize(py, prefetch)?),
+            None => Ok(py.None().into_bound(py)),
+        }
+    }
+
     /// Field access: attribute fields first, then payload keys.
     fn __getitem__<'py>(&self, py: Python<'py>, key: &str) -> PyResult<Bound<'py, PyAny>> {
         match key {
@@ -104,6 +116,7 @@ impl PyScoredPoint {
             "text" => self.text(py),
             "collection" => self.collection(py),
             "vector" => self.vector(py),
+            "prefetch" => self.prefetch(py),
             _ => self.payload_lookup(py, key),
         }
     }
@@ -120,7 +133,7 @@ impl PyScoredPoint {
         let default = default.unwrap_or_else(|| py.None().into_bound(py));
         match key {
             "id" | "score" => self.__getitem__(py, key),
-            "payload" | "text" | "collection" | "vector" => {
+            "payload" | "text" | "collection" | "vector" | "prefetch" => {
                 let value = self.__getitem__(py, key)?;
                 if value.is_none() {
                     Ok(default)
@@ -208,7 +221,10 @@ impl PyExecutionReport {
     /// an optional `ok` (default `True`) and `message`, and at most one typed
     /// payload key:
     ///
-    /// - `hits`: list of `{id, score?, payload?, collection?, vector?}`
+    /// - `hits`: list of
+    ///   `{id, score?, payload?, collection?, vector?, prefetch?}`;
+    ///   `prefetch` is a list of `{score, prefetch?}` dicts / `None` entries
+    ///   mirroring `with_prefetch_scores` per-prefetch results
     /// - `groups`: list of `{id, hits}`
     /// - `count`: int — a COUNT result, or a mutation's affected count on any
     ///   other operation
@@ -217,6 +233,10 @@ impl PyExecutionReport {
     /// - `collection`: collection-info dict (`status`, `points_count`, …)
     /// - `shard_keys`: list of strings or non-negative ints
     /// - `quotas`: quota-config dict (`enabled`, `max_disk_usage_percent`, …)
+    ///
+    /// A spec may also carry `batch_error` (`{code, message, point_id?}`) for a
+    /// failed `on_error = 'fail_query'` batch member; it is kept as given, and
+    /// `ok` then defaults to `False`.
     ///
     /// Live reports always come from a client's `execute()`; this constructor
     /// exists so offline tests can exercise the typed accessors without a
@@ -488,7 +508,8 @@ fn typed_field<T: serde::de::DeserializeOwned>(
         .map_err(|error| PyTypeError::new_err(format!("invalid {what}: {error}")))
 }
 
-/// One typed [`SearchHit`] from `{id, score?, payload?, collection?, vector?}`.
+/// One typed [`SearchHit`] from
+/// `{id, score?, payload?, collection?, vector?, prefetch?}`.
 fn hit_from_python(value: &Bound<'_, PyAny>) -> PyResult<SearchHit> {
     let hit = value
         .cast::<PyDict>()
@@ -507,13 +528,52 @@ fn hit_from_python(value: &Bound<'_, PyAny>) -> PyResult<SearchHit> {
     let vector: Option<PlanVectorStruct> = optional(hit, "vector")?
         .map(|value| typed_field(&value, "hit vector"))
         .transpose()?;
+    let prefetch = optional(hit, "prefetch")?
+        .map(|value| prefetch_list_from_python(&value))
+        .transpose()?;
     Ok(SearchHit {
         id,
         score,
         payload,
         collection,
         vector,
+        prefetch,
     })
+}
+
+/// Parse one `with_prefetch_scores` result tree: a list of `{score, prefetch?}`
+/// dicts or `None` entries (the point did not come out of that prefetch).
+fn prefetch_list_from_python(value: &Bound<'_, PyAny>) -> PyResult<Vec<Option<PrefetchResult>>> {
+    let list = value
+        .cast::<PyList>()
+        .map_err(|_| PyTypeError::new_err("hit prefetch must be a list"))?;
+    list.iter()
+        .map(|item| prefetch_item_from_python(&item))
+        .collect()
+}
+
+fn prefetch_item_from_python(value: &Bound<'_, PyAny>) -> PyResult<Option<PrefetchResult>> {
+    if value.is_none() {
+        return Ok(None);
+    }
+    let item = value
+        .cast::<PyDict>()
+        .map_err(|_| PyTypeError::new_err("each prefetch result must be a dict or None"))?;
+    let score = match item.get_item("score")? {
+        None => {
+            return Err(PyTypeError::new_err(
+                "each prefetch result must include score",
+            ));
+        }
+        Some(value) if value.is_none() => None,
+        Some(value) => Some(value.extract()?),
+    };
+    let prefetch = match item.get_item("prefetch")? {
+        None => None,
+        Some(value) if value.is_none() => None,
+        Some(value) => Some(prefetch_list_from_python(&value)?),
+    };
+    Ok(Some(PrefetchResult { score, prefetch }))
 }
 
 /// Typed hits from a Python iterable of hit dicts.
@@ -607,19 +667,24 @@ fn data_from_spec(spec: &Bound<'_, PyDict>, operation: &str) -> PyResult<Option<
 /// One typed [`ExecResponse`](qql::executor::ExecResponse) from a spec dict.
 fn response_from_spec(spec: &Bound<'_, PyDict>) -> PyResult<qql::executor::ExecResponse> {
     let operation: String = required(spec, "operation")?.extract()?;
-    let ok: bool = optional(spec, "ok")?
-        .map(|value| value.extract())
+    let batch_error = batch_error_from_spec(spec)?;
+    // A failed batch member carries no data; an explicit spec "ok" wins,
+    // otherwise a spec with "batch_error" is a failure.
+    let ok = optional(spec, "ok")?
+        .map(|value| value.extract::<bool>())
         .transpose()?
-        .unwrap_or(true);
+        .unwrap_or(batch_error.is_none());
     let message: String = optional(spec, "message")?
         .map(|value| value.extract())
         .transpose()?
-        .unwrap_or_else(|| {
-            if ok {
-                format!("{operation} ok")
-            } else {
-                format!("{operation} failed")
-            }
+        .unwrap_or_else(|| match &batch_error {
+            Some(error) => format!(
+                "QQL-BATCH-QUERY-ERROR [{}]: {}",
+                error.code.as_str(),
+                error.message
+            ),
+            None if ok => format!("{operation} ok"),
+            None => format!("{operation} failed"),
         });
     let data = if ok {
         data_from_spec(spec, &operation)?
@@ -632,5 +697,31 @@ fn response_from_spec(spec: &Bound<'_, PyDict>) -> PyResult<qql::executor::ExecR
         message,
         data,
         telemetry: None,
+        batch_error,
     })
+}
+
+/// Optional typed "batch_error" spec: {code, message, point_id?}.
+///
+/// "code" follows the wire rule (unknown codes map to "other"); "point_id"
+/// is an unsigned integer or a string, like every other point ID.
+fn batch_error_from_spec(
+    spec: &Bound<'_, PyDict>,
+) -> PyResult<Option<qql::executor::QueryBatchError>> {
+    let Some(value) = optional(spec, "batch_error")? else {
+        return Ok(None);
+    };
+    let error = value
+        .cast::<PyDict>()
+        .map_err(|_| PyTypeError::new_err("batch_error must be a dict"))?;
+    let code: String = required(error, "code")?.extract()?;
+    let message: String = required(error, "message")?.extract()?;
+    let point_id = optional(error, "point_id")?
+        .map(|value| typed_field::<PlanPointId>(&value, "batch_error point_id"))
+        .transpose()?;
+    Ok(Some(qql::executor::QueryBatchError {
+        code: qql::executor::QueryBatchErrorCode::parse(&code),
+        message,
+        point_id,
+    }))
 }

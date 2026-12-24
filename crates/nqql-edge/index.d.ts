@@ -34,10 +34,16 @@ export class ScoredPoint {
   text: string | null;
   collection: string | null;
   vector: unknown | null;
+  prefetch: Array<PrefetchResult | null> | null;
   shard_key: string | number | bigint | null;
   [key: string]: unknown;
   get(key: string, defaultValue?: unknown): unknown;
   withoutPayload(): ScoredPoint;
+}
+
+export interface PrefetchResult {
+  score: number | null;
+  prefetch?: Array<PrefetchResult | null> | null;
 }
 
 export interface ExecResponse {
@@ -47,7 +53,33 @@ export interface ExecResponse {
   data: unknown | null;
   /** Server telemetry when the backend reported it; absent otherwise. */
   telemetry?: ServerTelemetry | null;
+  /**
+   * Typed per-query failure of a `BATCH { … } PARAMS (on_error = 'fail_query')`
+   * member (Qdrant 1.20.3). Present only on a failed member, which reports
+   * `ok: false`, `data: null`, and
+   * `message: "QQL-BATCH-QUERY-ERROR [<code>]: <message>"`; absent otherwise.
+   */
+  batch_error?: QueryBatchError | null;
 }
+
+/**
+ * Error of a single failed query in a batch (Qdrant 1.20.3 `QueryBatchError`).
+ * `point_id` is the missing point when `code` is `"point_not_found"` and is
+ * omitted otherwise. Integers above 2^53 − 1 arrive as `bigint`, like other
+ * point IDs in this SDK.
+ */
+export interface QueryBatchError {
+  code: QueryBatchErrorCode;
+  message: string;
+  point_id?: number | string | bigint;
+}
+
+/** Category of a single failed query in a batch. */
+export type QueryBatchErrorCode =
+  | "point_not_found"
+  | "not_found"
+  | "bad_request"
+  | "other";
 
 export interface HardwareUsage {
   cpu: number;
@@ -150,7 +182,8 @@ export interface LocalExecutorOptions {
    * Default: BGESmallENV15 (384-d).
    */
   model?: string;
-  /** Offline sparse model (SPLADE or BGE-M3 SparseTextEmbedding), e.g. "splade". None → local wire-compatible BM25 (Qdrant qdrant/bm25-identical token IDs). */
+  /** Offline sparse model (SPLADE or BGE-M3 SparseTextEmbedding), e.g. "splade".
+   * None → Qdrant's native `qdrant/bm25` via `qdrant_edge::EdgeBm25` (default parameters). */
   sparseModel?: string;
   /** Offline multivector model (BGE-M3 ColBERT), e.g. "bge-m3". */
   multiModel?: string;
@@ -167,33 +200,6 @@ export interface LocalExecutorOptions {
    * embedded shards; the resolved capacity persists in `edge_config.json`.
    * Invalid values fail with `QQL-VALIDATION-CONFIG`. */
   walSegmentMb?: number;
-  /** Client-side BM25 `k1` for the local sparse document encoder (default 1.2).
-   * Write-path only: shapes documents written after the setting; query weights
-   * stay unit and server-side inference is untouched. Invalid values fail with
-   * `QQL-VALIDATION-CONFIG`. */
-  bm25K1?: number;
-  /** Client-side BM25 `b` length normalization in [0, 1] (default 0.75). */
-  bm25B?: number;
-  /** Client-side BM25 expected average document length in tokens (default 256). */
-  bm25AvgLen?: number;
-  /** BM25 text-processing language, e.g. "spanish" (default "english"). */
-  bm25Language?: string;
-  /** BM25 tokenizer: "word" | "whitespace" | "prefix" | "multilingual". */
-  bm25Tokenizer?: string;
-  /** Lowercase before matching (default true). */
-  bm25Lowercase?: boolean;
-  /** Lucene ASCII folding before lowercasing (default false). */
-  bm25AsciiFolding?: boolean;
-  /** Drop tokens shorter than this many chars. */
-  bm25MinTokenLen?: number;
-  /** Drop over-long tokens on the document path. */
-  bm25MaxTokenLen?: number;
-  /** Custom stopwords replacing the language default ([] disables). */
-  bm25Stopwords?: string[];
-  /** Stemmer override ("none" disables). */
-  bm25Stemmer?: string;
-  /** Additional language stopword lists merged with bm25Stopwords. */
-  bm25StopwordsLanguages?: string[];
 }
 
 export interface StandaloneOptions {
@@ -203,7 +209,8 @@ export interface StandaloneOptions {
   onDiskPayload?: boolean;
   /** Local ONNX model for standalone execute() / executeStmt() */
   model?: string;
-  /** Offline sparse model (SPLADE or BGE-M3 SparseTextEmbedding), e.g. "splade". None → local wire-compatible BM25 (Qdrant qdrant/bm25-identical token IDs). */
+  /** Offline sparse model (SPLADE or BGE-M3 SparseTextEmbedding), e.g. "splade".
+   * None → Qdrant's native `qdrant/bm25` via `qdrant_edge::EdgeBm25` (default parameters). */
   sparseModel?: string;
   /** Offline multivector model (BGE-M3 ColBERT), e.g. "bge-m3". */
   multiModel?: string;
@@ -223,31 +230,6 @@ export interface StandaloneOptions {
   embedModel?: string;
   /** Override: output dimension for HTTP embedding */
   embedDim?: number;
-  /** Client-side BM25 `k1` for the local sparse document encoder (default 1.2;
-   * write-path only). Invalid values fail with `QQL-VALIDATION-CONFIG`. */
-  bm25K1?: number;
-  /** Client-side BM25 `b` length normalization in [0, 1] (default 0.75). */
-  bm25B?: number;
-  /** Client-side BM25 expected average document length in tokens (default 256). */
-  bm25AvgLen?: number;
-  /** BM25 text-processing language, e.g. "spanish" (default "english"). */
-  bm25Language?: string;
-  /** BM25 tokenizer: "word" | "whitespace" | "prefix" | "multilingual". */
-  bm25Tokenizer?: string;
-  /** Lowercase before matching (default true). */
-  bm25Lowercase?: boolean;
-  /** Lucene ASCII folding before lowercasing (default false). */
-  bm25AsciiFolding?: boolean;
-  /** Drop tokens shorter than this many chars. */
-  bm25MinTokenLen?: number;
-  /** Drop over-long tokens on the document path. */
-  bm25MaxTokenLen?: number;
-  /** Custom stopwords replacing the language default ([] disables). */
-  bm25Stopwords?: string[];
-  /** Stemmer override ("none" disables). */
-  bm25Stemmer?: string;
-  /** Additional language stopword lists merged with bm25Stopwords. */
-  bm25StopwordsLanguages?: string[];
   /** onError behaviour */
   onError?: "stop" | "continue";
   /** Parameter bindings */
@@ -343,6 +325,10 @@ export function tokenize(
 export function compile(query: string, params?: Record<string, unknown> | unknown[]): CompiledRoute;
 
 export function explain(query: string): string;
+/** Format a QQL string (one statement or a semicolon-delimited script) into
+ * canonical form — parity with `qql-wasm` `formatQuery` and `qql fmt`.
+ * Preserves comments and blank lines; throws on invalid source. */
+export function formatQuery(query: string): string;
 
 export function explainStmt(stmt: Stmt): string;
 
@@ -395,32 +381,6 @@ export function httpExecutor(
   embedModel: string,
   embedDim: number,
   onDiskPayload?: boolean,
-  bm25Options?: {
-    bm25K1?: number;
-    bm25_k1?: number;
-    bm25B?: number;
-    bm25_b?: number;
-    bm25AvgLen?: number;
-    bm25_avg_len?: number;
-    bm25Language?: string;
-    bm25_language?: string;
-    bm25Tokenizer?: string;
-    bm25_tokenizer?: string;
-    bm25Lowercase?: boolean;
-    bm25_lowercase?: boolean;
-    bm25AsciiFolding?: boolean;
-    bm25_ascii_folding?: boolean;
-    bm25Stopwords?: string[];
-    bm25_stopwords?: string[];
-    bm25Stemmer?: string;
-    bm25_stemmer?: string;
-    bm25StopwordsLanguages?: string[];
-    bm25_stopwords_languages?: string[];
-    bm25MinTokenLen?: number;
-    bm25_min_token_len?: number;
-    bm25MaxTokenLen?: number;
-    bm25_max_token_len?: number;
-  },
 ): Promise<Client>;
 
 /**

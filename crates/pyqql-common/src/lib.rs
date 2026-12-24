@@ -26,9 +26,7 @@ mod embedder;
 mod float_list;
 pub mod report;
 
-pub use embedder::{
-    ParsedEmbedderConfig, PyHttpEmbedder, extract_embedder_config, validate_bm25_text,
-};
+pub use embedder::{ParsedEmbedderConfig, PyHttpEmbedder, extract_embedder_config};
 
 pub use dispatch::{
     Input, OnError, parse_on_error, prepare_input, run_analyze_async, run_analyze_input, run_async,
@@ -729,6 +727,15 @@ pub fn parse(input: &str) -> PyResult<Vec<PyStmt>> {
 pub fn parse_json(input: &str) -> PyResult<String> {
     let statements = Parser::parse_all(input).map_err(qql_py_syntax_error)?;
     serde_json::to_string(&statements).map_err(serialize_error)
+}
+
+/// Format QQL source into canonical form (parity with `qql fmt` and WASM
+/// `formatQuery`): normalized clause order, keyword casing, and whitespace.
+/// Accepts one statement or a semicolon-delimited script and preserves
+/// comments and blank lines. Invalid source raises `QqlSyntaxError`.
+#[pyfunction]
+pub fn fmt(input: &str) -> PyResult<String> {
+    qql_core::fmt::format(input).map_err(qql_py_syntax_error)
 }
 
 /// Full frontend validity gate: parse + plan — the same contract as execution

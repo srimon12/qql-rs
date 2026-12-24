@@ -5,6 +5,8 @@
 //! drift; this crate keeps the REST/gRPC client and the module-level one-shot
 //! helpers.
 
+#![allow(missing_docs)]
+
 use pyo3::prelude::*;
 use pyo3::types::PyAny;
 
@@ -178,6 +180,7 @@ fn pyqql(_py: Python<'_>, m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(common::parse, m)?)?;
     m.add_function(wrap_pyfunction!(common::parse_json, m)?)?;
     m.add_function(wrap_pyfunction!(common::is_valid, m)?)?;
+    m.add_function(wrap_pyfunction!(common::fmt, m)?)?;
     m.add_function(wrap_pyfunction!(common::inject_filter, m)?)?;
     m.add_function(wrap_pyfunction!(common::tokenize, m)?)?;
     m.add_function(wrap_pyfunction!(common::compile, m)?)?;

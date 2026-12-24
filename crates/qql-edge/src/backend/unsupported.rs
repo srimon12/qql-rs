@@ -55,6 +55,12 @@ pub enum EdgeUnsupported {
     StrictMode,
     /// `WITH METADATA` (no collection metadata in qdrant-edge).
     Metadata,
+    /// `HNSW (indexing_algorithm / indexing_effort)` (not mapped to qdrant-edge yet).
+    IndexingAlgorithm,
+    /// `FUSION DBSF` with `PARAMS (weights = […])` (not mapped to qdrant-edge yet).
+    WeightedDbsf,
+    /// `BATCH { … } PARAMS (on_error = 'fail_query')` (no per-query isolation in qdrant-edge).
+    BatchOnError,
 }
 
 impl EdgeUnsupported {
@@ -80,6 +86,9 @@ impl EdgeUnsupported {
             Self::Wal => "QQL-EDGE-UNSUPPORTED-WAL",
             Self::StrictMode => "QQL-EDGE-UNSUPPORTED-STRICT-MODE",
             Self::Metadata => "QQL-EDGE-UNSUPPORTED-METADATA",
+            Self::IndexingAlgorithm => "QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM",
+            Self::WeightedDbsf => "QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS",
+            Self::BatchOnError => "QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR",
         }
     }
 
@@ -114,6 +123,9 @@ impl EdgeUnsupported {
             Self::Wal => "collection WITH WAL",
             Self::StrictMode => "collection WITH STRICT_MODE",
             Self::Metadata => "collection WITH METADATA",
+            Self::IndexingAlgorithm => "HNSW (indexing_algorithm / indexing_effort)",
+            Self::WeightedDbsf => "FUSION DBSF PARAMS (weights = […])",
+            Self::BatchOnError => "BATCH PARAMS (on_error = 'fail_query')",
         }
     }
 
@@ -144,7 +156,7 @@ impl EdgeUnsupported {
                 "qdrant-edge has no sparse vector config setter after create"
             }
             Self::CollectionParams => {
-                "qdrant-edge persists only on_disk_payload; replication, write-consistency, fan-out, and payload-memory params have no offline equivalent"
+                "qdrant-edge persists only on_disk_payload; replication, write-consistency, fan-out, payload-memory, and rescoring-strategy params have no offline equivalent"
             }
             Self::OptimizerKey => {
                 "qdrant-edge has no memmap threshold, no timer flush, and runs optimizations manually"
@@ -177,6 +189,15 @@ impl EdgeUnsupported {
             }
             Self::Metadata => {
                 "qdrant-edge collection configs do not store arbitrary collection metadata"
+            }
+            Self::IndexingAlgorithm => {
+                "qql-edge does not map HNSW indexing_algorithm / indexing_effort to qdrant-edge yet"
+            }
+            Self::WeightedDbsf => {
+                "qql-edge does not map per-prefetch DBSF weights to qdrant-edge yet"
+            }
+            Self::BatchOnError => {
+                "qdrant-edge 0.9.0 has no typed per-query batch errors (QueryBatchError); a failing member aborts the local batch"
             }
         }
     }
@@ -419,6 +440,8 @@ mod tests {
             payload_m: None,
             inline_storage: None,
             memory: None,
+            indexing_algorithm: None,
+            indexing_effort: None,
         };
         let mut request = qql_plan::UpdateCollectionRequest {
             vectors: Some(std::collections::BTreeMap::from([(

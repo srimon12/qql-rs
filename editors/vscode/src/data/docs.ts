@@ -61,8 +61,9 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     title: "TEXT",
     category: "Query input",
     summary:
-      "Embed this string at execute time (dense / sparse / multi depending on schema + `USING`).",
-    example: "QUERY TEXT 'semantic search' FROM docs USING dense LIMIT 10;",
+      "Embed this string at execute time (dense / sparse / multi depending on schema + `USING`). With `USING <field> AS TEXT` nothing is embedded: the string runs as a native Qdrant text query (BM25 when the index has `scoring = 'bm25'`; Qdrant 1.20+ / Edge 0.9+).",
+    example:
+      "QUERY TEXT 'semantic search' FROM docs USING dense LIMIT 10;\nQUERY TEXT 'semantic search' FROM docs USING body AS TEXT LIMIT 10;",
   },
   IMAGE: {
     title: "IMAGE",
@@ -87,12 +88,18 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
   RRF: {
     title: "RRF",
     category: "Fusion",
-    summary: "Reciprocal Rank Fusion. Optional `RRF_K` and `RRF_WEIGHTS` tune the merge.",
+    summary:
+      "Reciprocal Rank Fusion. `PARAMS (rrf_k = N, weights = [..])` tune the merge; `weights` has one non-negative entry per prefetch (`rrf_weights` is a backward-compatible alias).",
+    example:
+      "QUERY FUSION RRF FROM docs PREFETCH (a, b) PARAMS (rrf_k = 60, weights = [2, 1]) LIMIT 10;",
   },
   DBSF: {
     title: "DBSF",
     category: "Fusion",
-    summary: "Distribution-Based Score Fusion — normalizes score distributions before merging.",
+    summary:
+      "Distribution-Based Score Fusion — normalizes score distributions before merging. `PARAMS (weights = [..])` weights each prefetch (Qdrant 1.20.3; not on Edge, `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS`).",
+    example:
+      "QUERY FUSION DBSF FROM docs PREFETCH (a, b) PARAMS (weights = [0.75, 0.25]) LIMIT 10;",
   },
   PREFETCH: {
     title: "PREFETCH",
@@ -220,7 +227,7 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     title: "ALTER COLLECTION",
     category: "DDL",
     summary:
-      "Patch collection params. Whole-collection: `WITH HNSW (…)`, `WITH OPTIMIZERS (…)`, `WITH QUANTIZATION (…)`, `WITH PARAMS (…)`. Per-vector diffs: `WITH VECTOR [name] (HNSW (…) | QUANTIZATION (…) | VECTOR (…))` and `WITH SPARSE name (SPARSE (…) | INDEX (…))`.",
+      "Patch collection params. Whole-collection: `WITH HNSW (…)`, `WITH OPTIMIZERS (…)`, `WITH QUANTIZATION (…)`, `WITH PARAMS (…)`, `WITH STRICT_MODE (…)`. Per-vector diffs: `WITH VECTOR [name] (HNSW (…) | QUANTIZATION (…) | VECTOR (…))` and `WITH SPARSE name (SPARSE (…) | INDEX (…))`.",
     example:
       "ALTER COLLECTION docs WITH VECTOR dense (HNSW (m = 32), QUANTIZATION (type = 'scalar'));",
   },
@@ -233,13 +240,15 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     title: "VECTOR",
     category: "DDL / input",
     summary:
-      "In DDL: declare a dense vector column `VECTOR(dim, DISTANCE)`. In queries: pass a precomputed vector `VECTOR [0.1, 0.2, …]`.",
+      "In DDL: declare a dense vector column `VECTOR(dim, DISTANCE)`. In queries: pass a precomputed vector `VECTOR [0.1, 0.2, …]`. Per-vector `WITH VECTOR (…)`: `datatype` = float32 | float16 | uint8 | turbo4 | turbo8 | turbo16 (Turbo datatypes are dense-only); `memory` = cold | cached — dense `memory = 'pinned'` is rejected (Qdrant 1.20.3).",
+    example:
+      "CREATE COLLECTION docs (dense VECTOR(64, DOT) WITH VECTOR (datatype = 'turbo8', memory = 'cached'));",
   },
   SPARSE: {
     title: "SPARSE",
     category: "DDL / mode",
     summary:
-      "Sparse (BM25-style) vector column or retrieval leg. Per-vector alter: `WITH SPARSE name (SPARSE (…) | INDEX (…))`. Local BM25 document tuning (`k1`, `b`, `avg_len`) lives in the SDKs (`setBm25Params`, write-path only) — not in QQL.",
+      "Sparse vector column or retrieval leg. Per-vector alter: `WITH SPARSE name (SPARSE (…) | INDEX (…))`. BM25 sparse vectors (`MODEL 'qdrant/bm25'`) are produced by Qdrant (server inference or qdrant-edge), not by QQL. For keyword BM25 over a payload field use a text index with `scoring = 'bm25'` and `USING <field> AS TEXT` instead.",
     example: "ALTER COLLECTION docs WITH SPARSE bm25 (SPARSE (modifier = 'idf'));",
   },
   MULTIVECTOR: {
@@ -279,8 +288,9 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     title: "PARAMS",
     category: "Clause",
     summary:
-      "Search/request params: `hnsw_ef`, `exact`, `quantization`, `acorn`, `max_selectivity`, `timeout`, `consistency`, …",
-    example: "PARAMS (hnsw_ef = 128, acorn = true, max_selectivity = 0.4)",
+      "Generic `key = value` bag. Search/request params: `hnsw_ef`, `exact`, `quantization`, `acorn`, `max_selectivity`, `max_sparse_dims` (positive integer, not with `exact = true`, Qdrant 1.21), `timeout`, `consistency`, `rrf_k`, `weights` (RRF + DBSF fusion weights, one per prefetch; `rrf_weights` is an RRF alias), `bm25_k` (>= 0) / `bm25_b` (0..1) for a native `USING <field> AS TEXT` query, `with_prefetch_scores = true | false` (request-level, Qdrant 1.21, `/points/query` / query batch members, not groups), and `on_error` = 'fail_batch' | 'fail_query' on a query `BATCH` header only. In DDL `WITH PARAMS (…)`: `id_tracker_memory` = cold | cached | pinned, `payload_memory`, `replication_factor`, `rescoring_strategy` = 'auto' | 'by_segment' | 'by_shard' (Qdrant 1.21), ….",
+    example:
+      "PARAMS (hnsw_ef = 128, acorn = true, max_selectivity = 0.4)\nPARAMS (rrf_k = 60, weights = [2, 1])\nPARAMS (with_prefetch_scores = true)\nPARAMS (bm25_k = 1.2, bm25_b = 0.75)\nPARAMS (max_sparse_dims = 64)\nWITH PARAMS (id_tracker_memory = 'cached', rescoring_strategy = 'by_shard')",
   },
   ACORN: {
     title: "ACORN",
@@ -291,7 +301,10 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
   HNSW: {
     title: "HNSW",
     category: "DDL",
-    summary: "HNSW index config on create/alter: `m`, `ef_construct`, …",
+    summary:
+      "HNSW index config on create/alter (global or per-vector): `m`, `ef_construct`, `memory`, …, and PiPNN build controls (Qdrant 1.20, not on Edge): `indexing_algorithm` = 'auto' | 'hnsw', `indexing_effort` = 'low' | 'medium' | 'high' | 'xhigh'.",
+    example:
+      "ALTER COLLECTION docs WITH HNSW (indexing_algorithm = 'auto', indexing_effort = 'high');",
   },
   SHARD: {
     title: "SHARD",
@@ -329,7 +342,7 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     title: "QUANTIZATION",
     category: "DDL",
     summary:
-      "Quantization config on create/alter: `WITH QUANTIZATION (type = 'scalar', …)` or per-vector inside `WITH VECTOR name (…)`.",
+      "Quantization config on create/alter: `WITH QUANTIZATION (type = 'scalar' | 'binary' | 'product' | 'turbo', …)` or per-vector inside `WITH VECTOR name (…)`. TurboQuant `bits` = 1 | 1.5 | 2 | 4 | 8.",
     example: "ALTER COLLECTION docs WITH QUANTIZATION (disabled = true);",
   },
   OPTIMIZERS: {
@@ -344,6 +357,36 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     summary:
       "Full-text / keyword match on a payload field. Prefer `MATCH ANY` for multi-value sets.",
   },
+  SUBSTRING: {
+    title: "MATCH SUBSTRING",
+    category: "Filter",
+    summary:
+      "Keyword contains-match (Qdrant 1.20): `field MATCH SUBSTRING 'text'`. Byte-wise, case-sensitive. Served by a keyword index with `prefix = true`, else a payload scan. Works on Edge.",
+    example: "SCROLL FROM products WHERE sku MATCH SUBSTRING 'XL-' LIMIT 10;",
+  },
+  PREFIX: {
+    title: "MATCH PREFIX",
+    category: "Filter",
+    summary:
+      "Keyword prefix match (Qdrant 1.19+): `field MATCH PREFIX 'text'`. Best with a keyword index created `WITH (prefix = true)`.",
+    example: "QUERY TEXT 'q' FROM docs WHERE title MATCH PREFIX 'Comp' LIMIT 10;",
+  },
+  STRICT_MODE: {
+    title: "STRICT_MODE",
+    category: "DDL",
+    summary:
+      "Server-enforced limits on create/alter: `enabled`, `max_query_limit`, `max_timeout`, …, and `require_tenant_filter = true | false` (Qdrant 1.20). Not available on Edge.",
+    example:
+      "CREATE COLLECTION t (v VECTOR(8, COSINE)) WITH STRICT_MODE (enabled = true, require_tenant_filter = true);",
+  },
+  BATCH: {
+    title: "BATCH",
+    category: "Statement",
+    summary:
+      "Run same-collection members as one native batch RPC (all queries or all mutations). Query batches take `PARAMS (timeout, consistency, on_error = 'fail_batch' | 'fail_query')`; `fail_query` isolates a failing member as an `ok = false` result with a typed `QueryBatchError` (Qdrant 1.20.3; not on Edge). Mutation batches take `WAIT`.",
+    example:
+      "BATCH {\n  QUERY [0.1, 0.2] FROM docs USING dense LIMIT 5;\n  QUERY [0.3, 0.4] FROM docs USING dense LIMIT 5;\n} PARAMS (on_error = 'fail_query');",
+  },
   MATCH_ANY: {
     title: "MATCH ANY",
     category: "Filter",
@@ -352,7 +395,9 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
   NESTED: {
     title: "NESTED",
     category: "Filter",
-    summary: "Filter inside nested payload objects/arrays.",
+    summary:
+      "Filter inside nested payload objects/arrays: `NESTED('path', condition)`. Index the array with `CREATE INDEX … WITH (nested = '<array_path>')` (Qdrant 1.20).",
+    example: "WHERE NESTED('offers', price < 100 AND seller = 'acme')",
   },
   GEO_RADIUS: {
     title: "GEO_RADIUS",
@@ -514,7 +559,9 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     title: "INDEX",
     category: "DDL",
     summary:
-      "Payload index. Types: keyword, integer, float, geo, text, bool, datetime, uuid. Supports `is_tenant = true`.",
+      "Payload index. Types: keyword, integer, float, geo, text, bool, datetime, uuid. Supports `is_tenant = true`, `prefix = true` (keyword prefix/substring), and `nested = '<array_path>'` (Qdrant 1.20 nested array-element index). On `TYPE text`: `tokenizer = 'code'` (or word, whitespace, prefix, multilingual) and `scoring = 'bm25'` enable native BM25 for `USING <field> AS TEXT` queries (Qdrant 1.20+ / Edge 0.9+).",
+    example:
+      "CREATE INDEX ON COLLECTION docs FOR body TYPE text WITH (tokenizer = 'code', scoring = 'bm25');",
   },
   COLLECTION: {
     title: "COLLECTION",
@@ -526,6 +573,13 @@ export const KEYWORD_DOCS: Record<string, KeywordDoc> = {
     category: "Clause",
     summary:
       "Treat the named vector as multivector (MultiDense) when schema is unavailable offline.",
+  },
+  AS: {
+    title: "AS",
+    category: "Clause",
+    summary:
+      "Role of a `USING` target: `AS DENSE`, `AS SPARSE`, `AS MULTI` / `AS MULTIVECTOR`, or `AS TEXT` — a payload field with a full-text index, run as a native Qdrant text query (BM25 with `scoring = 'bm25'`); only valid on `QUERY TEXT '…'`. Also introduces CTEs: `name AS (QUERY …)`.",
+    example: "QUERY TEXT 'q' FROM docs USING body AS TEXT PARAMS (bm25_k = 1.2) LIMIT 10;",
   },
   TIMEOUT: {
     title: "TIMEOUT",

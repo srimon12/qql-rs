@@ -46,60 +46,6 @@ fn standalone_local_opts_no_sparse_model_is_none() {
 }
 
 #[test]
-fn standalone_local_opts_forwards_bm25_params() {
-    let camel = serde_json::json!({ "bm25K1": 2.0, "bm25B": 0.5, "bm25AvgLen": 8 });
-    let lo = standalone_local_opts(Some(&camel)).expect("valid standalone opts");
-    assert_eq!(lo.bm25_k1, Some(2.0));
-    assert_eq!(lo.bm25_b, Some(0.5));
-    assert_eq!(lo.bm25_avg_len, Some(8.0));
-
-    let snake = serde_json::json!({ "bm25_k1": 1.5, "bm25_b": 0.25, "bm25_avg_len": 16 });
-    let lo = standalone_local_opts(Some(&snake)).expect("valid standalone opts");
-    assert_eq!(lo.bm25_k1, Some(1.5));
-    assert_eq!(lo.bm25_b, Some(0.25));
-    assert_eq!(lo.bm25_avg_len, Some(16.0));
-
-    let text = serde_json::json!({
-        "bm25Language": "es",
-        "bm25Tokenizer": "whitespace",
-        "bm25Lowercase": false,
-        "bm25AsciiFolding": true,
-        "bm25MinTokenLen": 2,
-        "bm25MaxTokenLen": 9,
-    });
-    let lo = standalone_local_opts(Some(&text)).expect("valid standalone opts");
-    assert_eq!(lo.bm25_language.as_deref(), Some("es"));
-    assert_eq!(lo.bm25_tokenizer.as_deref(), Some("whitespace"));
-    assert_eq!(lo.bm25_lowercase, Some(false));
-    assert_eq!(lo.bm25_ascii_folding, Some(true));
-    assert_eq!(lo.bm25_min_token_len, Some(2.0));
-    assert_eq!(lo.bm25_max_token_len, Some(9.0));
-
-    // Malformed values must not silently fall back to defaults.
-    let bad = serde_json::json!({ "bm25K1": "nope" });
-    let lo = standalone_local_opts(Some(&bad)).expect("valid standalone opts");
-    assert!(lo.bm25_k1.expect("Some(NaN)").is_nan());
-}
-
-#[test]
-fn standalone_local_opts_rejects_wrong_typed_text_knobs() {
-    for bad in [
-        serde_json::json!({ "bm25Language": 42 }),
-        serde_json::json!({ "bm25_language": ["es"] }),
-        serde_json::json!({ "bm25Lowercase": "yes" }),
-        serde_json::json!({ "bm25AsciiFolding": 1 }),
-    ] {
-        let err = standalone_local_opts(Some(&bad))
-            .err()
-            .expect("wrong type must fail closed");
-        assert!(
-            err.reason.contains("QQL-VALIDATION-CONFIG"),
-            "wrong type must fail closed: {err:?}"
-        );
-    }
-}
-
-#[test]
 fn wal_segment_mb_converts_to_bytes() {
     assert_eq!(wal_segment_capacity(None).unwrap(), None);
     assert_eq!(wal_segment_capacity(Some(1.0)).unwrap(), Some(1 << 20));
@@ -263,7 +209,6 @@ fn http_executor_native_symbol_constructs_client() {
         "mock".to_string(),
         4,
         Some(false),
-        Some(serde_json::json!({ "bm25Language": "es", "bm25AvgLen": 8 })),
     )
     .expect("http_executor must construct a client");
 

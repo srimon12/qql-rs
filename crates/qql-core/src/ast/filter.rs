@@ -137,6 +137,14 @@ pub enum FilterExpr {
         /// Required value prefix.
         prefix: String,
     },
+    /// `field MATCH SUBSTRING 'text'` — keyword values containing the string
+    /// (Qdrant 1.20 `MatchSubstring`; case-sensitive, byte-wise).
+    MatchSubstring {
+        /// Payload field path.
+        field: String,
+        /// Required substring.
+        substring: String,
+    },
     /// `field MATCH TOKENS 'text'` — full-text match of at least one token
     /// (Qdrant `MatchTextAny { text_any }`).
     MatchTokens {

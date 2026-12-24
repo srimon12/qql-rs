@@ -6,9 +6,10 @@ WebAssembly bindings for QQL: parse, plan, optional browser execute (`fetch`).
 
 Run the same QQL frontend offline in the browser (or Workers/Deno/Bun with the
 right wasm-bindgen target). Optional `Client` posts **REST** to Qdrant and can
-attach HTTP/JS embedders. Plan IR is shared with native crates. Language
-surface tracks **Qdrant ≥ 1.19** (parse/plan/compile always; live quotas and
-1.19 body fields need a ≥ 1.19 server when executing).
+attach HTTP/JS embedders. Plan IR is shared with native crates. API surface
+tracks **Qdrant 1.21** (pinned `v1.21.0`; servers ≥ 1.19 support the older
+surface). The DX layer's `ScoredPoint.prefetch` carries `with_prefetch_scores`
+result trees.
 
 ## Install
 
@@ -79,7 +80,6 @@ client.free();
 | Method | Role |
 |--------|------|
 | `setHttpEmbedder` / `setEmbedder` | Dense embed hosts |
-| `setBm25Params(k1, b, avgLen)` | Local BM25 **document** encoder tuning (write-path only; defaults `1.2 / 0.75 / 256`; invalid → `QQL-VALIDATION-CONFIG`) |
 | `setRouteAffinity(key)` / `routeAffinity` | Qdrant 1.19 read affinity (get/set) |
 | `execute` / `executeStmt` | REST execute → `ExecutionReport` (`options.params` same as `bind`) |
 | `compile` / `explain` | Offline helpers |
@@ -120,21 +120,19 @@ cargo build -p qql-wasm --target wasm32-unknown-unknown --no-default-features
   them to `GET|PUT /quotas`
 
 ```javascript
-// Qdrant 1.19 read affinity (REST header `X-Qdrant-Route-Affinity`)
+// Qdrant 1.19+ read affinity (REST header `X-Qdrant-Route-Affinity`)
 client.setRouteAffinity("session-acme-42");
 console.log(client.routeAffinity); // "session-acme-42"
 client.setRouteAffinity(null); // clear
 ```
 
 ```javascript
-// Offline plan of 1.19 surfaces
+// Offline plan of 1.19–1.21 surfaces
 const info = analyze("SHOW QUOTAS");
-// Live REST (server ≥ 1.19)
+// Qdrant 1.21 prefetch scores (REST returns recursive hit.prefetch)
 await client.execute(
-  "SET QUOTA (enabled = true, max_resident_memory_percent = 80) WAIT true"
-);
-await client.execute(
-  "QUERY TEXT 'q' FROM docs USING dense WHERE title MATCH PREFIX 'Comp' LIMIT 5"
+  "QUERY FUSION RRF FROM docs PREFETCH (QUERY [0.1] FROM docs LIMIT 20) " +
+    "PARAMS (with_prefetch_scores = true) LIMIT 5"
 );
 ```
 

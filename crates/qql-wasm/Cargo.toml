@@ -6,7 +6,6 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "WebAssembly bindings for QQL parsing, planning, and Qdrant execution"
 readme = "README.md"
 keywords = ["qql", "qdrant", "wasm", "vector-search", "query-language"]
@@ -43,4 +42,7 @@ async-trait = { version = "0.1", optional = true }
 js-sys = "0.3"
 serde_json = "1"
 serde-wasm-bindgen = "0.6"
-gloo-net = { version = "0.7", optional = true }
+gloo-net = { version = "0.8", optional = true }
+
+[lints]
+workspace = true

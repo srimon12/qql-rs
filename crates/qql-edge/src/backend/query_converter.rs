@@ -10,7 +10,7 @@ use qdrant_edge::external::ordered_float::OrderedFloat;
 use qdrant_edge::{
     ContextPair as EdgeContextPair, ContextQuery, DiscoverQuery, Fusion, Mmr, NamedQuery, Prefetch,
     QueryEnum, QueryRequest, RecommendQuery, Sample, ScoringQuery, VectorInternal,
-    WithPayloadInterface, WithVector,
+    WithPayloadInterface, WithPrefetchScores, WithVector,
 };
 
 use qql_core::error::QqlError;
@@ -44,6 +44,7 @@ struct SharedQueryFields<'a> {
     with_vector: Option<&'a VectorSelectorReq>,
     limit: u64,
     offset: u64,
+    with_prefetch_scores: Option<bool>,
 }
 
 /// Reject the request-level fields qdrant-edge has no slot for.
@@ -93,6 +94,9 @@ fn convert_shared_query(fields: SharedQueryFields<'_>) -> Result<QueryRequest, Q
             .map(convert_with_payload)
             .transpose()?
             .unwrap_or(WithPayloadInterface::Bool(true)),
+        with_prefetch_scores: WithPrefetchScores::from(
+            fields.with_prefetch_scores.unwrap_or(false),
+        ),
     })
 }
 
@@ -114,6 +118,7 @@ pub(crate) fn convert_query_request(request: &PlanQueryRequest) -> Result<QueryR
         with_vector: request.with_vector.as_ref(),
         limit: request.limit.unwrap_or(10),
         offset: request.offset.unwrap_or(0),
+        with_prefetch_scores: request.with_prefetch_scores,
     })
 }
 
@@ -152,6 +157,8 @@ pub(crate) fn convert_query_groups_request(
         // (`shape_candidates_query` overwrites both on every request).
         limit: request.limit,
         offset: 0,
+        // Grouped requests have no `with_prefetch_scores` wire field.
+        with_prefetch_scores: None,
     })?;
     Ok(qdrant_edge::GroupRequest::new(
         query,
@@ -212,6 +219,25 @@ fn convert_prefetch(request: &PrefetchRequest) -> Result<Prefetch, QqlError> {
 
 fn convert_query(query: &QueryVariant, using: Option<&str>) -> Result<ScoringQuery, QqlError> {
     match query {
+        // Native BM25 over a payload text index (`USING <field> AS TEXT`).
+        QueryVariant::Text(text) => {
+            let field_name = using
+                .filter(|name| !name.is_empty())
+                .ok_or_else(|| edge_error("text query requires USING <field> AS TEXT"))?;
+            let field: qdrant_edge::JsonPath = field_name
+                .parse()
+                .map_err(|_| edge_error(format!("invalid text field '{field_name}'")))?;
+            let mut builder = qdrant_edge::TextQueryBuilder::new(field, text.query.clone());
+            if let Some(bm25) = text.bm25 {
+                builder = builder.scoring(qdrant_edge::TextQueryScoring::Bm25(
+                    qdrant_edge::Bm25Params {
+                        k: bm25.k.map(|k| k as f32),
+                        b: bm25.b.map(|b| b as f32),
+                    },
+                ));
+            }
+            Ok(builder.build())
+        }
         QueryVariant::Nearest(nearest) => {
             let vector = plan_input_to_vector_internal(&nearest.nearest)?;
             if let Some(mmr) = &nearest.mmr {
@@ -307,8 +333,14 @@ fn convert_query(query: &QueryVariant, using: Option<&str>) -> Result<ScoringQue
                 k: 2,
                 weights: None,
             })),
-            "dbsf" => Ok(ScoringQuery::Fusion(Fusion::Dbsf)),
+            "dbsf" => Ok(ScoringQuery::Fusion(Fusion::Dbsf { weights: None })),
             other => Err(edge_error(format!("unsupported fusion method '{other}'"))),
+        },
+        // qql-edge does not map per-prefetch DBSF weights yet: fail closed
+        // rather than silently dropping the requested weights.
+        QueryVariant::Dbsf(dbsf) => match dbsf.dbsf.weights {
+            None => Ok(ScoringQuery::Fusion(Fusion::Dbsf { weights: None })),
+            Some(_) => Err(crate::backend::unsupported::EdgeUnsupported::WeightedDbsf.error()),
         },
         QueryVariant::Rrf(rrf) => Ok(ScoringQuery::Fusion(Fusion::Rrf {
             k: usize::try_from(rrf.rrf.k.unwrap_or(2)).map_err(limit_error)?,
@@ -402,6 +434,16 @@ fn plan_input_to_vector_internal(input: &PlanQueryInput) -> Result<VectorInterna
         PlanQueryInput::Point(_) => {
             Err(crate::backend::unsupported::EdgeUnsupported::PointReferenceQuery.error())
         }
+        // Sparse `qdrant/bm25` query legs delegated by hosts whose embedder
+        // leaves them as server-side Documents: evaluate with EdgeBm25 (query role).
+        PlanQueryInput::Document {
+            text,
+            model,
+            options,
+        } if super::bm25_document::is_edge_bm25_document(model.as_deref()) => {
+            let sparse = super::bm25_document::bm25_query_vector(text, options.as_ref())?;
+            plan_input_to_vector_internal(&PlanQueryInput::Vector(sparse))
+        }
         PlanQueryInput::Document { .. } => Err(edge_error(
             "text input reached edge execution without client-side embedding",
         )),
@@ -413,6 +455,14 @@ fn plan_input_to_vector_internal(input: &PlanQueryInput) -> Result<VectorInterna
         PlanQueryInput::Object { .. } => Err(edge_error(
             "object input reached edge execution without client-side embedding",
         )),
+        PlanQueryInput::Vector(PlanVectorValue::Document {
+            text,
+            model,
+            options,
+        }) if super::bm25_document::is_edge_bm25_document(model.as_deref()) => {
+            let sparse = super::bm25_document::bm25_query_vector(text, options.as_ref())?;
+            plan_input_to_vector_internal(&PlanQueryInput::Vector(sparse))
+        }
         PlanQueryInput::Vector(
             PlanVectorValue::Document { .. }
             | PlanVectorValue::Image { .. }

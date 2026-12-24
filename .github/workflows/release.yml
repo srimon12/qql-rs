@@ -29,6 +29,39 @@ jobs:
           toolchain: "1.100.1"
           components: rustfmt
 
+      - name: Refuse duplicate or force-pushed release tags
+        if: github.event_name == 'push'
+        shell: bash
+        run: |
+          set -euo pipefail
+          created="$(jq -r '.created // empty' "$GITHUB_EVENT_PATH")"
+          forced="$(jq -r '.forced // false' "$GITHUB_EVENT_PATH")"
+          if [[ "$created" != "true" || "$forced" == "true" ]]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} already existed or was force-pushed; refusing to release it again."
+            exit 1
+          fi
+
+      - name: Reject already-published GitHub release
+        if: github.event_name == 'push'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          status="$(curl -sS -o /dev/null -w '%{http_code}' \
+            -H "Authorization: Bearer ${GH_TOKEN}" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${GITHUB_REPOSITORY}/releases/tags/${GITHUB_REF_NAME}")"
+          if [[ "$status" == "200" ]]; then
+            echo "::error::GitHub release ${GITHUB_REF_NAME} already exists; refusing to publish it again. Cut a new version tag instead."
+            exit 1
+          fi
+          if [[ "$status" != "404" ]]; then
+            echo "::error::Could not verify whether ${GITHUB_REF_NAME} was already released (HTTP ${status})."
+            exit 1
+          fi
+          echo "No existing GitHub release for ${GITHUB_REF_NAME}."
+
       - name: Resolve and validate release version
         id: version
         shell: bash
@@ -468,6 +501,39 @@ jobs:
           path: dist/*.tgz
           if-no-files-found: error
 
+  package-vscode:
+    name: Package VS Code extension
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Package VSIX
+        working-directory: editors/vscode
+        env:
+          EXPECTED_VERSION: ${{ needs.gate.outputs.version }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          npm ci
+          version="$(node -p "require('./package.json').version")"
+          if [[ "$version" != "$EXPECTED_VERSION" ]]; then
+            echo "::error::Extension version ${version} does not match release ${EXPECTED_VERSION}"
+            exit 1
+          fi
+          # vscode:prepublish runs the extension tests, lint, typecheck, compile.
+          ./node_modules/.bin/vsce package -o qql-lang.vsix
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vscode-extension-${{ needs.gate.outputs.version }}
+          path: editors/vscode/qql-lang.vsix
+          if-no-files-found: error
+
   artifacts-ready:
     name: All release artifacts ready
     needs:
@@ -479,6 +545,7 @@ jobs:
         build-python-edge,
         package-node,
         build-wasm,
+        package-vscode,
       ]
     runs-on: ubuntu-latest
     steps:
@@ -843,3 +910,48 @@ jobs:
           body_path: release-notes.md
           files: release-artifacts/*
           prerelease: ${{ contains(github.ref_name, '-alpha') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-rc') }}
+
+  publish-vscode:
+    name: Publish VS Code extension
+    needs:
+      [
+        gate,
+        publish-crates,
+        publish-pyqql,
+        publish-pyqql-edge,
+        publish-node,
+        publish-wasm,
+        github-release,
+      ]
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: vscode-extension-${{ needs.gate.outputs.version }}
+          path: dist
+
+      - name: Install vsce
+        working-directory: editors/vscode
+        run: npm ci --ignore-scripts
+
+      - name: Publish VSIX with Marketplace Trusted Publishing
+        working-directory: editors/vscode
+        shell: bash
+        run: |
+          set -euo pipefail
+          # Trusted Publishing exchanges the GitHub OIDC id-token for a
+          # short-lived Marketplace credential; no PAT is stored or used.
+          ./node_modules/.bin/vsce publish \
+            --oidc \
+            --packagePath ../../dist/qql-lang.vsix

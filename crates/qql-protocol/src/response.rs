@@ -32,6 +32,60 @@ pub struct ExecResponse {
     /// when no telemetry was reported.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub telemetry: Option<ServerTelemetry>,
+    /// Per-query failure of a `BATCH { … } PARAMS (on_error = 'fail_query')`
+    /// member (Qdrant 1.20.3 `QueryResponse.error` / `BatchResult.error`).
+    /// When set, `ok` is `false` and `data` is `None`: a failed member is
+    /// never reported as empty hits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch_error: Option<QueryBatchError>,
+}
+
+/// Category of a single failed query in a batch (OpenAPI `QueryBatchErrorCode`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum QueryBatchErrorCode {
+    /// A point referenced by the query (e.g. a recommend example) does not exist.
+    PointNotFound,
+    /// Some other object referenced by the query does not exist.
+    NotFound,
+    /// The query is invalid.
+    BadRequest,
+    /// Any other error.
+    Other,
+}
+
+impl QueryBatchErrorCode {
+    /// Canonical snake_case wire name.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::PointNotFound => "point_not_found",
+            Self::NotFound => "not_found",
+            Self::BadRequest => "bad_request",
+            Self::Other => "other",
+        }
+    }
+
+    /// Parse the OpenAPI wire name; unknown codes map to `Other`.
+    pub fn parse(s: &str) -> Self {
+        match s {
+            "point_not_found" => Self::PointNotFound,
+            "not_found" => Self::NotFound,
+            "bad_request" => Self::BadRequest,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// Error of a single query in a batch (OpenAPI / proto `QueryBatchError`).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct QueryBatchError {
+    /// Error category.
+    pub code: QueryBatchErrorCode,
+    /// Human-readable description.
+    pub message: String,
+    /// Missing point, when `code` is `point_not_found`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub point_id: Option<PlanPointId>,
 }
 
 /// Canonical cross-SDK execution result. Every `client.execute(…)` call
@@ -248,6 +302,22 @@ pub fn score_from_wire(v: f64) -> f64 {
     score_f64(v as f32)
 }
 
+/// Score of one point inside a single prefetch stage (`with_prefetch_scores`).
+///
+/// Mirrors the request's prefetch tree: a `None` element in the enclosing
+/// `Vec` means the point did not come out of that prefetch, while `score = None`
+/// means it did come out of a prefetch that produces no score (order by,
+/// sample, no query).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PrefetchResult {
+    /// Score the point had in this prefetch; `None` for a scoreless prefetch.
+    /// Serializes as `null` (never omitted).
+    pub score: Option<f64>,
+    /// Inner prefetch results in request order; `None` when there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub prefetch: Option<Vec<Option<PrefetchResult>>>,
+}
+
 /// Normalized search hit returned inside `ExecResponse` data.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SearchHit {
@@ -275,6 +345,10 @@ pub struct SearchHit {
     /// Vector(s) returned when requested via `WITH VECTOR`.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub vector: Option<PlanVectorStruct>,
+    /// Per-prefetch scores when requested via `with_prefetch_scores = true`.
+    /// Absent from serialized hits when the feature was not requested.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prefetch: Option<Vec<Option<PrefetchResult>>>,
 }
 
 /// Grouped query result: one group key with its ordered hits.
@@ -487,6 +561,9 @@ pub struct BackendResponse {
     /// Server telemetry extracted from the transport envelope, when present.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub telemetry: Option<ServerTelemetry>,
+    /// Per-query batch failure (`on_error = 'fail_query'`); `data` is empty hits.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub batch_error: Option<QueryBatchError>,
 }
 
 impl ExecResponse {
@@ -548,6 +625,7 @@ mod tests {
             payload: None,
             collection: None,
             vector: None,
+            prefetch: None,
         };
         let value = serde_json::to_value(&hit).expect("hit serializes");
         assert_eq!(value["score"], serde_json::json!(0.95));

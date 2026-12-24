@@ -1,4 +1,15 @@
-from typing import Any, AsyncIterator, Dict, Iterator, List, Optional, Tuple, Union
+from typing import (
+    Any,
+    AsyncIterator,
+    Dict,
+    Iterator,
+    List,
+    Literal,
+    Optional,
+    Tuple,
+    TypedDict,
+    Union,
+)
 
 __version__: str
 
@@ -74,6 +85,16 @@ class Cursor:
 
 def connect(*args: Any, **kwargs: Any) -> Connection: ...
 
+class _PrefetchResultRequired(TypedDict):
+    score: Optional[float]
+
+
+class PrefetchResult(_PrefetchResultRequired, total=False):
+    """One `with_prefetch_scores` stage result; `prefetch` nests inner stages."""
+
+    prefetch: Optional[List[Optional["PrefetchResult"]]]
+
+
 class ScoredPoint:
     """Native typed hit returned by ExecutionReport.hits()."""
 
@@ -83,20 +104,66 @@ class ScoredPoint:
     text: Optional[str]
     collection: Optional[str]
     vector: Optional[Any]
+    prefetch: Optional[List[Optional[PrefetchResult]]]
     def __getitem__(self, key: str) -> Any: ...
     def get(self, key: str, default: Any = None) -> Any: ...
     def without_payload(self) -> "ScoredPoint": ...
     def __repr__(self) -> str: ...
 
+# ── Execution results ────────────────────────────────────────────
+
+#: Category of a single failed query in a batch (Qdrant 1.20.3).
+QueryBatchErrorCode = Literal["point_not_found", "not_found", "bad_request", "other"]
+
+
+class _QueryBatchErrorRequired(TypedDict):
+    code: QueryBatchErrorCode
+    message: str
+
+
+class QueryBatchError(_QueryBatchErrorRequired, total=False):
+    """Error of a single failed query in a batch.
+
+    `point_id` is the missing point when `code` is `"point_not_found"` and is
+    absent otherwise.
+    """
+
+    point_id: Union[int, str]
+
+
+class _ExecResponseRequired(TypedDict):
+    ok: bool
+    operation: str
+    message: str
+    data: Any
+
+
+class ExecResponse(_ExecResponseRequired, total=False):
+    """One serialized statement result (an item of `ExecutionReport.results`).
+
+    `telemetry` is present only when the backend reported it. `batch_error` is
+    present only on a failed `BATCH { … } PARAMS (on_error = 'fail_query')`
+    member, which reports `ok=False`, `data=None`, and
+    `message="QQL-BATCH-QUERY-ERROR [<code>]: <message>"`.
+    """
+
+    telemetry: Dict[str, Any]
+    batch_error: QueryBatchError
+
+
 class ExecutionReport:
     """Native typed report returned by Client.execute()."""
 
     @classmethod
-    def from_results(cls, results: List[Dict[str, Any]]) -> "ExecutionReport": ...
+    def from_results(cls, results: List[Dict[str, Any]]) -> "ExecutionReport":
+        """Build an offline report from result specs; a spec may carry
+        `batch_error` (`{code, message, point_id?}`), which is kept as given.
+        Hits may carry `prefetch` (`[{score, prefetch?} | None, ...]`)."""
+        ...
     @property
     def ok(self) -> bool: ...
     @property
-    def results(self) -> List[Dict[str, Any]]: ...
+    def results(self) -> List[ExecResponse]: ...
     @property
     def succeeded(self) -> int: ...
     @property
@@ -160,18 +227,6 @@ class HttpEmbedder:
         rerank_endpoint: Optional[str] = None,
         rerank_api_key: Optional[str] = None,
         rerank_model: Optional[str] = None,
-        bm25_k1: Optional[float] = None,
-        bm25_b: Optional[float] = None,
-        bm25_avg_len: Optional[float] = None,
-        bm25_language: Optional[str] = None,
-        bm25_tokenizer: Optional[str] = None,
-        bm25_lowercase: Optional[bool] = None,
-        bm25_ascii_folding: Optional[bool] = None,
-        bm25_stopwords: Optional[List[str]] = None,
-        bm25_stemmer: Optional[str] = None,
-        bm25_min_token_len: Optional[int] = None,
-        bm25_max_token_len: Optional[int] = None,
-        bm25_stopwords_languages: Optional[List[str]] = None,
     ) -> None: ...
     @property
     def endpoint(self) -> str: ...
@@ -203,30 +258,6 @@ class HttpEmbedder:
     def rerank_api_key(self) -> Optional[str]: ...
     @property
     def rerank_model(self) -> Optional[str]: ...
-    @property
-    def bm25_k1(self) -> Optional[float]: ...
-    @property
-    def bm25_b(self) -> Optional[float]: ...
-    @property
-    def bm25_avg_len(self) -> Optional[float]: ...
-    @property
-    def bm25_language(self) -> Optional[str]: ...
-    @property
-    def bm25_tokenizer(self) -> Optional[str]: ...
-    @property
-    def bm25_lowercase(self) -> Optional[bool]: ...
-    @property
-    def bm25_ascii_folding(self) -> Optional[bool]: ...
-    @property
-    def bm25_stopwords(self) -> Optional[List[str]]: ...
-    @property
-    def bm25_stemmer(self) -> Optional[str]: ...
-    @property
-    def bm25_stopwords_languages(self) -> Optional[List[str]]: ...
-    @property
-    def bm25_min_token_len(self) -> Optional[int]: ...
-    @property
-    def bm25_max_token_len(self) -> Optional[int]: ...
 
 class Client:
     def __init__(
@@ -331,6 +362,13 @@ Query = Union[str, Stmt, List[Union[str, Stmt]]]
 def parse(input: str) -> List[Stmt]: ...
 def parse_json(input: str) -> str: ...
 def is_valid(input: str) -> bool: ...
+def fmt(input: str) -> str:
+    """Format QQL source into canonical form (parity with `qql fmt` / WASM `formatQuery`).
+
+    Accepts one statement or a semicolon-delimited script; preserves comments
+    and blank lines. Raises `QqlSyntaxError` on invalid source.
+    """
+    ...
 def explain(query: Union[str, Stmt]) -> Dict[str, Any]: ...
 def compile(query: str, params: Optional[Union[Dict[str, Any], List[Any]]] = None) -> Dict[str, Any]: ...
 def tokenize(input: str) -> List[Dict[str, Any]]: ...

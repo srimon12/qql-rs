@@ -7,10 +7,12 @@
 ## Today (Rust workspace)
 
 The live product is this monorepo (`qql-rs`): `qql-core` → `qql-plan` → `qql-runtime` / edge,
-with `pyqql`, `nqql`, `qql-wasm`, and `qql-cli`. Language **1.7** adds placeholders
-and prepared statements, `WAIT` durability, and typed (keyword/numeric) shard
-keys alongside hybrid shorthand, multivector, CLIP, cross-encoder, request
-`timeout`/`consistency`, and first-class `SHARD` routing with `CREATE SHARD KEY`
+with `pyqql`, `nqql`, `qql-wasm`, and `qql-cli`. Language **1.9** covers the
+Qdrant 1.19–1.21 surface: native text BM25 (`USING <field> AS TEXT`), placeholders
+and prepared statements, `WAIT` durability, typed (keyword/numeric) shard keys,
+hybrid shorthand, multivector, CLIP, cross-encoder, request
+`timeout`/`consistency`, `with_prefetch_scores`, `max_sparse_dims`,
+`rescoring_strategy`, and first-class `SHARD` routing with `CREATE SHARD KEY`
 DDL. Canonical docs: [README](README.md).
 
 ---
@@ -118,7 +120,7 @@ Uses qdrant-edge for local HNSW storage and fastembed-rs for ONNX inference. Ent
 
 ```bash
 qql config edge --data-dir ./qql-data --model bge-small-en-v1.5
-qql --edge exec "QUERY 'search' FROM docs LIMIT 10"
+qql --edge run "QUERY 'search' FROM docs LIMIT 10"
 ```
 
 **2. Four language bindings from ONE codebase**

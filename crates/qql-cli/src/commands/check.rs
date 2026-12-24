@@ -2,234 +2,190 @@
 
 use super::convert::source_is_canonical;
 use super::edge::{collect_indexing_states, count_label};
-#[cfg(feature = "rest")]
-use super::runtime::probe_embed_dim;
-use super::runtime::{
-    classify_backend_failure, dense_vector_sizes, executor, explain_query_bound,
-    resolve_embed_settings, statements_need_embeddings,
-};
+use super::probe::{self, EmbedProbe, EmbedSettings};
+use super::runtime::{Backend, executor, explain_source, statements_need_embeddings};
+use crate::output::{CheckResponse, CheckStage, ReportedFailure};
 use std::collections::HashMap;
 
-/// Triage one statement through the documented debug loop:
+/// Collected stage results plus the overall verdict.
+#[derive(Default)]
+struct Stages {
+    list: Vec<CheckStage>,
+    failed: bool,
+}
+
+impl Stages {
+    fn push(
+        &mut self,
+        stage: &'static str,
+        status: &'static str,
+        code: Option<String>,
+        message: String,
+    ) {
+        self.failed |= status == "fail";
+        self.list.push(CheckStage {
+            stage,
+            status,
+            code,
+            message,
+        });
+    }
+}
+
+/// Triage one statement (or script) through the documented debug loop:
 /// format, offline explain, embed probe, topology, doctor.
 pub async fn handle_check(
-    url: &str,
-    use_edge: bool,
+    backend: Backend<'_>,
     query: &str,
     params: Option<&serde_json::Value>,
     json: bool,
     quiet: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let mut stages: Vec<serde_json::Value> = Vec::new();
-    let mut failed = false;
-    let mut push = |stage: &str, status: &str, code: Option<String>, message: String| {
-        stages.push(serde_json::json!({
-            "stage": stage,
-            "status": status,
-            "code": code,
-            "message": message,
-        }));
-    };
+    let url = backend.url;
+    let use_edge = backend.edge;
+    let mut stages = Stages::default();
 
     // Stage 1: format check of the input.
     match qql_core::fmt::format(query) {
-        Ok(formatted) => {
-            if source_is_canonical(query, &formatted) {
-                push("format", "ok", None, "format: parses cleanly".to_string());
-            } else {
-                push(
-                    "format",
-                    "ok",
-                    None,
-                    "format: parses cleanly but is not canonical; fix: run `qql fmt`".to_string(),
-                );
-            }
+        Ok(formatted) if source_is_canonical(query, &formatted) => {
+            stages.push("format", "ok", None, "format: parses cleanly".to_string());
         }
-        Err(e) => {
-            failed = true;
-            push(
-                "format",
-                "fail",
-                Some(e.code.to_string()),
-                format!(
-                    "[{}] format: {e}; fix: correct the syntax at the reported span",
-                    e.code
-                ),
-            );
-        }
+        Ok(_) => stages.push(
+            "format",
+            "ok",
+            None,
+            "format: parses cleanly but is not canonical; fix: run `qql fmt`".to_string(),
+        ),
+        Err(e) => stages.push(
+            "format",
+            "fail",
+            Some(e.code.to_string()),
+            format!(
+                "[{}] format: {e}; fix: correct the syntax at the reported span",
+                e.code
+            ),
+        ),
     }
 
     // Stage 2: offline explain.
-    let mut stmts: Option<Vec<qql_core::ast::Stmt>> = None;
-    match explain_query_bound(query, params) {
-        Ok(_) => {
-            push(
-                "explain",
-                "ok",
-                None,
-                "explain: offline plan built without a backend".to_string(),
-            );
-            if let Ok(parsed) = parse_and_bind(query, params) {
-                stmts = Some(parsed);
-            }
-        }
-        Err(msg) => {
-            failed = true;
-            push(
-                "explain",
-                "fail",
-                None,
-                format!("explain: {msg}; fix: address the reported QQL-* code"),
-            );
-            if let Ok(parsed) = parse_and_bind(query, params) {
-                stmts = Some(parsed);
-            }
-        }
+    match explain_source(query, params) {
+        Ok(_) => stages.push(
+            "explain",
+            "ok",
+            None,
+            "explain: offline plan built without a backend".to_string(),
+        ),
+        Err(e) => stages.push(
+            "explain",
+            "fail",
+            Some(e.code.to_string()),
+            format!("explain: {e}; fix: address the reported QQL-* code"),
+        ),
     }
+    let stmts = parse_and_bind(query, params).ok();
 
     // Stage 3: embed endpoint dim probe when the statement needs embeddings.
     let needs_embed = stmts
         .as_ref()
         .is_some_and(|s| statements_need_embeddings(s));
-    // Updated only by the REST embed probe; grpc-only builds keep the default.
-    #[cfg_attr(not(feature = "rest"), allow(unused_mut))]
     let mut observed_dim: Option<usize> = None;
-    if !needs_embed {
-        push(
+    if stmts.is_none() {
+        stages.push(
+            "embed",
+            "skip",
+            None,
+            "embed: skipped because the statement did not parse".to_string(),
+        );
+    } else if !needs_embed {
+        stages.push(
             "embed",
             "skip",
             None,
             "embed: literal vectors only, no embedder needed".to_string(),
         );
     } else if use_edge {
-        push(
+        stages.push(
             "embed",
             "skip",
             None,
             "embed: edge backend provides local embeddings".to_string(),
         );
     } else {
-        let (endpoint_opt, model, expected_dim, dim_source) = resolve_embed_settings();
-        match endpoint_opt {
-            None => {
-                failed = true;
-                push(
-                    "embed",
-                    "fail",
-                    Some("QQL-EMBEDDING".to_string()),
-                    "embed: [QQL-EMBEDDING] statement needs text embeddings but no EMBED_URL is set; fix: export EMBED_URL=http://localhost:11434/v1/embeddings and EMBED_DIM=384".to_string(),
-                );
-            }
-            Some(endpoint) => {
-                #[cfg(feature = "rest")]
-                {
-                    match probe_embed_dim(&endpoint, &model, expected_dim).await {
-                        Ok(real) => {
-                            observed_dim = Some(real);
-                            if real == expected_dim {
-                                push(
-                                    "embed",
-                                    "ok",
-                                    None,
-                                    format!(
-                                        "embed: {endpoint} model={model} dim={real} (matches {dim_source})"
-                                    ),
-                                );
-                            } else {
-                                failed = true;
-                                push(
-                                    "embed",
-                                    "fail",
-                                    Some("QQL-EMBEDDING-DIM".to_string()),
-                                    format!(
-                                        "[QQL-EMBEDDING-DIM] embed: {endpoint} returned dim={real} but {dim_source}={expected_dim}; fix: set EMBED_DIM={real}"
-                                    ),
-                                );
-                            }
-                        }
-                        Err(e) => {
-                            failed = true;
-                            push(
-                                "embed",
-                                "fail",
-                                Some(e.code.to_string()),
-                                format!(
-                                    "[{}] embed: probe of {endpoint} failed: {e}; fix: run `ollama serve` and `ollama pull {model}`",
-                                    e.code
-                                ),
-                            );
-                        }
-                    }
-                }
-                #[cfg(not(feature = "rest"))]
-                {
-                    let _ = (endpoint, expected_dim, model, dim_source);
-                    push(
-                        "embed",
-                        "skip",
-                        None,
-                        "embed: HTTP probe needs the rest feature".to_string(),
-                    );
-                }
-            }
+        let settings = EmbedSettings::resolve();
+        let (model, expected_dim, dim_source) =
+            (&settings.model, settings.expected_dim, &settings.dim_source);
+        let embed = probe::probe_embedder(&settings).await;
+        observed_dim = embed.observed_dim();
+        match embed {
+            EmbedProbe::Unconfigured => stages.push(
+                "embed",
+                "fail",
+                Some("QQL-EMBEDDING".to_string()),
+                "embed: [QQL-EMBEDDING] statement needs text embeddings but no EMBED_URL is set; fix: export EMBED_URL=http://localhost:11434/v1/embeddings and EMBED_DIM=384".to_string(),
+            ),
+            EmbedProbe::Matches { endpoint, dim } => stages.push(
+                "embed",
+                "ok",
+                None,
+                format!("embed: {endpoint} model={model} dim={dim} (matches {dim_source})"),
+            ),
+            EmbedProbe::Mismatch { endpoint, observed } => stages.push(
+                "embed",
+                "fail",
+                Some("QQL-EMBEDDING-DIM".to_string()),
+                format!(
+                    "[QQL-EMBEDDING-DIM] embed: {endpoint} returned dim={observed} but {dim_source}={expected_dim}; fix: set EMBED_DIM={observed}"
+                ),
+            ),
+            EmbedProbe::Failed { endpoint, error } => stages.push(
+                "embed",
+                "fail",
+                Some(error.code.to_string()),
+                format!(
+                    "[{}] embed: probe of {endpoint} failed: {error}; fix: run `ollama serve` and `ollama pull {model}`",
+                    error.code
+                ),
+            ),
+            EmbedProbe::Unsupported => stages.push(
+                "embed",
+                "skip",
+                None,
+                "embed: HTTP probe needs the rest feature".to_string(),
+            ),
         }
     }
 
     // Stages 4-5 need a backend. Build once and reuse for topology + doctor.
-    let executor = executor(url, use_edge).ok();
-    let mut backend_reachable = false;
-    let mut backend_note = String::new();
-    if let Some(exec) = executor.as_ref() {
-        match exec
-            .execute("SHOW COLLECTIONS", qql::executor::OnError::Stop)
-            .await
-        {
-            Ok(_) => backend_reachable = true,
-            Err(e) => {
-                let class = classify_backend_failure(&e.code, &e.message);
-                backend_note = match class {
-                    "unreachable" => format!(
-                        "[{}] backend unreachable at {url}: {e}; fix: start Qdrant (docker run -p 6333:6333 qdrant/qdrant:v1.19.0) or set QDRANT_URL",
-                        e.code
-                    ),
-                    "auth" => format!(
-                        "[QQL-BACKEND-AUTH] backend auth failed at {url}: {e}; fix: set QDRANT_API_KEY"
-                    ),
-                    _ => format!("[{}] backend check failed: {e}", e.code),
-                };
-            }
+    let executor = executor(backend).ok();
+    let backend_note = match executor.as_ref() {
+        Some(exec) => match probe::ping(exec).await {
+            Ok(()) => None,
+            Err(failure) => Some(failure.message(url)),
+        },
+        None => {
+            Some("backend: executor init failed; fix: reinstall with default features".to_string())
         }
-    } else {
-        backend_note =
-            "backend: executor init failed; fix: reinstall with default features".to_string();
-    }
+    };
+    let backend_reachable = backend_note.is_none();
 
     // Stage 4: USING and vector-name topology check against the live collection.
     if let Some(statements) = stmts.as_ref() {
         let collections = stmt_collections(statements);
         if collections.is_empty() {
-            push(
+            stages.push(
                 "topology",
                 "skip",
                 None,
                 "topology: no target collection in this statement".to_string(),
             );
-        } else if !backend_reachable {
-            push(
-                "topology",
-                "skip",
-                None,
-                format!("topology: backend unreachable, cannot verify USING ({backend_note})"),
-            );
-        } else if let Some(exec) = executor.as_ref() {
+        } else if let (None, Some(exec)) = (&backend_note, executor.as_ref()) {
             let mut topologies: HashMap<String, CollectionTopology> = HashMap::new();
             let mut ok_all = true;
             for collection in &collections {
                 match exec.client().get_collection_info(collection).await {
                     Err(e) => {
                         ok_all = false;
-                        failed = true;
-                        push(
+                        stages.push(
                             "topology",
                             "fail",
                             Some(e.code.to_string()),
@@ -241,24 +197,14 @@ pub async fn handle_check(
                     }
                     Ok(info) => {
                         if let Some(real) = observed_dim {
-                            for (vec_name, size) in dense_vector_sizes(&info) {
-                                if size as usize != real {
-                                    ok_all = false;
-                                    failed = true;
-                                    let label = if vec_name.is_empty() {
-                                        "<default>".to_string()
-                                    } else {
-                                        vec_name
-                                    };
-                                    push(
-                                        "topology",
-                                        "fail",
-                                        Some("QQL-BACKEND-DIMENSION-MISMATCH".to_string()),
-                                        format!(
-                                            "[QQL-BACKEND-DIMENSION-MISMATCH] topology: collection '{collection}' vector '{label}' size={size} != embed dim={real}; fix: set EMBED_DIM={real} or recreate with VECTOR({real}, ...)"
-                                        ),
-                                    );
-                                }
+                            for line in probe::dimension_mismatches(collection, &info, real) {
+                                ok_all = false;
+                                stages.push(
+                                    "topology",
+                                    "fail",
+                                    Some("QQL-BACKEND-DIMENSION-MISMATCH".to_string()),
+                                    line,
+                                );
                             }
                         }
                         topologies.insert(collection.clone(), CollectionTopology::from_info(&info));
@@ -270,8 +216,7 @@ pub async fn handle_check(
             // collection, everything else inherits the enclosing one.
             if let Err((code, msg)) = check_using_names(statements, &topologies) {
                 ok_all = false;
-                failed = true;
-                push(
+                stages.push(
                     "topology",
                     "fail",
                     Some(code.clone()),
@@ -289,18 +234,21 @@ pub async fn handle_check(
                         collections.len()
                     ),
                 };
-                push("topology", "ok", None, summary);
+                stages.push("topology", "ok", None, summary);
             }
         } else {
-            push(
+            stages.push(
                 "topology",
                 "skip",
                 None,
-                "topology: no executor available".to_string(),
+                format!(
+                    "topology: backend unreachable, cannot verify USING ({})",
+                    backend_note.as_deref().unwrap_or("no executor available")
+                ),
             );
         }
     } else {
-        push(
+        stages.push(
             "topology",
             "skip",
             None,
@@ -316,7 +264,7 @@ pub async fn handle_check(
         && let Some(exec) = executor.as_ref()
     {
         match collect_indexing_states(exec.client()).await {
-            Ok(states) if states.is_empty() => push(
+            Ok(states) if states.is_empty() => stages.push(
                 "edge-indexing",
                 "ok",
                 None,
@@ -325,13 +273,13 @@ pub async fn handle_check(
             Ok(states) => {
                 for state in states {
                     match state.nudge {
-                        Some(nudge) => push(
+                        Some(nudge) => stages.push(
                             "edge-indexing",
                             "warn",
                             None,
                             format!("edge-indexing: {nudge}"),
                         ),
-                        None => push(
+                        None => stages.push(
                             "edge-indexing",
                             "ok",
                             None,
@@ -345,7 +293,7 @@ pub async fn handle_check(
                     }
                 }
             }
-            Err(e) => push(
+            Err(e) => stages.push(
                 "edge-indexing",
                 "warn",
                 Some(e.code.to_string()),
@@ -355,43 +303,48 @@ pub async fn handle_check(
     }
 
     // Stage 5: backend doctor.
-    if backend_reachable {
-        push(
+    match &backend_note {
+        None => stages.push(
             "doctor",
             "ok",
             None,
             format!("doctor: backend at {url} answers SHOW COLLECTIONS"),
-        );
-    } else {
-        failed = true;
-        push("doctor", "fail", None, format!("doctor: {backend_note}"));
+        ),
+        Some(note) => stages.push("doctor", "fail", None, format!("doctor: {note}")),
     }
 
     if let Some(exec) = executor.as_ref() {
         let _ = exec.close().await;
     }
 
+    let failed = stages.failed;
     if json {
-        println!(
-            "{}",
-            serde_json::json!({
-                "ok": !failed,
-                "operation": "check",
-                "query": query,
-                "stages": stages,
-            })
-        );
+        let response = CheckResponse {
+            ok: !failed,
+            operation: "check",
+            query,
+            stages: &stages.list,
+        };
+        println!("{}", serde_json::to_string(&response)?);
     } else if !quiet {
-        for stage in &stages {
-            let status = stage.get("status").and_then(|v| v.as_str()).unwrap_or("?");
-            let message = stage.get("message").and_then(|v| v.as_str()).unwrap_or("");
-            println!("[{status}] {message}");
+        for stage in &stages.list {
+            println!("[{}] {}", stage.status, stage.message);
         }
     }
-    if failed {
-        return Err("qql check failed; fix the first [fail] stage above".into());
+    if !failed {
+        return Ok(());
     }
-    Ok(())
+    if quiet && !json {
+        let first = stages
+            .list
+            .iter()
+            .find(|s| s.status == "fail")
+            .map_or("", |s| s.message.as_str());
+        return Err(format!("qql check failed: {first}").into());
+    }
+    Err(ReportedFailure::boxed(
+        "qql check failed; fix the first [fail] stage above",
+    ))
 }
 
 fn parse_and_bind(
@@ -399,9 +352,17 @@ fn parse_and_bind(
     params: Option<&serde_json::Value>,
 ) -> Result<Vec<qql_core::ast::Stmt>, String> {
     let mut statements = qql_core::parser::Parser::parse_all(query).map_err(|e| e.to_string())?;
-    if let Some(p) = params {
-        for stmt in &mut statements {
-            qql_core::params_json::bind_stmt_with_params(stmt, p).map_err(|e| e.to_string())?;
+    let plan = params
+        .map(|p| qql_core::params_json::plan_statement_params(p, statements.len()))
+        .transpose()
+        .map_err(|e| e.to_string())?;
+    if let Some(plan) = &plan {
+        for (index, stmt) in statements.iter_mut().enumerate() {
+            qql_core::params_json::bind_stmt_with_params(
+                stmt,
+                qql_core::params_json::param_for(plan, index),
+            )
+            .map_err(|e| e.to_string())?;
         }
     }
     Ok(statements)
@@ -566,6 +527,10 @@ fn check_expr_using(
     let check_target =
         |target: &Option<qql_core::ast::VectorTarget>| -> Result<(), (String, String)> {
             if let Some(t) = target {
+                // AS TEXT names a payload text field, not a vector.
+                if t.kind == Some(VectorKind::Text) {
+                    return Ok(());
+                }
                 let in_dense = topo.dense.iter().any(|n| n == &t.name);
                 let in_sparse = topo.sparse.iter().any(|n| n == &t.name);
                 if !in_dense && !in_sparse {

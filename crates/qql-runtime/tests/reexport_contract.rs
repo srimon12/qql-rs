@@ -71,6 +71,7 @@ impl QdrantOps for StubBackend {
         Ok(BackendResponse {
             data: ExecData::Mutation { affected: None },
             telemetry: None,
+            batch_error: None,
         })
     }
 

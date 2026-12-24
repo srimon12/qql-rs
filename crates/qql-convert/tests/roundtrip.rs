@@ -53,6 +53,84 @@ fn query_nearest_variants() {
 }
 
 #[test]
+fn query_native_text_bm25() {
+    assert_eq!(
+        convert(r#"{"query": {"text": "vector db"}, "using": "body", "limit": 5}"#),
+        ["QUERY 'vector db' FROM docs USING body AS TEXT LIMIT 5"]
+    );
+    assert_eq!(
+        convert(
+            r#"{"query": {"text": {"query": "vector db", "scoring": {"bm25": {"k": 1.5, "b": 0.5}}}}, "using": "body", "limit": 5}"#
+        ),
+        [
+            "QUERY 'vector db'\nFROM docs\nUSING body AS TEXT\nPARAMS (bm25_k = 1.5, bm25_b = 0.5)\nLIMIT 5"
+        ]
+    );
+    // A Document (has `model`) stays a sparse/dense document input.
+    assert_eq!(
+        convert(
+            r#"{"query": {"text": "hello", "model": "qdrant/bm25"}, "using": "bm25", "limit": 2}"#
+        ),
+        ["QUERY TEXT 'hello' MODEL 'qdrant/bm25' FROM docs USING bm25 LIMIT 2"]
+    );
+}
+
+#[test]
+fn create_text_index_bm25_scoring_decodes() {
+    let out = convert_json(
+        r#"curl -X PUT http://localhost:6333/collections/repo/index -H 'Content-Type: application/json' -d '{"field_name": "source", "field_schema": {"type": "text", "tokenizer": "code", "scoring": {"type": "bm25"}}}'"#,
+        None,
+    )
+    .unwrap();
+    let rendered = format!("{out:?}");
+    assert!(rendered.contains("scoring = 'bm25'"), "{rendered}");
+    assert!(rendered.contains("tokenizer = 'code'"), "{rendered}");
+}
+
+#[test]
+fn query_with_prefetch_scores_decodes_top_level_field() {
+    expect_one(
+        r#"{"query": {"nearest": [0.1]}, "prefetch": [{"query": {"nearest": [0.2]}}], "with_prefetch_scores": true, "limit": 5}"#,
+        "QUERY [0.1]\nFROM docs\nPREFETCH (QUERY [0.2])\nPARAMS (with_prefetch_scores = true)\nLIMIT 5",
+    );
+    expect_one(
+        r#"{"query": {"nearest": [0.1]}, "with_prefetch_scores": false}"#,
+        "QUERY [0.1] FROM docs PARAMS (with_prefetch_scores = false)",
+    );
+    // Null is omitted; non-boolean values fail closed.
+    expect_one(
+        r#"{"query": {"nearest": [0.1]}, "with_prefetch_scores": null}"#,
+        "QUERY [0.1] FROM docs",
+    );
+    let err = convert_err(r#"{"query": {"nearest": [0.1]}, "with_prefetch_scores": "yes"}"#);
+    assert!(
+        matches!(err, ConvertError::InvalidField { ref path, .. } if path == "body.with_prefetch_scores"),
+        "{err:?}"
+    );
+    // The field is top-level, not inside body params.
+    let err =
+        convert_err(r#"{"query": {"nearest": [0.1]}, "params": {"with_prefetch_scores": true}}"#);
+    assert!(
+        matches!(err, ConvertError::InvalidField { ref path, .. } if path == "body.params.with_prefetch_scores"),
+        "{err:?}"
+    );
+    // Groups use a different endpoint body and reject the field.
+    let err = convert_err(&wrapped(
+        "POST",
+        "/collections/docs/points/query/groups",
+        serde_json::json!({
+            "query": {"nearest": [0.1]},
+            "group_by": "city",
+            "with_prefetch_scores": true,
+        }),
+    ));
+    assert!(
+        matches!(err, ConvertError::InvalidField { ref path, .. } if path == "body.with_prefetch_scores"),
+        "{err:?}"
+    );
+}
+
+#[test]
 fn query_controls() {
     expect_one(
         r#"{"query": {"nearest": [0.1]}, "limit": 5, "offset": 2, "score_threshold": 0.5,

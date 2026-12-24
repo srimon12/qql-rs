@@ -55,6 +55,7 @@ async fn telemetry_none_where_backend_sends_none() {
             payload: Some(std::collections::HashMap::new()),
             collection: None,
             vector: None,
+            prefetch: None,
         }]),
     );
     let executor = Executor::new(Box::new(client), Some(test_config()));
@@ -113,6 +114,7 @@ fn telemetry_serialization_omits_none() {
         message: "Found 0 hits".into(),
         data: None,
         telemetry: None,
+        batch_error: None,
     };
     let val = serde_json::to_value(&resp).unwrap();
     assert!(!val.as_object().unwrap().contains_key("telemetry"));
@@ -141,6 +143,7 @@ fn report_telemetry_aggregates_totals() {
         operation: "QUERY".into(),
         message: "ok".into(),
         data: None,
+        batch_error: None,
         telemetry: Some(ServerTelemetry {
             time_s: time,
             usage: match (cpu, model_tokens) {
@@ -272,6 +275,7 @@ fn normalize_planned_moves_telemetry_onto_the_response() {
     };
     let response = crate::executor::BackendResponse {
         data: ExecData::Count(3),
+        batch_error: None,
         telemetry: Some(ServerTelemetry {
             time_s: Some(0.01),
             usage: Some(ServerUsage {
@@ -314,8 +318,8 @@ fn grpc_usage_json_matches_rest_shape() {
     // A populated proto Usage converts to the REST shape the executor parses.
     let usage = crate::qdrant_grpc::qdrant::Usage {
         hardware: Some(crate::qdrant_grpc::qdrant::HardwareUsage {
-            cpu: 11,
-            vector_io_read: 2,
+            cpu: Some(11),
+            vector_io_read: Some(2),
             ..Default::default()
         }),
         inference: Some(crate::qdrant_grpc::qdrant::InferenceUsage {

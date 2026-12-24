@@ -6,7 +6,6 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Native Python bindings for the QQL parser and Qdrant runtime"
 publish = false
 
@@ -27,3 +26,6 @@ qql = { workspace = true }
 pyo3 = { version = "0.29", features = ["extension-module", "abi3-py310", "parking_lot"] }
 pythonize = "0.29"
 serde_json = { workspace = true }
+
+[lints]
+workspace = true

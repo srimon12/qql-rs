@@ -173,6 +173,14 @@ pub fn compile_query_value(
     stmt_compile_route_value(&stmt, None)
 }
 
+/// Format QQL source into canonical form (parity with `qql fmt` and WASM
+/// `formatQuery`): normalized clause order, keyword casing, and whitespace.
+/// Accepts one statement or a semicolon-delimited script and preserves
+/// comments and blank lines.
+pub fn format_query(input: &str) -> Result<String, QqlError> {
+    qql_core::fmt::format(input)
+}
+
 /// Tree-formatted plan explanation for a query string.
 pub fn explain(query: &str) -> Result<String, QqlError> {
     qql_core::explain::explain(query)

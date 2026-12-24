@@ -386,6 +386,120 @@ fn grpc_range_rejects_non_numeric_bounds() {
     }
 }
 
+#[cfg(feature = "rest")]
+#[test]
+fn rest_grpc_with_prefetch_scores_parity() {
+    use crate::executor::PrefetchResult;
+    use qdrant::prefetch_result::Kind;
+    use qdrant::with_prefetch_scores_selector::SelectorOptions;
+
+    let stmt = Parser::parse(
+        "QUERY FUSION RRF FROM docs PREFETCH (QUERY [0.1] USING dense LIMIT 20) \
+         PARAMS (with_prefetch_scores = true) LIMIT 5;",
+    )
+    .unwrap();
+    let op = plan(&stmt).unwrap();
+    let PlannedOperation::Query {
+        collection,
+        request,
+    } = &op
+    else {
+        panic!("expected Query plan");
+    };
+
+    let route = to_rest_route(&op).expect("rest route");
+    let body = route.body_json().unwrap();
+    assert_eq!(body["with_prefetch_scores"], true);
+    assert!(
+        body.get("params").is_none(),
+        "with_prefetch_scores is not body SearchParams: {body}"
+    );
+
+    let grpc = test_api::to_query_points(request, collection).expect("gRPC request");
+    assert!(matches!(
+        grpc.with_prefetch_scores
+            .as_ref()
+            .and_then(|selector| selector.selector_options.as_ref()),
+        Some(SelectorOptions::Enable(true))
+    ));
+
+    // Response decode: REST JSON and proto prefetch trees produce identical IR.
+    let rest = crate::rest_response::parse_planned(
+        &op,
+        serde_json::json!({
+            "result": {"points": [{
+                "id": 7,
+                "score": 0.95,
+                "prefetch": [
+                    {"score": 0.75, "prefetch": [{"score": null}, {"score": 0.0}]},
+                    null,
+                    {"score": null}
+                ],
+            }]},
+            "status": "ok",
+        }),
+    )
+    .expect("REST prefetch response parses");
+    let rest_hit = &rest.data.hits().expect("hits")[0];
+
+    let grpc_hit = test_api::scored_point_to_hit(qdrant::ScoredPoint {
+        id: Some(qdrant::PointId {
+            point_id_options: Some(qdrant::point_id::PointIdOptions::Num(7)),
+        }),
+        score: 0.95,
+        prefetch: vec![
+            qdrant::PrefetchResult {
+                kind: Some(Kind::Score(0.75)),
+                prefetch: vec![
+                    qdrant::PrefetchResult {
+                        kind: Some(Kind::Unscored(qdrant::PrefetchResultUnscored {})),
+                        prefetch: Vec::new(),
+                    },
+                    qdrant::PrefetchResult {
+                        kind: Some(Kind::Score(0.0)),
+                        prefetch: Vec::new(),
+                    },
+                ],
+            },
+            qdrant::PrefetchResult {
+                kind: None,
+                prefetch: Vec::new(),
+            },
+            qdrant::PrefetchResult {
+                kind: Some(Kind::Unscored(qdrant::PrefetchResultUnscored {})),
+                prefetch: Vec::new(),
+            },
+        ],
+        ..Default::default()
+    })
+    .expect("gRPC prefetch point converts");
+
+    assert_eq!(rest_hit.prefetch, grpc_hit.prefetch);
+    assert_eq!(
+        rest_hit.prefetch,
+        Some(vec![
+            Some(PrefetchResult {
+                score: Some(0.75),
+                prefetch: Some(vec![
+                    Some(PrefetchResult {
+                        score: None,
+                        prefetch: None,
+                    }),
+                    Some(PrefetchResult {
+                        score: Some(0.0),
+                        prefetch: None,
+                    }),
+                ]),
+            }),
+            None,
+            Some(PrefetchResult {
+                score: None,
+                prefetch: None,
+            }),
+        ])
+    );
+}
+
 #[test]
 fn rest_grpc_hybrid_prefetch_parity() {
     let stmt = Parser::parse(

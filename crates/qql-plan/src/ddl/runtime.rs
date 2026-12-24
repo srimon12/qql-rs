@@ -17,6 +17,8 @@ pub fn lower_hnsw_config(config: &qql_core::ast::HnswRuntimeConfig) -> HnswConfi
         payload_m: config.payload_m,
         inline_storage: config.inline_storage,
         memory: config.memory,
+        indexing_algorithm: config.indexing_algorithm,
+        indexing_effort: config.indexing_effort,
     }
 }
 
@@ -98,6 +100,8 @@ pub(crate) fn turbo_bits_label(bits: Option<f64>) -> Option<String> {
         "bits2"
     } else if (bits - 4.0).abs() < f64::EPSILON {
         "bits4"
+    } else if (bits - 8.0).abs() < f64::EPSILON {
+        "bits8"
     } else if (bits - 1.0).abs() < f64::EPSILON {
         "bits1"
     } else {

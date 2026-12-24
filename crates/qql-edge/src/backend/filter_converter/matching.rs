@@ -5,7 +5,8 @@
 use qdrant_edge::external::ordered_float::OrderedFloat;
 use qdrant_edge::{
     AnyVariants, DateTimeWrapper, Match, MatchAny, MatchExcept, MatchPhrase, MatchPrefix,
-    MatchText, MatchTextAny, MatchValue, Range, RangeInterface, ValueVariants, ValuesCount,
+    MatchSubstring, MatchText, MatchTextAny, MatchValue, Range, RangeInterface, ValueVariants,
+    ValuesCount,
 };
 use qql_core::ast::Value as PlanValue;
 use qql_core::error::QqlError;
@@ -36,6 +37,9 @@ pub(crate) fn lower_match(value: &PlanMatchValue) -> Result<Match, QqlError> {
         }),
         PlanMatchValue::Prefix { prefix } => Match::Prefix(MatchPrefix {
             prefix: prefix.clone(),
+        }),
+        PlanMatchValue::Substring { substring } => Match::Substring(MatchSubstring {
+            substring: substring.clone(),
         }),
     })
 }

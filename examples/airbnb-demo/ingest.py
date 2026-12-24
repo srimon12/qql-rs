@@ -2,7 +2,7 @@
 """
 Ingest Berlin Airbnb listings into Qdrant via pyqql.
 
-- Hybrid collection: dense 384-d (all-minilm via Ollama) + sparse BM25-style
+- Hybrid collection: dense 384-d (all-minilm via Ollama) + demo-local hashed sparse
 - Turbo quantization (bits=2|4) for memory-efficient ANN
 - Geo + keyword + numeric payload indexes
 - NO custom sharding (single collection, filter by district in WHERE)
@@ -58,7 +58,7 @@ def escape_qql(s: str) -> str:
 
 
 def text_to_sparse_vector(text: str) -> dict:
-    """Sparse bag-of-words via token hashing (local BM25-like companion)."""
+    """Sparse bag-of-words via token hashing (demo-local, explicit sparse vectors)."""
     words = re.findall(r"\w+", text.lower())
     counts = Counter(words)
     index_map: dict[int, float] = {}

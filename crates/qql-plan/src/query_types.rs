@@ -14,6 +14,9 @@ use serde::Serialize;
 pub struct QueryBatchRequest {
     /// Lowered request bodies, one per `POST /points/query` call.
     pub searches: Vec<QueryRequest>,
+    /// Qdrant 1.20.3 `on_error` (`fail_batch` | `fail_query`); omitted when unset.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_error: Option<qql_core::ast::BatchErrorMode>,
 }
 
 // ── Query types ────────────────────────────────────────────────
@@ -35,6 +38,10 @@ pub struct QueryRequest {
     /// Search tuning (`hnsw_ef`, `exact`, ACORN, quantization, IDF).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub params: Option<SearchParamsRequest>,
+    /// Return the score of each point in every prefetch (top-level body field,
+    /// not part of `params`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub with_prefetch_scores: Option<bool>,
     /// Minimum similarity score required to keep a hit.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub score_threshold: Option<f64>,
@@ -207,6 +214,10 @@ pub struct SearchParamsRequest {
     /// Per-query IDF corpus for sparse vectors (OpenAPI `IdfParams`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub idf: Option<IdfSearchParams>,
+    /// Approximate sparse search: keep only the top-N query dimensions by
+    /// largest absolute weight (OpenAPI `SearchParams.max_sparse_dims`, Qdrant 1.21).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub max_sparse_dims: Option<u64>,
 }
 
 /// Quantized-search overrides applied to a single query.
@@ -308,13 +319,66 @@ pub enum QueryVariant {
     },
     /// Reciprocal-rank fusion with explicit parameters (`{"rrf": …}`).
     Rrf(RrfQuery),
+    /// Weighted distribution-based score fusion (`{"dbsf": {"weights": …}}`, Qdrant 1.20.3).
+    Dbsf(DbsfQuery),
     /// Arithmetic formula scoring (`{"formula": …}`).
     Formula(FormulaQuery),
+    /// Native full-text query over a payload text index (`{"text": …}`,
+    /// Qdrant v1.20 `TextQuery`); `using` names the payload field.
+    Text(TextQuery),
     /// Rocchio-style relevance feedback (`{"relevance_feedback": …}`).
     RelevanceFeedback {
         /// Positive/negative feedback inputs with weights.
         relevance_feedback: RelevanceFeedbackInput,
     },
+}
+
+/// OpenAPI `TextQuery`: `{"text": "q"}` or
+/// `{"text": {"query": "q", "scoring": {"bm25": {"k": …, "b": …}}}}`.
+#[derive(Debug, Clone)]
+pub struct TextQuery {
+    /// Query text, tokenized by the field's text index.
+    pub query: String,
+    /// BM25 overrides (`PARAMS (bm25_k, bm25_b)`); `None` = index defaults.
+    pub bm25: Option<Bm25Params>,
+}
+
+/// OpenAPI / proto `Bm25Params` (`k >= 0`, `b` in `[0, 1]`).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize)]
+pub struct Bm25Params {
+    /// Term-frequency saturation (server default 1.2).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub k: Option<f64>,
+    /// Length normalization (server default 0.75).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub b: Option<f64>,
+}
+
+impl Serialize for TextQuery {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        #[derive(Serialize)]
+        struct Scoring<'a> {
+            bm25: &'a Bm25Params,
+        }
+        #[derive(Serialize)]
+        struct Input<'a> {
+            query: &'a str,
+            scoring: Scoring<'a>,
+        }
+        let mut map = serializer.serialize_map(Some(1))?;
+        match &self.bm25 {
+            None => map.serialize_entry("text", &self.query)?,
+            Some(bm25) => map.serialize_entry(
+                "text",
+                &Input {
+                    query: &self.query,
+                    scoring: Scoring { bm25 },
+                },
+            )?,
+        }
+        map.end()
+    }
 }
 
 /// Reciprocal-rank-fusion parameters.
@@ -326,6 +390,21 @@ pub struct RrfParams {
     /// Per-prefetch weights aligned with the prefetch order.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub weights: Option<Vec<f64>>,
+}
+
+/// Distribution-based score fusion parameters (Qdrant 1.20.3 `Dbsf`).
+#[derive(Debug, Clone, Serialize)]
+pub struct DbsfParams {
+    /// Per-prefetch weights aligned with the prefetch order.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub weights: Option<Vec<f64>>,
+}
+
+/// Explicit `dbsf` query wrapper.
+#[derive(Debug, Clone, Serialize)]
+pub struct DbsfQuery {
+    /// Distribution-based score fusion parameters.
+    pub dbsf: DbsfParams,
 }
 
 /// Explicit `rrf` query wrapper.

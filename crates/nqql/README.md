@@ -6,8 +6,8 @@ Node.js N-API bindings for QQL (parser, plan, execute).
 
 Same QQL surface as Python/Rust/CLI — live Qdrant over **REST or gRPC**,
 optional HTTP embedders, AST `injectFilter`, and first-class `SHARD` routing.
-Language surface tracks **Qdrant ≥ 1.19** (quotas, `memory` placement,
-`MATCH PREFIX` / `SLICE`, sparse `idf`, `turbo4`).
+API surface tracks **Qdrant 1.21** (pinned `v1.21.0`; servers ≥ 1.19 support
+the older surface).
 
 ## Install
 
@@ -72,7 +72,7 @@ range back to `BigInt`.
 | `bind(query, params)` | Substitute `:name` (object) or `?` (array) |
 | `execute` / `executeStmt` | Free-function execute (`options.params` same as `bind`) |
 | `executeHits` | Free-function execute returning `ScoredPoint[]` |
-| `ExecutionReport.hits/points/facet/count/groups` | Typed result accessors on every report |
+| `ExecutionReport.hits/points/facet/count/groups` | Typed result accessors on every report (`ScoredPoint.prefetch` holds `with_prefetch_scores` trees) |
 | `Client.scrollCursor` / `scrollCursor`, `Client.scrollStream` / `scrollStream` | Lazy async scroll iteration + pull-driven WHATWG stream (one page buffered max) |
 | `Client.explainAnalyze` | Static plan + measured client/server timings for one statement |
 | `report.telemetry` | Per-result server telemetry (`time_s`, hardware/inference `usage`) when reported |

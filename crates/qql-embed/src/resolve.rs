@@ -14,9 +14,9 @@ pub use super::resolve_query::{DENSE_VECTOR_NAME, SPARSE_VECTOR_NAME};
 /// Every modality batches alike: dense, query-side sparse, multi, and image
 /// jobs are each collected in walk order and sent through the matching
 /// `*_batch` entry point grouped by model (one RPC per model). Sparse stays
-/// role-split via the embedder: queries embed with unit weights, documents
-/// with BM25 tf saturation (both wire-compatible with Qdrant's
-/// `qdrant/bm25`).
+/// role-split via the embedder (query vs document); `qdrant/bm25` legs are
+/// delegated to server-side inference when the embedder reports
+/// [`Embedder::server_side_sparse_model`].
 pub async fn resolve_embeddings(stmt: &mut Stmt, embedder: &dyn Embedder) -> Result<(), QqlError> {
     match stmt {
         Stmt::Query(query) => resolve_query_embeddings(query, embedder).await?,
@@ -111,18 +111,10 @@ async fn resolve_upsert_embeddings(
                 EmbedKind::Sparse { model } => {
                     let m = model.as_deref().unwrap_or("default");
                     let (indices, texts): (Vec<usize>, Vec<String>) = targets.into_iter().unzip();
-                    let vecs = embedder.embed_sparse_document_batch(&texts, m).await?;
-                    ensure_batch_len(vecs.len(), indices.len(), m, "embed_sparse_document_batch")?;
-                    for (idx, s_vec) in indices.into_iter().zip(vecs) {
+                    let values = sparse_document_values(embedder, texts, m).await?;
+                    for (idx, value) in indices.into_iter().zip(values) {
                         let point = &mut upsert.points[idx];
-                        add_point_vector(
-                            point,
-                            target_vec_name,
-                            VectorValue::Sparse {
-                                indices: s_vec.indices,
-                                values: s_vec.values,
-                            },
-                        )?;
+                        add_point_vector(point, target_vec_name, value)?;
                     }
                 }
                 EmbedKind::Multi { model } => {
@@ -230,24 +222,9 @@ async fn resolve_single_embedding_spec(
             validate_non_empty_targets(upsert, &targets, "SPARSE", field.as_deref())?;
 
             let (indices, texts): (Vec<usize>, Vec<String>) = targets.into_iter().unzip();
-            let vecs = embedder
-                .embed_sparse_document_batch(&texts, model_name)
-                .await?;
-            ensure_batch_len(
-                vecs.len(),
-                indices.len(),
-                model_name,
-                "embed_sparse_document_batch",
-            )?;
-            for (idx, sparse_vec) in indices.into_iter().zip(vecs) {
-                add_point_vector(
-                    &mut upsert.points[idx],
-                    vector_name,
-                    VectorValue::Sparse {
-                        indices: sparse_vec.indices,
-                        values: sparse_vec.values,
-                    },
-                )?;
+            let values = sparse_document_values(embedder, texts, model_name).await?;
+            for (idx, value) in indices.into_iter().zip(values) {
+                add_point_vector(&mut upsert.points[idx], vector_name, value)?;
             }
         }
         EmbeddingSpec::Hybrid {
@@ -287,25 +264,10 @@ async fn resolve_single_embedding_spec(
 
             let (sparse_indices, sparse_texts): (Vec<usize>, Vec<String>) =
                 sparse_targets.into_iter().unzip();
-            let sparse_vecs = embedder
-                .embed_sparse_document_batch(&sparse_texts, s_model)
-                .await?;
-            ensure_batch_len(
-                sparse_vecs.len(),
-                sparse_indices.len(),
-                s_model,
-                "embed_sparse_document_batch",
-            )?;
-            for (idx, sparse_vec) in sparse_indices.into_iter().zip(sparse_vecs) {
+            let sparse_values = sparse_document_values(embedder, sparse_texts, s_model).await?;
+            for (idx, value) in sparse_indices.into_iter().zip(sparse_values) {
                 let point = &mut upsert.points[idx];
-                add_point_vector(
-                    point,
-                    s_vec_name,
-                    VectorValue::Sparse {
-                        indices: sparse_vec.indices,
-                        values: sparse_vec.values,
-                    },
-                )?;
+                add_point_vector(point, s_vec_name, value)?;
             }
         }
         EmbeddingSpec::MultiVector {
@@ -651,4 +613,38 @@ fn add_point_vector(
             Ok(())
         }
     }
+}
+
+/// Document-side sparse values for `texts`: a server-side inference
+/// `Document` when the embedder delegates `model` to the backend (Qdrant's
+/// `qdrant/bm25`), otherwise the embedder's own sparse vectors.
+async fn sparse_document_values(
+    embedder: &dyn Embedder,
+    texts: Vec<String>,
+    model: &str,
+) -> Result<Vec<VectorValue>, QqlError> {
+    if let Some(server_model) = embedder.server_side_sparse_model(model) {
+        return Ok(texts
+            .into_iter()
+            .map(|text| VectorValue::Document {
+                text,
+                model: Some(server_model.clone()),
+                options: Vec::new(),
+            })
+            .collect());
+    }
+    let vecs = embedder.embed_sparse_document_batch(&texts, model).await?;
+    ensure_batch_len(
+        vecs.len(),
+        texts.len(),
+        model,
+        "embed_sparse_document_batch",
+    )?;
+    Ok(vecs
+        .into_iter()
+        .map(|v| VectorValue::Sparse {
+            indices: v.indices,
+            values: v.values,
+        })
+        .collect())
 }

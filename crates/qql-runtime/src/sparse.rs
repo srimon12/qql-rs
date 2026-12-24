@@ -1,4 +1,4 @@
-//! Re-export shared sparse BM25 from `qql-embed`.
+//! Re-export transport-neutral sparse vector types from `qql-embed`.
 
 pub use qql_embed::SparseVector;
 pub use qql_embed::sparse::*;

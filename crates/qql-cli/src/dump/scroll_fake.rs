@@ -100,6 +100,7 @@ impl QdrantOps for FakeScrollOps {
             return Ok(BackendResponse {
                 data: ExecData::ShardKeys(Vec::new()),
                 telemetry: None,
+                batch_error: None,
             });
         }
         let PlannedOperation::Scroll { request, .. } = op else {
@@ -128,11 +129,13 @@ impl QdrantOps for FakeScrollOps {
                 }),
                 collection: None,
                 vector: None,
+                prefetch: None,
             })
             .collect();
         Ok(BackendResponse {
             data: ExecData::Hits(hits),
             telemetry: None,
+            batch_error: None,
         })
     }
 

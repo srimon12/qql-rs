@@ -12,6 +12,10 @@
 //! parsing, schema reading, telemetry, and normalization come from
 //! [`qql_protocol`], shared with the native runtime.
 
+// Node/Python/WASM binding API is documented in the generated SDK artifacts
+// (`index.d.ts`, `.pyi`, TypeScript definitions), not in rustdoc.
+#![allow(missing_docs)]
+
 #[cfg(all(feature = "client", target_arch = "wasm32"))]
 mod analyze;
 #[cfg(all(feature = "client", target_arch = "wasm32"))]
@@ -84,6 +88,13 @@ export interface ExecResponse {
   message: string;
   data: unknown | null;
   telemetry?: ServerTelemetry | null;
+  batch_error?: QueryBatchError | null;
+}
+
+export interface QueryBatchError {
+  code: "point_not_found" | "not_found" | "bad_request" | "other";
+  message: string;
+  point_id?: number | string;
 }
 
 export interface ExecutionReport {

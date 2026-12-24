@@ -14,6 +14,8 @@
 //!   (`wait`, `timeout`, `consistency`) so `qql convert` can recover `WAIT`
 //!   and `PARAMS`. A trailing `/` is stripped from the recorded path;
 //!   forwarding always uses the original URI.
+//! - Requests the upstream rejects (non-2xx status) are forwarded unchanged
+//!   but not recorded, so failed calls never become QQL in `--qql-out`.
 //! - Non-JSON bodies are forwarded but not recorded (a wrapped line must hold
 //!   JSON to stay convertible). Bodyless collection and quota routes
 //!   (`SHOW`, `DROP COLLECTION`, `DROP INDEX`) are recorded with no `body`.
@@ -32,7 +34,7 @@ use axum::response::Response;
 pub struct RecordOptions {
     /// Address to listen on (the app keeps pointing here).
     pub listen: SocketAddr,
-    /// Upstream Qdrant base URL to forward to (e.g. `http://127.0.0.1:6334`).
+    /// Upstream Qdrant REST base URL to forward to (e.g. `http://127.0.0.1:6333`).
     pub target: String,
     /// JSONL capture file (created/appended, fsynced per line).
     pub out: PathBuf,
@@ -245,7 +247,14 @@ async fn proxy(State(rec): State<Arc<Recorder>>, req: Request) -> Response {
         Err(e) => return error_response(StatusCode::BAD_GATEWAY, &format!("upstream error: {e}")),
     };
     let recorded_path = record_path(&path);
-    if should_record(&recorded_path, &body) {
+    if !status.is_success() && in_record_scope(&recorded_path) {
+        // A rejected request is not a valid capture: replaying it would emit
+        // QQL that Qdrant already refused. Forward the error, record nothing.
+        eprintln!(
+            "{method} {recorded_path} -> {} (not recorded: upstream rejected the request)",
+            status.as_u16()
+        );
+    } else if should_record(&recorded_path, &body) {
         let json = if body.is_empty() {
             None
         } else {

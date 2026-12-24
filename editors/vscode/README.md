@@ -14,9 +14,9 @@
 
 ## Features
 
-### Language support (QQL 1.8 / Qdrant 1.19)
+### Language support (QQL 1.9 / Qdrant 1.20)
 
-Highlights and completions cover the full QQL 1.8 surface, including:
+Highlights and completions cover the full QQL 1.9 surface, including the Qdrant 1.20 generation:
 
 | Feature | Example |
 |---------|---------|
@@ -32,9 +32,23 @@ Highlights and completions cover the full QQL 1.8 surface, including:
 | MATCH PREFIX | `WHERE title MATCH PREFIX 'Comp'` |
 | SLICE sampling | `WHERE SLICE (4, 1)` |
 | Per-query IDF | `PARAMS (idf = 'global')` or `PARAMS (idf = WHERE tenant_id = 'acme')` |
-| TurboQuant datatype | `datatype = 'turbo4'` (aliases `t4`, `f32`, `f16`, `u8`) |
+| Turbo datatypes | `datatype = 'turbo8'` (also `turbo4`, `turbo16`; aliases `t4`, `t8`, `t16`, `f32`, `f16`, `u8`); dense `memory = 'pinned'` is rejected |
+| TurboQuant 8-bit | `WITH QUANTIZATION (type = 'turbo', bits = 8)` |
+| PiPNN HNSW build | `WITH HNSW (indexing_algorithm = 'auto', indexing_effort = 'high')` |
+| ID tracker placement | `WITH PARAMS (id_tracker_memory = 'cached')` |
+| Strict-mode tenant filter | `WITH STRICT_MODE (require_tenant_filter = true)` |
+| Nested payload index | `CREATE INDEX … FOR price TYPE float WITH (nested = 'offers')` |
+| MATCH SUBSTRING | `WHERE sku MATCH SUBSTRING 'XL-'` |
+| Weighted fusion | `QUERY FUSION DBSF … PARAMS (weights = [0.75, 0.25])` (`rrf_weights` alias on RRF) |
+| Batch error isolation | `BATCH { … } PARAMS (on_error = 'fail_query')` |
 | Keyword prefix index | `CREATE INDEX … TYPE keyword WITH (prefix = true)` |
 | Payload envelope suffix | `UPSERT INTO docs VALUES {id: 1, vector: [0.1]} WITH PAYLOAD {id: 'legacy', vector: 'v1'}` |
+
+Qdrant 1.21 adds no new QQL keywords, so grammar generation and the highlighted keyword set
+are unchanged: `PARAMS (with_prefetch_scores = true)`, `PARAMS (max_sparse_dims = N)`, and
+`WITH PARAMS (rescoring_strategy = 'auto' | 'by_segment' | 'by_shard')` ride existing bags.
+Rebuild the bundled parser (`npm run build:wasm`) from current `crates/qql-wasm` so live
+diagnostics accept and plan the 1.21 keys and validation guards.
 
 ### Syntax Highlighting
 
@@ -103,7 +117,7 @@ Also available from the editor title bar and right-click **QQL** submenu.
 
 ### Status Bar
 
-Shows `✓ QQL 1.8 · N` when valid, or `✗ QQL 1.8` with the error code on failure. The active params profile is appended (`· acme`) when one is selected. Click to re-analyze (or pick a profile when `qql.paramProfiles` is configured).
+Shows `✓ QQL 1.9 · N` when valid, or `✗ QQL 1.9` with the error code on failure. The active params profile is appended (`· acme`) when one is selected. Click to re-analyze (or pick a profile when `qql.paramProfiles` is configured).
 
 ### Quick Fixes & error links
 
@@ -125,10 +139,10 @@ Jump from a CTE reference in `PREFETCH (…)` back to its `name AS (` definition
 - **Contextual follow-ups** — after `QUERY` suggest modes; after `FUSION` suggest `RRF`/`DBSF`; after `TYPE` suggest index types; …
 - **Collection names** harvested from the current file
 - **CTE names** suggested inside `PREFETCH`
-- **Snippets** for hybrid, CTE fusion, rerank, recommend, DDL, shards (keyword + numeric), quotas, ALTER vector/sparse diffs, WAIT durability, `:name` params, MATCH PREFIX, SLICE, memory placement, …
+- **Snippets** for hybrid, CTE fusion, rerank, recommend, DDL, shards (keyword + numeric), quotas, ALTER vector/sparse diffs, WAIT durability, `:name` params, MATCH PREFIX / MATCH SUBSTRING, SLICE, memory placement, native BM25 (`AS TEXT` + `scoring = 'bm25'`), PiPNN HNSW controls, Turbo datatypes + TurboQuant `bits = 8`, nested payload indexes, weighted RRF/DBSF fusion, batch `on_error`, …
 - Full keyword list still available for filter-as-you-type
 
-Snippet prefixes (Insert Snippet): `qnearest`, `qhybrid`, `qcte`, `qcreate`, `qcreatemem`, `qupsert`, `qcross`, `qcount`, `qrecommend`, `qquota`, `qsetquota`, `qprefix`, `qslice`, `qalter`, `qaltersparse`, `qalterhnsw`, `qshardnum`, `qshardkeynum`, `qparams`.
+Snippet prefixes (Insert Snippet): `qnearest`, `qhybrid`, `qcte`, `qcreate`, `qcreatemem`, `qupsert`, `qcross`, `qcount`, `qfacet`, `qrecommend`, `qquota`, `qsetquota`, `qprefix`, `qslice`, `qalter`, `qaltersparse`, `qalterhnsw`, `qbm25`, `qbm25index`, `qidf`, `qidftenant`, `qindexprefix`, `qshardnum`, `qshardkeynum`, `qparams`, `qsubstring`, `qpipnn`, `qturbo`, `qnestedindex`, `qweights`, `qonerror` (plus aliases such as `qsearch`, `qrrf`, `qbind`, `qwrrf`, `qbatch`).
 
 ### Query parameters (`:name` / `?`)
 
@@ -198,7 +212,7 @@ Commands (`explain`, `compile`, `curl`, `AST`) call the same WASM surface (`expl
 
 ## Requirements
 
-- VS Code 1.85+
+- VS Code 1.138+
 - No extra runtime deps — WASM is bundled
 
 ---
@@ -219,7 +233,7 @@ VSIX binaries are **not** committed to the repo. Build one locally or download f
 code --install-extension qql-lang-*.vsix --force
 ```
 
-Extension packaging version is in `package.json` (**0.4.2**). It ships the QQL **1.7** WASM parser from this monorepo (crate version need not match the VSIX version). Note: the checked-in WASM binary may still reflect an older parse surface until rebuilt with `wasm-pack`; TextMate / keyword artifacts stay in sync with the grammar via `qql-grammar-gen generate` without a WASM rebuild, and `npm test` holds the bundle against the full language corpus (canonical formats + invalid-case codes from `language/v1/fixtures`), so staleness fails CI instead of shipping.
+Extension packaging version is in `package.json` (**0.6.0**), synchronized with the workspace release; the bundled WASM parser's package version matches it after a rebuild with `wasm-pack`. It ships the QQL **1.9** WASM parser from this monorepo. Note: the checked-in WASM binary may still reflect an older parse surface until rebuilt with `wasm-pack`; TextMate / keyword artifacts stay in sync with the grammar via `qql-grammar-gen generate` without a WASM rebuild, and `npm test` holds the bundle against the 1.9 language corpus (canonical formats + invalid-case codes from `language/v1/fixtures`), so staleness fails CI instead of shipping. Rebuild `editors/vscode/wasm` with `wasm-pack` after core parser changes (for example 1.21 validation guards) so live diagnostics match the current checkout; CI compares the bundled export surface against a fresh build.
 
 ### Build from source
 

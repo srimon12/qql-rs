@@ -85,6 +85,12 @@ pub(crate) async fn execute_create_collection(
             .map(|n| u32_param(n, "replication_factor"))
             .transpose()?,
         on_disk_payload: params.and_then(|p| p.on_disk_payload),
+        id_tracker: params
+            .and_then(|p| p.id_tracker.as_ref())
+            .and_then(|tracker| tracker.memory)
+            .map(|memory| qdrant::IdTrackerParams {
+                memory: Some(memory_to_proto(memory)),
+            }),
         payload: params
             .and_then(|p| p.payload.as_ref())
             .and_then(|payload| payload.memory)
@@ -102,6 +108,15 @@ pub(crate) async fn execute_create_collection(
         sharding_method: request.sharding_method.map(|method| match method {
             qql_plan::ShardingMethod::Custom => qdrant::ShardingMethod::Custom as i32,
             qql_plan::ShardingMethod::Auto => qdrant::ShardingMethod::Auto as i32,
+        }),
+        rescoring_strategy: request.rescoring_strategy.map(|strategy| match strategy {
+            qql_plan::RescoringStrategy::Auto => qdrant::RescoringStrategy::RescoringAuto as i32,
+            qql_plan::RescoringStrategy::BySegment => {
+                qdrant::RescoringStrategy::RescoringBySegment as i32
+            }
+            qql_plan::RescoringStrategy::ByShard => {
+                qdrant::RescoringStrategy::RescoringByShard as i32
+            }
         }),
         wal_config: request
             .wal_config
@@ -186,6 +201,15 @@ pub(crate) async fn execute_update_collection(
             .as_ref()
             .map(|s| super::ddl::strict_mode_config_from_plan(s))
             .transpose()?,
+        rescoring_strategy: request.rescoring_strategy.map(|strategy| match strategy {
+            qql_plan::RescoringStrategy::Auto => qdrant::RescoringStrategy::RescoringAuto as i32,
+            qql_plan::RescoringStrategy::BySegment => {
+                qdrant::RescoringStrategy::RescoringBySegment as i32
+            }
+            qql_plan::RescoringStrategy::ByShard => {
+                qdrant::RescoringStrategy::RescoringByShard as i32
+            }
+        }),
         metadata: request
             .metadata
             .as_ref()
@@ -300,6 +324,7 @@ pub(crate) async fn execute_list_collections(
     Ok(BackendResponse {
         data: ExecData::Collections(resp.collections.into_iter().map(|c| c.name).collect()),
         telemetry,
+        batch_error: None,
     })
 }
 
@@ -321,6 +346,7 @@ pub(crate) async fn execute_get_collection(
     Ok(BackendResponse {
         data: ExecData::Collection(collection_info_from_grpc(&info)),
         telemetry,
+        batch_error: None,
     })
 }
 
@@ -355,5 +381,6 @@ pub(crate) async fn execute_list_shard_keys(
     Ok(BackendResponse {
         data: ExecData::ShardKeys(keys),
         telemetry,
+        batch_error: None,
     })
 }

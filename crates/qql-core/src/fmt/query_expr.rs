@@ -354,6 +354,7 @@ pub(crate) fn render_vector_target(target: &VectorTarget) -> String {
         out.push_str(match kind {
             VectorKind::Dense => " AS DENSE",
             VectorKind::Sparse => " AS SPARSE",
+            VectorKind::Text => " AS TEXT",
         });
     }
     out
@@ -391,12 +392,21 @@ pub(crate) fn render_search_params(params: &SearchParams) -> String {
     if let Some(value) = params.indexed_only {
         parts.push(format!("indexed_only = {}", value));
     }
+    if let Some(value) = params.max_sparse_dims {
+        parts.push(format!("max_sparse_dims = {}", value));
+    }
     if let Some(value) = params.rrf_k {
         parts.push(format!("rrf_k = {}", value));
     }
-    if let Some(values) = &params.rrf_weights {
+    if let Some(value) = params.bm25_k {
+        parts.push(format!("bm25_k = {}", render_f64(value)));
+    }
+    if let Some(value) = params.bm25_b {
+        parts.push(format!("bm25_b = {}", render_f64(value)));
+    }
+    if let Some(values) = &params.weights {
         parts.push(format!(
-            "rrf_weights = [{}]",
+            "weights = [{}]",
             values
                 .iter()
                 .map(|v| render_f64(*v))
@@ -431,6 +441,12 @@ pub(crate) fn render_search_params(params: &SearchParams) -> String {
             "consistency = {}",
             render_read_consistency(consistency)
         ));
+    }
+    if let Some(value) = params.with_prefetch_scores {
+        parts.push(format!("with_prefetch_scores = {}", value));
+    }
+    if let Some(mode) = params.on_error {
+        parts.push(format!("on_error = '{}'", mode.as_str()));
     }
     parts.join(", ")
 }

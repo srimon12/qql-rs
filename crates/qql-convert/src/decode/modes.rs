@@ -129,6 +129,28 @@ pub(crate) fn rrf_params(obj: &json::Obj, path: &str) -> Result<RrfParams, Conve
     })
 }
 
+/// Decode `{"dbsf": {weights?}}` (Qdrant 1.20.3 weighted DBSF).
+pub(crate) fn dbsf_params(obj: &json::Obj, path: &str) -> Result<RrfParams, ConvertError> {
+    let dbsf_path = child(path, "dbsf");
+    let dbsf = json::object(json::required(obj, "dbsf", path)?, &dbsf_path)?;
+    for key in dbsf.keys() {
+        if key != "weights" {
+            return Err(invalid(child(&dbsf_path, key), "unknown dbsf parameter"));
+        }
+    }
+    let weights = match dbsf.get("weights").filter(|v| !v.is_null()) {
+        None => None,
+        Some(value) => Some(
+            json::array(value, &child(&dbsf_path, "weights"))?
+                .iter()
+                .enumerate()
+                .map(|(i, w)| json::f64_at(w, &index(&child(&dbsf_path, "weights"), i)))
+                .collect::<Result<Vec<f64>, _>>()?,
+        ),
+    };
+    Ok(RrfParams { k: None, weights })
+}
+
 /// Decode `{"formula": Expression, "defaults": {…}}`.
 pub(crate) fn formula_query(obj: &json::Obj, path: &str) -> Result<QueryExpr, ConvertError> {
     let f_path = child(path, "formula");

@@ -3,45 +3,59 @@
 //! Types in this module are the boundary between QQL compilation and a Qdrant
 //! transport adapter. They deliberately do not depend on generated OpenAPI or
 //! protobuf types. Query hits live on [`crate::response::SearchHit`]; this
-//! module holds collection metadata used by `USING` resolution and dump.
+//! module holds collection metadata used by `USING` resolution, dump, and
+//! migrate.
+//!
+//! Every config section a `CREATE COLLECTION` can set is typed with the same
+//! `qql_plan` structs the DDL lowering uses (HNSW, optimizers, quantization,
+//! WAL, strict mode, sparse index), so REST, gRPC, and edge fill one shape and
+//! `qql dump` / `qql migrate` re-emit it through the AST.
 //!
 //! # Deliberate JSON
 //!
-//! Collection-level [`CollectionSchema::hnsw`] / [`CollectionSchema::optimizers`]
-//! / [`CollectionSchema::quantization`] are typed plan configs. What stays
-//! `serde_json` is intentional:
-//!
-//! - [`VectorSpec::hnsw`] / [`VectorSpec::quantization`] /
-//!   [`VectorSpec::multivector`] and [`SparseVectorSpec::index`]: per-vector
-//!   config fragments Qdrant owns and dump re-emits verbatim.
-//! - [`PayloadIndexSpec::params`]: Qdrant's payload-index parameter union.
+//! - [`VectorSpec::multivector`]: Qdrant's multivector fragment (one comparator).
+//! - [`PayloadIndexSpec::params`]: Qdrant's payload-index parameter union,
+//!   decoded fail-closed when DDL is emitted.
+//! - [`CollectionSchema::metadata`]: user-owned free-form JSON.
 //! - Formula `DEFAULTS`: the expression engine takes JSON values directly
 //!   (`qql-edge`'s formula lowering converts the typed plan tree at the
 //!   boundary).
 //! - REST request/response bodies (`qql_plan::Route`, [`crate::rest`]):
 //!   the wire format itself.
+//!
+//! # No fabricated defaults
+//!
+//! A distance or payload index type the backend did not report is kept
+//! verbatim (an empty string when absent) and DDL emission rejects it.
+//! Readers never invent `Cosine` or `keyword`.
 
-use qql_plan::{HnswConfig, OptimizersConfig, QuantizationConfig};
+use qql_plan::{
+    HnswConfig, OptimizersConfig, QuantizationConfig, SparseIndexParams, StrictModeConfig,
+    WalConfig,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 /// One dense vector definition from collection config.
 ///
 /// `name == None` means Qdrant's default unnamed vector.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct VectorSpec {
     /// Vector name; `None` for the unnamed default vector.
     pub name: Option<String>,
     /// Vector dimension.
     pub size: u64,
     /// Distance metric as reported by Qdrant (e.g. `Cosine`, `Dot`).
+    ///
+    /// Kept verbatim; empty when the backend omitted it. DDL emission
+    /// rejects unknown or empty values instead of assuming `Cosine`.
     pub distance: String,
     /// Per-vector HNSW overrides (`hnsw_config`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub hnsw: Option<serde_json::Map<String, serde_json::Value>>,
+    pub hnsw: Option<HnswConfig>,
     /// Per-vector quantization config (`quantization_config`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub quantization: Option<serde_json::Value>,
+    pub quantization: Option<QuantizationConfig>,
     /// Multivector (ColBERT) config (`multivector_config`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub multivector: Option<serde_json::Map<String, serde_json::Value>>,
@@ -62,8 +76,12 @@ pub struct PayloadIndexSpec {
     /// Payload field path the index is built on.
     pub field: String,
     /// Indexed data type (e.g. `keyword`, `integer`, `datetime`).
+    ///
+    /// Kept verbatim (lowercased); empty when the backend omitted it. DDL
+    /// emission rejects unknown or empty values instead of assuming `keyword`.
     pub data_type: String,
-    /// Extra index parameters (e.g. full-text analyzer settings).
+    /// Extra index parameters in OpenAPI `PayloadSchemaParams` shape (e.g.
+    /// text `tokenizer` / `stemmer` / `stopwords` / `nested`).
     #[serde(default)]
     pub params: serde_json::Map<String, serde_json::Value>,
     /// Whether this is a tenant index (`is_tenant`).
@@ -86,19 +104,34 @@ pub struct CollectionParamsSpec {
     /// Payload memory placement (`params.payload.memory`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub payload_memory: Option<String>,
+    /// Point-id tracker memory placement (`params.id_tracker.memory`, Qdrant 1.20).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id_tracker_memory: Option<String>,
     /// Shard replication factor (`replication_factor`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub replication_factor: Option<u64>,
+    /// Replicas that must acknowledge a write (`write_consistency_factor`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub write_consistency_factor: Option<u64>,
+    /// Replicas queried in parallel for reads (`read_fan_out_factor`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_fan_out_factor: Option<u64>,
+    /// Delay between read fan-out attempts in ms (`read_fan_out_delay_ms`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub read_fan_out_delay_ms: Option<u64>,
+    /// Quantized rescoring strategy (`rescoring_strategy`, Qdrant 1.21).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rescoring_strategy: Option<String>,
 }
 
 /// A named sparse vector definition from collection config.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct SparseVectorSpec {
     /// Sparse vector name as declared on the collection.
     pub name: String,
     /// Sparse index settings (`index`), e.g. on-disk placement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub index: Option<serde_json::Map<String, serde_json::Value>>,
+    pub index: Option<SparseIndexParams>,
     /// Optional modifier (`modifier`, e.g. `idf` for server-side BM25 IDF).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modifier: Option<String>,
@@ -131,6 +164,15 @@ pub struct CollectionSchema {
     /// Collection-level quantization config (`quantization_config`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub quantization: Option<QuantizationConfig>,
+    /// Write-ahead-log config (`wal_config`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wal: Option<WalConfig>,
+    /// Strict-mode limits (`strict_mode_config`, incl. `require_tenant_filter`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub strict_mode: Option<StrictModeConfig>,
+    /// User metadata attached to the collection (`metadata`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<serde_json::Map<String, serde_json::Value>>,
 }
 
 /// Transport-neutral collection metadata consumed by the executor.
@@ -170,7 +212,11 @@ pub fn schema_from_rest_result(result: &serde_json::Value) -> CollectionSchema {
         .and_then(|v| v.as_object())
     {
         // Unnamed default vector: { "size": N, "distance": "Cosine" }
-        if vectors.contains_key("size") && vectors.contains_key("distance") {
+        // A bare `VectorParams` has a numeric `size`; a named map holds objects.
+        if vectors
+            .get("size")
+            .is_some_and(serde_json::Value::is_number)
+        {
             let vec_obj = serde_json::Value::Object(vectors.clone());
             if let Some(spec) = extract_vector_spec(None, &vec_obj) {
                 schema.vectors.push(spec);
@@ -202,7 +248,7 @@ pub fn schema_from_rest_result(result: &serde_json::Value) -> CollectionSchema {
                 .get("modifier")
                 .and_then(|m| m.as_str())
                 .map(String::from);
-            let index = cfg.get("index").and_then(|i| i.as_object()).cloned();
+            let index = cfg.get("index").and_then(parse_config);
             schema.sparse_vectors.push(SparseVectorSpec {
                 name: name.clone(),
                 index,
@@ -220,28 +266,30 @@ pub fn schema_from_rest_result(result: &serde_json::Value) -> CollectionSchema {
             .map(String::from);
         schema.params.on_disk_payload = p.get("on_disk_payload").and_then(|v| v.as_bool());
         schema.params.replication_factor = p.get("replication_factor").and_then(|v| v.as_u64());
-        schema.params.payload_memory = result
-            .get("config")
-            .and_then(|c| c.get("params"))
-            .and_then(|p| p.get("payload"))
-            .and_then(|payload| payload.get("memory"))
-            .and_then(|v| v.as_str())
-            .map(str::to_string);
+        schema.params.write_consistency_factor =
+            p.get("write_consistency_factor").and_then(|v| v.as_u64());
+        schema.params.read_fan_out_factor = p.get("read_fan_out_factor").and_then(|v| v.as_u64());
+        schema.params.read_fan_out_delay_ms =
+            p.get("read_fan_out_delay_ms").and_then(|v| v.as_u64());
+        schema.params.payload_memory = nested_memory(p, "payload");
+        schema.params.id_tracker_memory = nested_memory(p, "id_tracker");
     }
 
     if let Some(payload_schema) = result.get("payload_schema").and_then(|s| s.as_object()) {
         for (field, meta) in payload_schema {
+            // Kept verbatim (empty when absent): DDL emission rejects it
+            // rather than silently rebuilding the field as `keyword`.
             let data_type = meta
                 .get("data_type")
                 .and_then(|t| t.as_str())
                 .or_else(|| meta.get("type").and_then(|t| t.as_str()))
-                .unwrap_or("keyword")
+                .unwrap_or_default()
                 .to_ascii_lowercase();
 
             let mut params_map = serde_json::Map::new();
             if let Some(obj) = meta.get("params").and_then(|p| p.as_object()) {
                 for (k, v) in obj {
-                    if k != "type" {
+                    if k != "type" && !v.is_null() {
                         params_map.insert(k.clone(), v.clone());
                     }
                 }
@@ -269,6 +317,17 @@ pub fn schema_from_rest_result(result: &serde_json::Value) -> CollectionSchema {
             .or_else(|| config_obj.get("optimizers_config"))
             .and_then(parse_config);
         schema.quantization = config_obj.get("quantization_config").and_then(parse_config);
+        schema.wal = config_obj.get("wal_config").and_then(parse_config);
+        schema.strict_mode = config_obj.get("strict_mode_config").and_then(parse_config);
+        schema.metadata = config_obj
+            .get("metadata")
+            .and_then(|m| m.as_object())
+            .filter(|m| !m.is_empty())
+            .cloned();
+        schema.params.rescoring_strategy = config_obj
+            .get("rescoring_strategy")
+            .and_then(|v| v.as_str())
+            .map(String::from);
     }
 
     schema
@@ -281,6 +340,15 @@ pub fn schema_from_rest_result(result: &serde_json::Value) -> CollectionSchema {
 /// the same leniency the previous map filters had.
 fn parse_config<T: DeserializeOwned>(value: &serde_json::Value) -> Option<T> {
     serde_json::from_value(value.clone()).ok()
+}
+
+/// ˋparams.<section>.memoryˋ (ˋpayloadˋ / ˋid_trackerˋ) as a string.
+fn nested_memory(params: &serde_json::Value, section: &str) -> Option<String> {
+    params
+        .get(section)
+        .and_then(|s| s.get("memory"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string)
 }
 
 fn is_pseudo_vector_key(name: &str) -> bool {
@@ -298,13 +366,15 @@ fn is_pseudo_vector_key(name: &str) -> bool {
 
 fn extract_vector_spec(name: Option<String>, cfg: &serde_json::Value) -> Option<VectorSpec> {
     let size = cfg.get("size").and_then(|s| s.as_u64())?;
+    // Verbatim (empty when absent); DDL emission rejects it instead of
+    // assuming `Cosine`.
     let distance = cfg
         .get("distance")
         .and_then(|d| d.as_str())
-        .unwrap_or("Cosine")
+        .unwrap_or_default()
         .to_string();
-    let hnsw = cfg.get("hnsw_config").and_then(|h| h.as_object()).cloned();
-    let quantization = cfg.get("quantization_config").cloned();
+    let hnsw = cfg.get("hnsw_config").and_then(parse_config);
+    let quantization = cfg.get("quantization_config").and_then(parse_config);
     let multivector = cfg
         .get("multivector_config")
         .and_then(|m| m.as_object())
@@ -356,6 +426,7 @@ mod tests {
                 "hnsw_config": {"m": 16, "ef_construct": 100, "unknown": 1},
                 "optimizer_config": {"deleted_threshold": 0.2, "unknown": 2},
                 "quantization_config": {"scalar": {"type": "int8"}},
+                "rescoring_strategy": "by_shard",
             },
             "payload_schema": {
                 "tenant_id": {"data_type": "keyword", "params": {"is_tenant": true}},
@@ -382,6 +453,7 @@ mod tests {
                     "on_disk_payload": true,
                     "payload_memory": "cold",
                     "replication_factor": 2,
+                    "rescoring_strategy": "by_shard",
                 },
                 "hnsw": {"m": 16, "ef_construct": 100},
                 "optimizers": {"deleted_threshold": 0.2},

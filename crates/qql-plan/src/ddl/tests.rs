@@ -83,6 +83,35 @@ fn create_index() {
 }
 
 #[test]
+fn create_text_index_with_bm25_scoring_and_code_tokenizer() {
+    let stmt = parse_stmt(
+        "CREATE INDEX ON COLLECTION repo FOR source TYPE text WITH (tokenizer = 'code', scoring = 'bm25');",
+    );
+    let Stmt::CreateIndex(ref ci) = stmt else {
+        panic!()
+    };
+    let req = lower_create_index(ci).unwrap();
+    let rest = serde_json::to_value(create_index_rest_body(&req)).unwrap();
+    assert_eq!(rest["field_schema"]["type"], "text");
+    assert_eq!(rest["field_schema"]["tokenizer"], "code");
+    assert_eq!(
+        rest["field_schema"]["scoring"],
+        serde_json::json!({"type": "bm25"})
+    );
+
+    let stmt = parse_stmt(
+        "CREATE INDEX ON COLLECTION repo FOR source TYPE text WITH (scoring = 'tfidf');",
+    );
+    let Stmt::CreateIndex(ref ci) = stmt else {
+        panic!()
+    };
+    assert_eq!(
+        lower_create_index(ci).unwrap_err().code,
+        "QQL-PLAN-INDEX-OPTION"
+    );
+}
+
+#[test]
 fn create_index_without_options_uses_type_string() {
     let stmt = parse_stmt("CREATE INDEX ON COLLECTION docs FOR tag TYPE keyword;");
     let Stmt::CreateIndex(ref ci) = stmt else {
@@ -741,4 +770,42 @@ fn lower_sparse_default_modifier_is_idf() {
     let req = lower_create_collection(cc).unwrap();
     let json = rest_json!(&req);
     assert_eq!(json["sparse_vectors"]["bm25"]["modifier"], "idf");
+}
+
+#[test]
+fn rescoring_strategy_create_and_alter() {
+    let create_stmt = parse_stmt(
+        "CREATE COLLECTION docs (dense VECTOR(4, COSINE)) WITH PARAMS (rescoring_strategy = 'by_shard');",
+    );
+    let Stmt::CreateCollection(ref cc) = create_stmt else {
+        panic!()
+    };
+    let create_req = lower_create_collection(cc).unwrap();
+    let create_json = rest_json!(&create_req);
+    assert_eq!(create_json["rescoring_strategy"], "by_shard");
+
+    let alter_stmt =
+        parse_stmt("ALTER COLLECTION docs WITH PARAMS (rescoring_strategy = 'by_segment');");
+    let Stmt::AlterCollection(ref ac) = alter_stmt else {
+        panic!()
+    };
+    let alter_req = lower_alter_collection(ac).unwrap();
+    let alter_json = serde_json::to_value(&alter_req).unwrap();
+    assert_eq!(alter_json["rescoring_strategy"], "by_segment");
+}
+
+#[test]
+fn sparse_turbo_datatype_rejected_at_plan_time() {
+    let mut stmt = parse_stmt("CREATE COLLECTION docs (bm25 SPARSE);");
+    let Stmt::CreateCollection(ref mut cc) = stmt else {
+        panic!()
+    };
+    cc.sparse_vectors[0].index = Some(Box::new(qql_core::ast::SparseIndexConfig {
+        full_scan_threshold: None,
+        on_disk: None,
+        memory: None,
+        datatype: Some(qql_core::ast::VectorDatatype::Turbo8),
+    }));
+    let err = lower_create_collection(cc).unwrap_err();
+    assert!(err.message.contains("Turbo"), "{err}");
 }

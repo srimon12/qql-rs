@@ -312,6 +312,24 @@ fn trait_create_collection_rejects_sharding_and_params() {
             .expect_err("replication params must fail closed on the trait path");
         assert_eq!(error.code, "QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS");
 
+        let mut rescored = request.clone();
+        rescored.rescoring_strategy = Some(qql_plan::RescoringStrategy::ByShard);
+        let error = backend
+            .create_collection(collection, &rescored)
+            .await
+            .expect_err("rescoring_strategy must fail closed on the trait path");
+        assert_eq!(error.code, "QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS");
+
+        let update = qql_plan::UpdateCollectionRequest {
+            rescoring_strategy: Some(qql_plan::RescoringStrategy::ByShard),
+            ..Default::default()
+        };
+        let error = backend
+            .update_collection(collection, &update)
+            .await
+            .expect_err("rescoring_strategy update must fail closed on the trait path");
+        assert_eq!(error.code, "QQL-EDGE-UNSUPPORTED-ALTER-PARAMS");
+
         backend
             .create_collection(collection, &request)
             .await
@@ -1196,6 +1214,86 @@ fn acorn_params_execute_on_edge() {
     });
 }
 
+/// `with_prefetch_scores` runs on edge: the flag reaches `qdrant-edge` 0.10
+/// and each hit carries one typed result per PREFETCH stage.
+#[test]
+fn with_prefetch_scores_executes_on_edge() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("test runtime");
+    runtime.block_on(async {
+        let dir = temp_dir("prefetch-scores");
+        let _ = std::fs::remove_dir_all(&dir);
+        let backend = EdgeQdrant::new(&dir, false);
+        seed_docs(&backend).await;
+
+        let query = plan_one(
+            "QUERY FUSION RRF FROM docs \
+             PREFETCH (QUERY [1.0, 0.0, 0.0] USING dense LIMIT 1, \
+                       QUERY [0.0, 1.0, 0.5] USING dense LIMIT 2) \
+             PARAMS (with_prefetch_scores = true) LIMIT 3",
+        );
+        let response = backend
+            .execute_planned(&query)
+            .await
+            .expect("with_prefetch_scores query must execute offline");
+        let ExecData::Hits(hits) = &response.data else {
+            panic!("expected typed hits, got {:?}", response.data);
+        };
+        assert_eq!(hits.len(), 3);
+        for hit in hits {
+            let prefetch = hit
+                .prefetch
+                .as_ref()
+                .expect("prefetch scores present for every hit");
+            assert_eq!(prefetch.len(), 2);
+            match hit.id {
+                PlanPointId::Number(1) => {
+                    assert!(
+                        matches!(&prefetch[0], Some(result) if result.score == Some(1.0)),
+                        "id 1 prefetch 0: {prefetch:?}"
+                    );
+                    assert!(prefetch[1].is_none(), "id 1 missing from prefetch 1");
+                }
+                PlanPointId::Number(2) => {
+                    let expected = 1.0 / 1.25f64.sqrt();
+                    assert!(prefetch[0].is_none(), "id 2 missing from prefetch 0");
+                    assert!(
+                        matches!(&prefetch[1], Some(result) if result.score.is_some_and(|score| (score - expected).abs() < 1e-5)),
+                        "id 2 prefetch 1: {prefetch:?}"
+                    );
+                }
+                PlanPointId::Number(3) => {
+                    assert!(prefetch[0].is_none(), "id 3 missing from prefetch 0");
+                    assert!(
+                        matches!(&prefetch[1], Some(result) if result.score.is_some_and(|score| score > 0.0)),
+                        "id 3 prefetch 1: {prefetch:?}"
+                    );
+                }
+                ref other => panic!("unexpected hit id {other:?}"),
+            }
+        }
+
+        let disabled = plan_one(
+            "QUERY FUSION RRF FROM docs \
+             PREFETCH (QUERY [1.0, 0.0, 0.0] USING dense LIMIT 1, \
+                       QUERY [0.0, 1.0, 0.5] USING dense LIMIT 2) LIMIT 3",
+        );
+        let response = backend
+            .execute_planned(&disabled)
+            .await
+            .expect("default query without flag executes");
+        let ExecData::Hits(hits) = &response.data else {
+            panic!("expected typed hits, got {:?}", response.data);
+        };
+        assert!(hits.iter().all(|hit| hit.prefetch.is_none()));
+
+        backend.close().await.expect("close edge backend");
+        let _ = std::fs::remove_dir_all(dir);
+    });
+}
+
 /// `ALTER COLLECTION` applies the qdrant-edge config setters and persists
 /// them; params / quantization / excluded optimizer keys stay fail-closed
 /// per field.
@@ -1243,7 +1341,7 @@ fn alter_collection_applies_engine_config() {
             let shard = backend.open_shard("docs").await.expect("open shard");
             let config = shard.config();
             assert_eq!(config.hnsw_config().m, 32, "partial ALTER must keep m");
-            assert_eq!(config.hnsw_config().ef_construct, 200);
+            assert_eq!(config.hnsw_config().ef_construct(), 200);
             assert_eq!(config.optimizers().indexing_threshold, Some(500));
             assert_eq!(config.optimizers().deleted_threshold, Some(0.3));
         }
@@ -1255,7 +1353,7 @@ fn alter_collection_applies_engine_config() {
             let shard = reopened.open_shard("docs").await.expect("reopen shard");
             let config = shard.config();
             assert_eq!(config.hnsw_config().m, 32);
-            assert_eq!(config.hnsw_config().ef_construct, 200);
+            assert_eq!(config.hnsw_config().ef_construct(), 200);
             assert_eq!(config.optimizers().indexing_threshold, Some(500));
             assert_eq!(config.optimizers().deleted_threshold, Some(0.3));
         }
@@ -1380,7 +1478,7 @@ fn alter_collection_applies_per_vector_hnsw_diff() {
             let hnsw = dense.hnsw_config.expect("per-vector HNSW");
             assert_eq!(hnsw.m, 32);
             // Unset diff fields inherit the collection-wide value.
-            assert_eq!(hnsw.ef_construct, 64);
+            assert_eq!(hnsw.ef_construct(), 64);
             assert!(
                 config
                     .vectors
@@ -1408,7 +1506,7 @@ fn alter_collection_applies_per_vector_hnsw_diff() {
                 .and_then(|params| params.hnsw_config)
                 .expect("per-vector HNSW");
             assert_eq!(hnsw.m, 32, "partial diff keeps m");
-            assert_eq!(hnsw.ef_construct, 200);
+            assert_eq!(hnsw.ef_construct(), 200);
         }
 
         backend.close().await.expect("close edge backend");
@@ -1422,7 +1520,7 @@ fn alter_collection_applies_per_vector_hnsw_diff() {
                 .and_then(|params| params.hnsw_config)
                 .expect("persisted per-vector HNSW");
             assert_eq!(hnsw.m, 32);
-            assert_eq!(hnsw.ef_construct, 200);
+            assert_eq!(hnsw.ef_construct(), 200);
         }
 
         for (query, key) in [

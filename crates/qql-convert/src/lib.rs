@@ -38,6 +38,7 @@
 
 mod bare;
 mod convert;
+mod ddl_ast;
 mod decode;
 mod endpoint;
 mod json;
@@ -46,6 +47,7 @@ mod shell;
 mod snippet;
 
 pub use convert::{convert, convert_stmts, convert_stmts_with, convert_with};
+pub use ddl_ast::{create_collection_stmt, create_index_stmt};
 use std::fmt;
 
 /// Resolves a curl `@file` body from a path.

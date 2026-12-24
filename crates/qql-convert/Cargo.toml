@@ -6,7 +6,6 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Qdrant REST JSON to QQL statement converter"
 documentation = "https://docs.rs/qql-convert"
 readme = "README.md"

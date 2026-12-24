@@ -26,6 +26,26 @@ pub fn lower_query_expr(expr: &QueryExpr) -> Result<QueryVariant, QqlError> {
     Ok(match expr {
         QueryExpr::Nearest {
             input, using, mmr, ..
+        } if using.as_ref().and_then(|t| t.kind) == Some(qql_core::ast::VectorKind::Text) => {
+            if mmr.is_some() {
+                return Err(crate::validate::query_kind_error(
+                    "MMR is not supported with a native text query (AS TEXT)",
+                ));
+            }
+            match input {
+                QueryInput::Text { text, .. } => QueryVariant::Text(TextQuery {
+                    query: text.clone(),
+                    bm25: None,
+                }),
+                _ => {
+                    return Err(crate::validate::query_kind_error(
+                        "USING <field> AS TEXT accepts only a TEXT '…' query input",
+                    ));
+                }
+            }
+        }
+        QueryExpr::Nearest {
+            input, using, mmr, ..
         } => {
             let mut nearest = lower_query_input(input);
             if let PlanQueryInput::Document { model, .. } = &mut nearest
@@ -296,6 +316,17 @@ pub(crate) fn lower_query_request_with_ctes(
 ) -> Result<QueryRequest, QqlError> {
     let (with_payload, with_vector) = lower_output_selector(&query.output);
     let (query_variant, using, prefetch) = build_query_with_prefetch(query, ctes)?;
+    let with_prefetch_scores = query
+        .params
+        .as_ref()
+        .and_then(|params| params.with_prefetch_scores);
+    if with_prefetch_scores == Some(true) && prefetch.is_empty() {
+        return Err(QqlError::validation(
+            "QQL-VALIDATION-WITH-PREFETCH-SCORES",
+            "with_prefetch_scores = true requires at least one PREFETCH",
+            None,
+        ));
+    }
 
     let (timeout, consistency) = lower_request_opts(query.params.as_ref());
     Ok(QueryRequest {
@@ -311,6 +342,7 @@ pub(crate) fn lower_query_request_with_ctes(
             Some(p) => lower_search_params(p)?,
             None => None,
         },
+        with_prefetch_scores,
         score_threshold: query.score_threshold,
         with_payload,
         with_vector,
@@ -442,6 +474,20 @@ mod tests {
     }
 
     #[test]
+    fn max_sparse_dims_serializes_and_rejects_exact() {
+        let json = parse_route(
+            "QUERY TEXT 'hello' MODEL 'e5' FROM docs USING bm25 PARAMS (max_sparse_dims = 64) LIMIT 5;",
+        );
+        assert_eq!(json["params"]["max_sparse_dims"], 64);
+
+        let err = qql_core::parser::Parser::parse(
+            "QUERY TEXT 'hello' MODEL 'e5' FROM docs USING bm25 PARAMS (max_sparse_dims = 64, exact = true) LIMIT 5;",
+        )
+        .unwrap_err();
+        assert!(err.message.contains("max_sparse_dims"), "{err}");
+    }
+
+    #[test]
     fn idf_serializes_global_and_corpus() {
         let global =
             parse_route("QUERY TEXT 'hello' MODEL 'e5' FROM docs PARAMS (idf = 'global') LIMIT 5;");
@@ -507,6 +553,75 @@ mod tests {
         );
         // Body params only for HNSW etc. — absent when only request-level opts.
         assert!(body.get("params").is_none() || body["params"].as_object().unwrap().is_empty());
+    }
+
+    #[test]
+    fn with_prefetch_scores_is_top_level_request_field() {
+        let json = parse_route(
+            "QUERY FUSION RRF FROM docs PREFETCH (QUERY TEXT 'x' MODEL 'e5' FROM docs USING dense LIMIT 5) \
+             PARAMS (with_prefetch_scores = true, hnsw_ef = 16) LIMIT 5;",
+        );
+        assert_eq!(json["with_prefetch_scores"], true);
+        assert_eq!(json["params"]["hnsw_ef"], 16);
+        assert!(json["params"].get("with_prefetch_scores").is_none());
+        assert!(json["prefetch"][0].get("with_prefetch_scores").is_none());
+
+        let omitted = parse_route(
+            "QUERY FUSION RRF FROM docs PREFETCH (QUERY TEXT 'x' MODEL 'e5' FROM docs USING dense LIMIT 5) LIMIT 5;",
+        );
+        assert!(omitted.get("with_prefetch_scores").is_none());
+
+        let hybrid = parse_route(
+            "QUERY HYBRID TEXT 'x' MODEL 'bge' DENSE dense SPARSE sparse FUSION RRF \
+             FROM docs PARAMS (with_prefetch_scores = true) LIMIT 10;",
+        );
+        assert_eq!(hybrid["with_prefetch_scores"], true);
+        assert_eq!(hybrid["prefetch"].as_array().map(Vec::len), Some(2));
+    }
+
+    #[test]
+    fn with_prefetch_scores_validates_placement() {
+        for (source, code) in [
+            (
+                "QUERY TEXT 'x' MODEL 'e5' FROM docs USING dense PARAMS (with_prefetch_scores = true) LIMIT 5;",
+                "QQL-VALIDATION-WITH-PREFETCH-SCORES",
+            ),
+            (
+                "QUERY TEXT 'x' MODEL 'e5' FROM docs PARAMS (with_prefetch_scores = true) GROUP BY topic LIMIT 5;",
+                "QQL-VALIDATION-WITH-PREFETCH-SCORES",
+            ),
+            (
+                "QUERY CROSS RERANK TEXT 'q' MODEL 'm' ON FIELD body FROM docs \
+                 PREFETCH (QUERY TEXT 'c' FROM docs LIMIT 5) \
+                 PARAMS (with_prefetch_scores = true) LIMIT 10;",
+                "QQL-VALIDATION-WITH-PREFETCH-SCORES",
+            ),
+            (
+                "QUERY FUSION RRF FROM docs PREFETCH (QUERY TEXT 'x' MODEL 'e5' FROM docs USING dense PARAMS (with_prefetch_scores = false) LIMIT 5) LIMIT 5;",
+                "QQL-PLAN-PREFETCH-PARAMS",
+            ),
+            (
+                "QUERY CROSS RERANK TEXT 'q' MODEL 'm' ON FIELD body FROM docs PREFETCH (QUERY TEXT 'c' FROM docs PARAMS (with_prefetch_scores = false) LIMIT 5) LIMIT 10;",
+                "QQL-PLAN-PREFETCH-PARAMS",
+            ),
+            (
+                "BATCH { QUERY [0.1] FROM docs LIMIT 1; } PARAMS (with_prefetch_scores = true)",
+                "QQL-VALIDATION-BATCH-PARAMS",
+            ),
+            (
+                "BATCH { DELETE FROM docs WHERE id = 1; } PARAMS (with_prefetch_scores = true)",
+                "QQL-VALIDATION-BATCH-PARAMS",
+            ),
+        ] {
+            let err = plan(&Parser::parse(source).unwrap()).unwrap_err();
+            assert_eq!(err.code, code, "{source}: {err:?}");
+        }
+
+        // False without prefetch is a harmless explicit request flag.
+        let json = parse_route(
+            "QUERY TEXT 'x' MODEL 'e5' FROM docs USING dense PARAMS (with_prefetch_scores = false) LIMIT 5;",
+        );
+        assert_eq!(json["with_prefetch_scores"], false);
     }
 
     #[test]
@@ -1139,6 +1254,56 @@ mod tests {
         .unwrap())
         .unwrap_err();
         assert_eq!(err.code, "QQL-PLAN-PREFETCH-PARAMS", "{err:?}");
+    }
+
+    #[test]
+    fn native_text_query_lowers_to_rest_text_query() {
+        let json = parse_route("QUERY TEXT 'vector db' FROM docs USING body AS TEXT LIMIT 5;");
+        assert_eq!(json["query"], serde_json::json!({"text": "vector db"}));
+        assert_eq!(json["using"], "body");
+        assert!(json.get("params").is_none_or(|p| p.get("bm25_k").is_none()));
+
+        let json = parse_route(
+            "QUERY TEXT 'vector db' FROM docs USING body AS TEXT PARAMS (bm25_k = 1.5, bm25_b = 0.5) LIMIT 5;",
+        );
+        assert_eq!(
+            json["query"],
+            serde_json::json!({"text": {"query": "vector db", "scoring": {"bm25": {"k": 1.5, "b": 0.5}}}})
+        );
+
+        let json = parse_route(
+            "QUERY FUSION RRF FROM docs PREFETCH (QUERY TEXT 'q' USING body AS TEXT PARAMS (bm25_b = 0.25) LIMIT 20) LIMIT 5;",
+        );
+        assert_eq!(
+            json["prefetch"][0]["query"],
+            serde_json::json!({"text": {"query": "q", "scoring": {"bm25": {"b": 0.25}}}})
+        );
+        assert_eq!(json["prefetch"][0]["using"], "body");
+    }
+
+    #[test]
+    fn native_text_query_rejects_misuse() {
+        for (source, code) in [
+            (
+                "QUERY TEXT 'x' MODEL 'e5' FROM docs USING dense PARAMS (bm25_k = 1.2) LIMIT 5;",
+                "QQL-VALIDATION-SEARCH-PARAM",
+            ),
+            (
+                "QUERY TEXT 'x' MODEL 'e5' FROM docs USING body AS TEXT LIMIT 5;",
+                "QQL-PLAN-VECTOR-KIND",
+            ),
+            (
+                "QUERY [0.1, 0.2] FROM docs USING body AS TEXT LIMIT 5;",
+                "QQL-PLAN-VECTOR-KIND",
+            ),
+            (
+                "QUERY RECOMMEND POSITIVE (1, 2) FROM docs USING body AS TEXT LIMIT 5;",
+                "QQL-PLAN-VECTOR-KIND",
+            ),
+        ] {
+            let err = plan(&Parser::parse(source).unwrap()).unwrap_err();
+            assert_eq!(err.code, code, "{source}: {err:?}");
+        }
     }
 
     #[test]

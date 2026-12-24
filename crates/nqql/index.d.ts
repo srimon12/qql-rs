@@ -36,10 +36,16 @@ export class ScoredPoint {
   text: string | null;
   collection: string | null;
   vector: unknown | null;
+  prefetch: Array<PrefetchResult | null> | null;
   shard_key: string | number | bigint | null;
   get(key: string, defaultValue?: unknown): unknown;
   withoutPayload(): ScoredPoint;
   [key: string]: unknown;
+}
+
+export interface PrefetchResult {
+  score: number | null;
+  prefetch?: Array<PrefetchResult | null> | null;
 }
 
 export interface ExecResponse {
@@ -49,7 +55,33 @@ export interface ExecResponse {
   data: unknown | null;
   /** Server telemetry when the backend reported it; absent otherwise. */
   telemetry?: ServerTelemetry | null;
+  /**
+   * Typed per-query failure of a `BATCH { … } PARAMS (on_error = 'fail_query')`
+   * member (Qdrant 1.20.3). Present only on a failed member, which reports
+   * `ok: false`, `data: null`, and
+   * `message: "QQL-BATCH-QUERY-ERROR [<code>]: <message>"`; absent otherwise.
+   */
+  batch_error?: QueryBatchError | null;
 }
+
+/**
+ * Error of a single failed query in a batch (Qdrant 1.20.3 `QueryBatchError`).
+ * `point_id` is the missing point when `code` is `"point_not_found"` and is
+ * omitted otherwise. Integers above 2^53 − 1 arrive as `bigint`, like other
+ * point IDs in this SDK.
+ */
+export interface QueryBatchError {
+  code: QueryBatchErrorCode;
+  message: string;
+  point_id?: number | string | bigint;
+}
+
+/** Category of a single failed query in a batch. */
+export type QueryBatchErrorCode =
+  | "point_not_found"
+  | "not_found"
+  | "bad_request"
+  | "other";
 
 export interface HardwareUsage {
   cpu: number;
@@ -175,43 +207,6 @@ export interface HttpEmbedderOptions {
   rerank_api_key?: string;
   rerankModel?: string;
   rerank_model?: string;
-  /** Client-side BM25 `k1` for the local sparse document encoder (default 1.2;
-   * write-path only — does not change query weights or server-side inference) */
-  bm25K1?: number;
-  bm25_k1?: number;
-  /** Client-side BM25 `b` length normalization in [0, 1] (default 0.75) */
-  bm25B?: number;
-  bm25_b?: number;
-  /** Client-side BM25 expected average document length in tokens (default 256) */
-  bm25AvgLen?: number;
-  bm25_avg_len?: number;
-  /** BM25 text-processing language, e.g. "spanish" (default "english") */
-  bm25Language?: string;
-  bm25_language?: string;
-  /** BM25 tokenizer: "word" | "whitespace" | "prefix" (default "word") */
-  bm25Tokenizer?: string;
-  bm25_tokenizer?: string;
-  /** Lowercase before matching (default true) */
-  bm25Lowercase?: boolean;
-  bm25_lowercase?: boolean;
-  /** Lucene ASCII folding before lowercasing (default false) */
-  bm25AsciiFolding?: boolean;
-  bm25_ascii_folding?: boolean;
-  /** Custom stopwords replacing the language default ([] disables) */
-  bm25Stopwords?: string[];
-  bm25_stopwords?: string[];
-  /** Additional language stopword lists merged with bm25Stopwords. */
-  bm25StopwordsLanguages?: string[];
-  bm25_stopwords_languages?: string[];
-  /** Stemmer override ("none" disables; a language name overrides) */
-  bm25Stemmer?: string;
-  bm25_stemmer?: string;
-  /** Drop tokens shorter than this many chars */
-  bm25MinTokenLen?: number;
-  bm25_min_token_len?: number;
-  /** Drop over-long tokens on the document path */
-  bm25MaxTokenLen?: number;
-  bm25_max_token_len?: number;
 }
 
 export class HttpEmbedder {
@@ -236,19 +231,6 @@ export class HttpEmbedder {
   rerankEndpoint: string;
   rerankApiKey: string;
   rerankModel: string;
-  /** Client-side BM25 document encoder knobs (undefined = engine default). */
-  bm25K1?: number;
-  bm25B?: number;
-  bm25AvgLen?: number;
-  bm25Language?: string;
-  bm25Tokenizer?: string;
-  bm25Lowercase?: boolean;
-  bm25AsciiFolding?: boolean;
-  bm25Stopwords?: string[];
-  bm25StopwordsLanguages?: string[];
-  bm25Stemmer?: string;
-  bm25MinTokenLen?: number;
-  bm25MaxTokenLen?: number;
 }
 
 export class Client {
@@ -320,6 +302,10 @@ export function compile(
   params?: Record<string, unknown> | unknown[],
 ): CompiledRoute;
 export function explain(query: string): string;
+/** Format a QQL string (one statement or a semicolon-delimited script) into
+ * canonical form — parity with `qql-wasm` `formatQuery` and `qql fmt`.
+ * Preserves comments and blank lines; throws on invalid source. */
+export function formatQuery(query: string): string;
 export function explainStmt(stmt: Stmt): string;
 /** Substitute `:name` (object) or `?` (array) placeholders into a query string
  * or Stmt. Stmt inputs return a bound Stmt (a string when `truncateVectors`). */

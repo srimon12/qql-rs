@@ -19,9 +19,13 @@ Qdrant" hint.
 |---|:---:|---|
 | Parser, planner, explain | yes | identical to remote |
 | Dense nearest search | yes | HNSW, single-threaded per shard |
-| Sparse search (BM25) | yes | default, Qdrant `qdrant/bm25`-compatible; real ONNX with `sparse_model` |
+| Sparse search (BM25) | yes | default `qdrant/bm25` via `qdrant-edge` `EdgeBm25`; real ONNX with `sparse_model` |
+| Native full-text BM25 | yes | `CREATE INDEX … TYPE text WITH (scoring = 'bm25')` + `QUERY TEXT '…' USING <field> AS TEXT` with optional `PARAMS (bm25_k, bm25_b)`; `qdrant-edge` `0.10.0`, no embedding |
 | Hybrid dense + sparse | yes | front-form or tail-form `USING HYBRID` |
-| Fusion RRF / DBSF | yes | plain `FUSION RRF` uses `k = 2`; parameterized form honors `PARAMS (rrf_k, rrf_weights)` |
+| Fusion RRF / DBSF | partial | plain `FUSION RRF` uses `k = 2`; parameterized form honors `PARAMS (rrf_k, weights)` (`rrf_weights` alias). Weighted `FUSION DBSF` fails `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS` (per-prefetch DBSF weights are not mapped to the engine yet) |
+| `PARAMS (with_prefetch_scores = true\|false)` | yes | `qdrant-edge` 0.10.0; same recursive `prefetch` hit tree as REST/gRPC (Qdrant 1.21) |
+| `PARAMS (max_sparse_dims)` | no | `QQL-EDGE-QUERY` (not supported by the edge backend yet) |
+| `rescoring_strategy` | no | create-time `QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS`; `ALTER` `QQL-EDGE-UNSUPPORTED-ALTER-PARAMS` |
 | MMR | yes | dense only |
 | Recommend | partial | `best_score` and `sum_scores` only |
 | Context / Discover | yes | requires embeddable inputs |
@@ -35,18 +39,21 @@ Qdrant" hint.
 | CTEs / prefetch | yes | `WITH … PREFETCH` |
 | Cross rerank | yes | client-side, host cross-encoder model |
 | Score threshold, offset/limit | yes | |
-| `PARAMS (hnsw_ef, exact, acorn, quantization, indexed_only, idf)` | yes | including per-query sparse IDF corpora and ACORN filtered search |
-| Payload filters | yes | comparisons, `IN`, `BETWEEN`, `MATCH` / `MATCH PREFIX`, `SLICE`, geo, `NESTED`, … |
+| `PARAMS (hnsw_ef, exact, acorn, quantization, indexed_only, idf, bm25_k, bm25_b, with_prefetch_scores)` | yes | including per-query sparse IDF corpora, ACORN filtered search, native text-query BM25 `k` / `b`, and prefetch score trees |
+| Payload filters | yes | comparisons, `IN`, `BETWEEN`, `MATCH` / `MATCH PREFIX` / `MATCH SUBSTRING`, `SLICE`, geo, `NESTED`, … |
 | `UPSERT` with auto-embedding | yes | dense, sparse, multi, image |
 | `DELETE` / payload / vector operations | yes | by id or filter |
 | `CREATE/DROP COLLECTION` | yes | |
 | Create-time per-vector engine config | yes | `WITH VECTOR` (storage/datatype), `WITH HNSW`, `WITH QUANTIZATION`, `WITH SPARSE` all lower onto the engine config; `memory` tiers map to the engine's RAM/mmap switch |
 | Background optimization | no | `qql edge optimize` runs the blocking optimizer loop; `prevent_unoptimized` defers point visibility until it runs |
 | Remote → edge snapshot seed | yes | `qql edge bootstrap` streams a server shard snapshot (config + built HNSW + quantized data); snapshot *creation* is remote-side only |
-| WAL capacity tuning | yes | Rust (`LocalExecutorOptions::wal_segment_capacity`), CLI (`--wal-segment-mb`), Python (`wal_segment_mb`), Node (`walSegmentMb`); qdrant-edge 0.8's own Python binding cannot set it |
-| `CREATE/DROP INDEX` | yes | keyword (incl. `prefix`), integer, float, bool, geo, text, datetime, uuid |
+| WAL capacity tuning | yes | Rust (`LocalExecutorOptions::wal_segment_capacity`), CLI (`--wal-segment-mb`), Python (`wal_segment_mb`), Node (`walSegmentMb`); the upstream Python binding cannot set it |
+| `CREATE/DROP INDEX` | yes | keyword (incl. `prefix`), integer, float, bool, geo, text (incl. `scoring = 'bm25'`, `tokenizer = 'code'`), datetime, uuid; `nested = '<path>'` wires to the payload index JSON path (an unparsable path fails `QQL-EDGE-CONFIG`) |
 | `SHOW COLLECTIONS` / `SHOW COLLECTION` | yes | |
-| Query/update batching | partial | `BATCH { ... }` fans out, not a native batch RPC |
+| Query/update batching | partial | `BATCH { ... }` fans out, not a native batch RPC; `PARAMS (on_error = 'fail_batch')` runs natively, `'fail_query'` fails `QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR`. Prefetch scores stay on member queries (a `BATCH` header rejects them) |
+| PiPNN `HNSW (indexing_algorithm, indexing_effort)` | no | `QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM` (not mapped to qdrant-edge yet) |
+| `turbo4` / `turbo8` / `turbo16` vector `datatype` | yes | maps to qdrant-edge 0.10.0 `VectorStorageDatatype::Turbo4` / `Turbo8` / `Turbo16`; sparse vectors never accept Turbo datatypes |
+| `WITH STRICT_MODE` (incl. `require_tenant_filter`) | no | `QQL-EDGE-UNSUPPORTED-STRICT-MODE` |
 | `GROUP BY` | yes | qdrant-edge grouping driver; `LIMIT`/`OFFSET` map to groups/`group_offset` |
 | `GROUP BY … LOOKUP FROM` | no | `QQL-EDGE-UNSUPPORTED-GROUP-LOOKUP` (no lookup collection) |
 | `SHARD` routing / custom sharding | no | `QQL-EDGE-UNSUPPORTED-SHARD` |
@@ -159,6 +166,24 @@ QUERY ORDER BY year DESC FROM docs LIMIT 10;
 ```
 {% /qqlExample %}
 
+{% qqlExample title="Per-prefetch scores (Qdrant 1.21) run offline" %}
+```sql
+WITH
+  dense AS (QUERY 'edge search' USING dense LIMIT 20),
+  scan AS (QUERY 'edge search' USING sparse LIMIT 20)
+QUERY FUSION RRF
+FROM docs
+PREFETCH (dense, scan)
+PARAMS (with_prefetch_scores = true)
+LIMIT 10;
+```
+{% /qqlExample %}
+
+Each hit carries a `prefetch` array aligned to the two request prefetches;
+`null` means the point was absent from that stage and `{"score": null}` means
+it was present without a score. See [Prefetch
+scores](/docs/language/queries/#prefetch-scores-qdrant-121).
+
 {% qqlExample title="Grouped search" %}
 ```sql
 QUERY 'x' FROM docs USING dense GROUP BY category LIMIT 5;
@@ -231,7 +256,16 @@ the feature, the reason, and a remediation hint.
 | `QQL-EDGE-UNSUPPORTED-QUOTA` | `SHOW QUOTAS` / `SET QUOTA` (cluster REST `/quotas` only) |
 | `QQL-EDGE-UNSUPPORTED-RECOMMEND-STRATEGY` | `RECOMMEND STRATEGY average_vector` |
 | `QQL-EDGE-UNSUPPORTED-POINT-REF` | point-id-only inputs (need materialized vectors) |
-| `QQL-EDGE-UNSUPPORTED-FORMULA-FUNCTION` | `MAX` / `MIN` / `ACOSH` formula functions; qdrant-edge 0.8 has no such `Expression` variants |
+| `QQL-EDGE-UNSUPPORTED-FORMULA-FUNCTION` | `MAX` / `MIN` / `ACOSH` formula functions (not mapped to the engine yet) |
+| `QQL-EDGE-UNSUPPORTED-TIMEOUT` | `PARAMS (timeout = ...)` |
+| `QQL-EDGE-UNSUPPORTED-CONSISTENCY` | `PARAMS (consistency = ...)` |
+| `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS` | weighted `FUSION DBSF` (`PARAMS (weights = [...])`; weighted RRF works) |
+| `QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR` | `BATCH ... PARAMS (on_error = 'fail_query')` (`fail_batch` works) |
+| `QQL-EDGE-UNSUPPORTED-INDEXING-ALGORITHM` | PiPNN `HNSW (indexing_algorithm / indexing_effort)` |
+| `QQL-EDGE-UNSUPPORTED-STRICT-MODE` | `WITH STRICT_MODE` (including `require_tenant_filter`) |
+| `QQL-EDGE-UNSUPPORTED-WAL` | per-collection `WITH WAL` |
+| `QQL-EDGE-UNSUPPORTED-METADATA` | `WITH METADATA` |
+| `QQL-EDGE-UNSUPPORTED-CROSS-RERANK` | `QUERY CROSS RERANK` without a host pair scorer |
 | `QQL-EDGE-UNSUPPORTED-ROUTE` | any other unmapped projection |
 | `QQL-EDGE-INVALID-POINT-ID` | non-integer, non-UUID string point IDs |
 
@@ -282,6 +316,8 @@ embedded by the configured model work; point-id-only inputs fail with
 transports and are rejected offline with `QQL-EDGE-UNSUPPORTED-TIMEOUT` and
 `QQL-EDGE-UNSUPPORTED-CONSISTENCY`. `hnsw_ef`, `exact`, `acorn` (with
 `max_selectivity`), `quantization`, and `indexed_only` are honored.
+`with_prefetch_scores` is honored on `qdrant-edge` 0.10.0; `max_sparse_dims`
+is rejected with `QQL-EDGE-QUERY`.
 
 ## Transport
 

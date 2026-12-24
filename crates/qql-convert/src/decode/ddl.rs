@@ -37,6 +37,7 @@ pub(crate) fn create_collection(
             "write_consistency_factor",
             "on_disk_payload",
             "payload",
+            "id_tracker",
             "hnsw_config",
             "optimizers_config",
             "quantization_config",
@@ -45,6 +46,7 @@ pub(crate) fn create_collection(
             "metadata",
             "read_fan_out_factor",
             "read_fan_out_delay_ms",
+            "rescoring_strategy",
         ],
     )?;
     let vectors = decode_vectors(obj.get("vectors"), &child(path, "vectors"))?;
@@ -145,8 +147,10 @@ fn params_used(params: &qql_core::ast::CollectionParamsConfig) -> bool {
         || params.read_fan_out_delay_ms.is_some()
         || params.on_disk_payload.is_some()
         || params.payload_memory.is_some()
+        || params.id_tracker_memory.is_some()
         || params.shard_number.is_some()
         || params.sharding_method.is_some()
+        || params.rescoring_strategy.is_some()
 }
 
 /// Whether any collection config block was set.
@@ -182,6 +186,7 @@ pub(crate) fn alter_collection(
             "sparse_vectors",
             "strict_mode_config",
             "metadata",
+            "rescoring_strategy",
         ],
     )?;
     let mut config = CollectionConfig {
@@ -211,6 +216,25 @@ pub(crate) fn alter_collection(
             value,
             &child(path, "params"),
         )?));
+    }
+    if let Some(strategy) = config::rescoring_strategy(obj, path)? {
+        if let Some(params) = config.params.as_deref_mut() {
+            params.rescoring_strategy = Some(strategy);
+        } else {
+            config.params = Some(Box::new(qql_core::ast::CollectionParamsConfig {
+                replication_factor: None,
+                write_consistency_factor: None,
+                read_fan_out_factor: None,
+                read_fan_out_delay_ms: None,
+                on_disk_payload: None,
+                payload_memory: None,
+                id_tracker_memory: None,
+                shard_number: None,
+                sharding_method: None,
+                shard_keys: None,
+                rescoring_strategy: Some(strategy),
+            }));
+        }
     }
     if let Some(value) = obj.get("quantization_config").filter(|v| !v.is_null()) {
         config.quantization_update = Some(Box::new(quantization::quantization_update(

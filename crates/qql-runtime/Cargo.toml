@@ -6,7 +6,6 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "QQL runtime and executor for Qdrant REST and gRPC"
 documentation = "https://docs.rs/qql"
 readme = "README.md"
@@ -46,7 +45,7 @@ tonic-prost-build = "0.14"
 protoc-bin-vendored = "3"
 
 [dev-dependencies]
-jsonschema = "0.60"
+jsonschema = "0.66"
 
 [lints]
 workspace = true

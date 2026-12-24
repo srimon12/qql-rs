@@ -175,6 +175,22 @@ fn test_contract_all_query_variants_match_openapi_json() {
         validate_ref(&openapi, "QueryRequest", &body);
     }
 
+    // `with_prefetch_scores` is a top-level QueryRequest field validated
+    // against OpenAPI, never part of the body `params` object.
+    {
+        let stmt = Parser::parse(
+            "QUERY FUSION RRF FROM docs PREFETCH (QUERY [0.1] FROM docs LIMIT 5) \
+             PARAMS (with_prefetch_scores = true) LIMIT 5;",
+        )
+        .unwrap();
+        let op = plan(&stmt).unwrap();
+        let r = to_rest_route(&op).expect("rest route");
+        let body = r.body_json().unwrap();
+        assert_eq!(body["with_prefetch_scores"], true);
+        assert!(body.get("params").is_none(), "{body}");
+        validate_ref(&openapi, "QueryRequest", &body);
+    }
+
     // CROSS RERANK is not a Qdrant Query body — plan only.
     {
         let stmt = Parser::parse(

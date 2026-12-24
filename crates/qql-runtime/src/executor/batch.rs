@@ -36,6 +36,7 @@ impl Executor {
                         message: error.to_string(),
                         data: None,
                         telemetry: None,
+                        batch_error: None,
                     });
                 }
             }
@@ -89,6 +90,7 @@ impl Executor {
                     message: e.to_string(),
                     data: None,
                     telemetry: None,
+                    batch_error: None,
                 });
                 continue;
             }
@@ -114,6 +116,7 @@ impl Executor {
                         message: e.to_string(),
                         data: None,
                         telemetry: None,
+                        batch_error: None,
                     });
                     continue;
                 }
@@ -135,6 +138,7 @@ impl Executor {
                         message: e.to_string(),
                         data: None,
                         telemetry: None,
+                        batch_error: None,
                     });
                     continue;
                 }
@@ -185,6 +189,7 @@ impl Executor {
                 message: error.to_string(),
                 data: None,
                 telemetry: None,
+                batch_error: None,
             }),
         }
         Ok(())
@@ -242,6 +247,7 @@ impl Executor {
                                 message: error.to_string(),
                                 data: None,
                                 telemetry: None,
+                                batch_error: None,
                             });
                         }
                     }
@@ -358,6 +364,7 @@ impl Executor {
                             message: error.to_string(),
                             data: None,
                             telemetry: None,
+                            batch_error: None,
                         });
                     }
                 }
@@ -408,6 +415,7 @@ impl Executor {
             wait,
             timeout,
             consistency,
+            on_error: batch_on_error,
         } = op
         else {
             return Err(QqlError::execution(
@@ -418,7 +426,8 @@ impl Executor {
         };
         match key {
             qql_plan::BatchKey::Query { collection, .. } => {
-                let (_, _, batch) = qql_plan::build_query_batch(operations)?;
+                let (_, _, mut batch) = qql_plan::build_query_batch(operations)?;
+                batch.on_error = *batch_on_error;
                 let expected = batch.searches.len();
                 match self
                     .client
@@ -445,6 +454,7 @@ impl Executor {
                                     message: error.to_string(),
                                     data: None,
                                     telemetry: None,
+                                    batch_error: None,
                                 });
                             }
                         }
@@ -486,6 +496,7 @@ impl Executor {
                                     message: error.to_string(),
                                     data: None,
                                     telemetry: None,
+                                    batch_error: None,
                                 });
                             }
                         }
@@ -530,6 +541,7 @@ impl Executor {
                     message: error.to_string(),
                     data: None,
                     telemetry: None,
+                    batch_error: None,
                 }),
             }
         }
@@ -548,6 +560,7 @@ impl Executor {
             message: transport_error.to_string(),
             data: None,
             telemetry: None,
+            batch_error: None,
         }
     }
 

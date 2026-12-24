@@ -1,7 +1,7 @@
 # qql-embed
 
-Shared embedding resolution: host-agnostic [`Embedder`] trait, local
-wire-compatible BM25, [`resolve_embeddings`], and schema
+Shared embedding resolution: host-agnostic [`Embedder`] trait, server-side
+`qdrant/bm25` delegation, [`resolve_embeddings`], and schema
 [`resolve_query_vector_kinds`].
 
 ## Proposition
@@ -19,9 +19,9 @@ every fallible method returns `Result<_, QqlError>`).
 ```rust
 pub trait Embedder: Send + Sync {
     async fn embed_dense(&self, text: &str, model: &str) -> Result<Vec<f32>>;
-    /// Sparse embedding for query text (default: local wire-compatible BM25, unit weights).
+    /// Sparse embedding for query text (server-side for `qdrant/bm25`; host model otherwise).
     async fn embed_sparse_query(&self, text: &str, model: &str) -> Result<SparseVector>;
-    /// Sparse embedding for document text (default: local wire-compatible BM25, tf saturation).
+    /// Sparse embedding for document text (server-side for `qdrant/bm25`; host model otherwise).
     async fn embed_sparse_document(&self, text: &str, model: &str) -> Result<SparseVector>;
     /// Batch document-side sparse embedding. Default loops `embed_sparse_document`.
     async fn embed_sparse_document_batch(
@@ -56,11 +56,9 @@ pub trait Embedder: Send + Sync {
 ```
 
 Dense embedding is **batched by model** when the target is single-vector dense.
-Sparse is role-split: queries embed with unit term weights
-(`embed_sparse_query`), documents with BM25 term-frequency saturation
-(`embed_sparse_document`) — both matching Qdrant's `qdrant/bm25` defaults
-(tunable via [`Embedder::bm25_params`](https://docs.rs/qql-embed), see
-[Local wire-compatible BM25](#local-wire-compatible-bm25)).
+Sparse is role-split (`embed_sparse_query` / `embed_sparse_document`) for
+host sparse models; `qdrant/bm25` is delegated to the server or Qdrant Edge
+(see [BM25](#bm25-native-text-query-or-server-side--edge-sparse)).
 Multivector defaults reject until the host opts in (`embed_multi`), as does
 image embedding (`embed_image`).
 
@@ -157,138 +155,25 @@ behavior never depends on a target literally being named `dense` or `sparse`.
 
 These constants are used only when materializing a new default topology.
 
-## Local wire-compatible BM25
+## BM25: native text query or server-side / Edge sparse
 
-Client-side BM25 that is **wire-compatible with Qdrant's `qdrant/bm25` model**:
-murmur3-32 token IDs (same hash the server uses), word tokenizer (split on
-non-alphanumeric), Unicode lowercasing, English stopword removal, and English
-snowball stemming — the server's documented defaults. Queries embed with unit
-term weights; documents with BM25 tf saturation (k1=1.2, b=0.75, avg_len=256).
-IDF is applied server-side via the sparse vector `modifier: idf`. No network,
-no model downloads. `MODEL 'qdrant/bm25'` (case-insensitive) and `MODEL
-'default'` both select this pipeline, which backs the default
-`Embedder::embed_sparse_query` / `embed_sparse_document` implementations.
+qql-embed has **no client-side BM25 encoder**. BM25 runs in Qdrant:
 
-```rust
-use qql_embed::sparse;
+- **Native text query** (Qdrant 1.20+): index a payload field with
+  `CREATE INDEX ON COLLECTION docs FOR body TYPE text WITH (scoring = 'bm25')`
+  and query it with `QUERY TEXT 'q' FROM docs USING body AS TEXT`, optionally
+  `PARAMS (bm25_k = 1.2, bm25_b = 0.75)`. Nothing is embedded; the planner
+  emits a `TextQuery` and resolution skips `AS TEXT` targets.
+- **Sparse `qdrant/bm25` vectors**: for a sparse target with model
+  `qdrant/bm25` (or the default sparse model), [`Embedder::server_side_sparse_model`]
+  returns the model name and the leg is sent as a server-side `Document`
+  (`{"text": …, "model": "qdrant/bm25"}`) instead of being embedded locally.
+  Qdrant Edge hosts answer `None` and encode with qdrant-edge's own
+  `EdgeBm25`. Other sparse models (SPLADE, BGE-M3) still use
+  `embed_sparse_query` / `embed_sparse_document`.
 
-let q = sparse::embed_query("quantum computing");    // unit weights
-let d = sparse::embed_document("quantum computing"); // tf saturation
-// q/d.indices: [u32; N], q/d.values: [f32; N]
-```
-
-### Tuning `k1`, `b`, `avg_len`
-
-`qql_embed::Bm25Params` makes the BM25 hyperparameters configurable:
-
-```rust
-use qql_embed::Bm25Params;
-
-// Defaults: 1.2 / 0.75 / 256 (Qdrant qdrant/bm25).
-let params = Bm25Params::new(1.2, 0.75, 8.0)?;
-let d = qql_embed::sparse::embed_document_with_params("short doc", &params);
-```
-
-This is a **client-side, write-path-only** setting:
-
-- It shapes **documents** only — `k1` controls tf saturation, `b` controls
-  length normalization, and `avg_len` is the expected average document length
-  in tokens. A wrong `avg_len` silently misjudges every document (rare terms
-  and long docs get the wrong normalization), so estimate it from the corpus
-  being written.
-- It does **not** change query-side weights (always unit) and does **not**
-  change server-side `qdrant/bm25` inference — the server keeps its own
-  defaults unless configured separately.
-- It is **not** a collection/wire setting: existing vectors keep the weights
-  they were written with. Re-ingest to apply a change.
-- Invalid values fail closed with `QQL-VALIDATION-CONFIG`: `k1 >= 0`
-  (`0` = binary weighting, like Qdrant's validator), `b` in `[0, 1]`,
-  `avg_len > 0`, all finite (NaN/±Inf rejected).
-
-Unset configuration is byte-identical to the previous hardcoded behavior
-(`Bm25Params::default()` == `1.2 / 0.75 / 256`).
-
-Host surfaces (numeric knobs everywhere; text knobs wherever the host
-exposes them — see each row):
-
-| Host | How to set |
-|---|---|
-| Rust | `qql_embed::Bm25Params` / `Bm25TextConfig`; `Embedder::bm25_params` / `bm25_text_config` overrides; `HttpEmbedderOptions { bm25_k1, …, bm25_language, bm25_tokenizer, … }`; `qql::config::QqlConfig.bm25_*`; `qql_edge::{LocalExecutorOptions, FastEmbedderOptions}` |
-| Python (`pyqql`) | `pyqql.HttpEmbedder(..., bm25_k1=, …, bm25_language=, bm25_tokenizer=, …)` or the `embedder={...}` dict keys |
-| Python (`pyqql-edge`) | `local_executor(..., bm25_k1=, …, bm25_language=, …)`, one-shot `execute`/`execute_async` kwargs, `http_executor(..., bm25_k1=, …, bm25_stopwords=, bm25_stemmer=, …)` |
-| Node (`nqql`) | `new Client({ embedder: { bm25K1, …, bm25Language, bm25Tokenizer, … } })` (snake_case aliases accepted) |
-| Node (`nqql-edge`) | `localExecutor(dir, { bm25K1, …, bm25Language, … })`, standalone `execute({ bm25K1, … })` |
-| CLIs | `qql config edge --bm25-k1/…/--bm25-language/--bm25-tokenizer/…` + `QQL_EDGE_BM25_*`; remote CLI config `~/.qql/config.json` `bm25_*` |
-| WASM | `client.setBm25Params(k1, b, avgLen)` + `client.setBm25Text({…})` |
-
-They only apply when the built-in local BM25 encoder is used. When an ONNX
-sparse model (SPLADE / BGE-M3) or a remote sparse endpoint is configured, sparse
-vectors come from that model and these parameters are inert.
-
-Vectors produced here can be mixed with server-side `qdrant/bm25` inference on
-the same collection (a golden test pins the exact server output from the
-Qdrant docs).
-
-### Text processing: languages, tokenizers, folding
-
-`qql_embed::Bm25TextConfig` mirrors Qdrant's `Bm25Config` option surface with
-the same defaults (word tokenizer, English, lowercase on, folding off,
-language stopwords/stemmer, no length limits):
-
-```rust
-use qql_embed::Bm25TextConfig;
-
-// Spanish pipeline: Spanish stopwords + Snowball stemmer, like Qdrant's
-// `options: {"language": "spanish"}`.
-let config = Bm25TextConfig::resolve(
-    None, None, None,
-    Some("spanish"),  // language (name or alias: "es", "zh", …)
-    None,             // tokenizer: word (default) | whitespace | prefix
-    None,             // lowercase (default true)
-    None,             // ascii_folding (default false)
-    None,             // stopwords: None = language default, Some(list) replaces
-    None,             // stemmer: None = default, Some("none") disables
-    None, None,       // min/max token length (chars)
-    None,             // extra stopwords languages merged with stopwords
-)?;
-let pipeline = config.pipeline();
-let d = pipeline.embed_document("La Máquina del Tiempo")?;
-```
-
-Thirty languages carry Qdrant's stopword lists; seventeen add a Snowball
-stemmer (Armenian and Tamil are explicit-stemmer-only, like Qdrant — no
-`language` variant, no stopword lists); the rest pass tokens through, exactly like Qdrant, whose stemmer
-defaults resolve per language the same way). ASCII folding uses Qdrant's
-Lucene-derived mapping. `multilingual` parses but fails closed at embed
-time — script-aware segmentation (`charabia`/`vaporetto`) is intentionally
-not a dependency of this lean core. The `qql-edge` engine path forwards the
-same knobs to Qdrant's real pipeline instead, and a cross-implementation
-test asserts both produce identical vectors.
-
-### Estimating `avg_len` from real data
-
-The `256` default assumes document-length text; titles and tags need far
-smaller values. `estimate_avg_len` measures the mean post-pipeline token
-count over real field texts — the same `doc_len` the formula consumes — and
-`Executor::estimate_bm25_avg_len(collection, field, sample)` samples it
-straight from a collection via `SCROLL`:
-
-```rust
-let estimate = executor
-    .estimate_bm25_avg_len("books", "title", 1000)
-    .await?
-    .expect("collection has title texts");
-// feed estimate.mean back into bm25_avg_len, then re-ingest to apply
-```
-
-`None` means the sample held no usable texts (keep the default rather than
-storing a meaningless zero).
-
-Like the server defaults, the default pipeline is **English-only** (snowball
-English stemmer + English stopwords). Other languages select
-`Bm25TextConfig` above; non-English corpora that need server-side inference
-should still use `qdrant/bm25` with explicit `language` / `stemmer` /
-`stopwords` options instead.
+The old `Bm25Params` / `Bm25TextConfig` / `bm25_*` host options and
+`estimate_bm25_avg_len` were removed without a deprecation shim.
 
 ## Known WASM limitation
 

@@ -23,6 +23,9 @@ pub(crate) fn lower_collection_params(
         payload: config.payload_memory.map(|memory| PayloadStorageParams {
             memory: Some(memory),
         }),
+        id_tracker: config.id_tracker_memory.map(|memory| IdTrackerParams {
+            memory: Some(memory),
+        }),
     }
 }
 
@@ -31,6 +34,21 @@ pub(crate) fn lower_sharding_method(method: &str) -> ShardingMethod {
         ShardingMethod::Custom
     } else {
         ShardingMethod::Auto
+    }
+}
+
+pub(crate) fn lower_rescoring_strategy(raw: &str) -> Result<RescoringStrategy, QqlError> {
+    if raw.eq_ignore_ascii_case("auto") {
+        Ok(RescoringStrategy::Auto)
+    } else if raw.eq_ignore_ascii_case("by_segment") {
+        Ok(RescoringStrategy::BySegment)
+    } else if raw.eq_ignore_ascii_case("by_shard") {
+        Ok(RescoringStrategy::ByShard)
+    } else {
+        Err(collection_config_error(
+            format!("rescoring_strategy must be 'auto', 'by_segment', or 'by_shard', got '{raw}'"),
+            None,
+        ))
     }
 }
 
@@ -138,6 +156,7 @@ pub(crate) fn lower_strict_mode_config(
         max_timeout: config_pair_positive_u64(pairs, "max_timeout")?,
         unindexed_filtering_retrieve: config_pair_bool(pairs, "unindexed_filtering_retrieve")?,
         unindexed_filtering_update: config_pair_bool(pairs, "unindexed_filtering_update")?,
+        require_tenant_filter: config_pair_bool(pairs, "require_tenant_filter")?,
         search_max_hnsw_ef: config_pair_u64(pairs, "search_max_hnsw_ef")?,
         search_allow_exact: config_pair_bool(pairs, "search_allow_exact")?,
         search_max_oversampling: config_pair_f64(pairs, "search_max_oversampling")?,
@@ -345,6 +364,7 @@ fn is_strict_mode_key(key: &str) -> bool {
         "max_timeout",
         "unindexed_filtering_retrieve",
         "unindexed_filtering_update",
+        "require_tenant_filter",
         "search_max_hnsw_ef",
         "search_allow_exact",
         "search_max_oversampling",

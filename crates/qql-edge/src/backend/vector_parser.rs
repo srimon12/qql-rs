@@ -52,6 +52,16 @@ fn plan_vector_value_internal(v: PlanVectorValue) -> Result<VectorInternal, QqlE
         PlanVectorValue::PositionalParam(idx) => Err(err(format!(
             "unbound positional parameter ?{idx} reached edge vector execution"
         ))),
+        // `qdrant/bm25` documents are evaluated in-process with EdgeBm25
+        // (document role); other inference vectors need an inference service.
+        PlanVectorValue::Document {
+            text,
+            model,
+            options,
+        } if super::bm25_document::is_edge_bm25_document(model.as_deref()) => {
+            super::bm25_document::bm25_document_vector(&text, options.as_ref())
+                .and_then(plan_vector_value_internal)
+        }
         // Edge has no inference service; per-point inference stays rejected.
         PlanVectorValue::Document { .. }
         | PlanVectorValue::Image { .. }

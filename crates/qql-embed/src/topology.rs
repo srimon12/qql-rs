@@ -175,6 +175,8 @@ impl QueryTopology {
         let (candidates, kind) = match kind {
             Some(kind @ VectorKind::Dense) => (&self.dense, kind),
             Some(kind @ VectorKind::Sparse) => (&self.sparse, kind),
+            // A text field is never inferred from the vector topology.
+            Some(VectorKind::Text) => return None,
             None => {
                 if self.dense.len() + self.sparse.len() == 1 {
                     return self
@@ -420,6 +422,11 @@ fn resolve_using(
     topology: &QueryTopology,
 ) -> Result<(), QqlError> {
     if let Some(target) = using {
+        // `AS TEXT` names a payload field with a full-text index, not a
+        // vector: vector topology does not apply (native TextQuery).
+        if target.kind == Some(VectorKind::Text) {
+            return Ok(());
+        }
         let Some(actual_kind) = topology.kind_of(&target.name) else {
             // Name not on the collection topology.
             // Keep an already-declared AS kind (offline / empty mock schema).
@@ -511,6 +518,7 @@ fn vector_kind_error(collection: &str, name: &str, actual: VectorKind) -> QqlErr
             match actual {
                 VectorKind::Dense => "dense",
                 VectorKind::Sparse => "sparse",
+                VectorKind::Text => "a text field",
             }
         ),
         None,

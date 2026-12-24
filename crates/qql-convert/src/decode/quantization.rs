@@ -143,13 +143,13 @@ pub(crate) fn quantization(value: &Value, path: &str) -> Result<QuantizationConf
     Ok(config)
 }
 
-/// Decode `TurboQuantBitSize` labels (`bits1`, `bits1_5`, `bits2`, `bits4`).
+/// Decode `TurboQuantBitSize` labels (`bits1`, `bits1_5`, `bits2`, `bits4`, `bits8`).
 fn turbo_bits(label: &str) -> Option<f64> {
     let raw = label.strip_prefix("bits")?;
     let normalized = raw.replace('_', ".");
     let value: f64 = normalized.parse().ok()?;
     match value {
-        1.0 | 1.5 | 2.0 | 4.0 => Some(value),
+        1.0 | 1.5 | 2.0 | 4.0 | 8.0 => Some(value),
         _ => None,
     }
 }

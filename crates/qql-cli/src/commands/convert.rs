@@ -1,5 +1,7 @@
 //! `qql convert` and `qql fmt`.
 
+use crate::output::UsageError;
+
 /// Maximum curl `@file` body size read by the CLI (64 MiB).
 const MAX_BODY_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -27,10 +29,14 @@ pub(crate) fn parse_convert_vars(
     let mut vars: Vec<(String, String)> = Vec::new();
     for item in raw {
         let Some((key, value)) = item.split_once('=') else {
-            return Err(format!("--var expects KEY=VALUE, got `{item}`").into());
+            return Err(UsageError::boxed(format!(
+                "--var expects KEY=VALUE, got `{item}`"
+            )));
         };
         if key.is_empty() {
-            return Err(format!("--var expects a non-empty key, got `{item}`").into());
+            return Err(UsageError::boxed(format!(
+                "--var expects a non-empty key, got `{item}`"
+            )));
         }
         match vars.iter_mut().find(|(name, _)| name == key) {
             Some((_, slot)) => *slot = value.to_string(),
@@ -40,37 +46,63 @@ pub(crate) fn parse_convert_vars(
     Ok(vars)
 }
 
-pub fn handle_convert(
-    path: Option<&str>,
-    collection: Option<&str>,
-    vars: &[(String, String)],
-) -> Result<(), Box<dyn std::error::Error>> {
-    let input = if let Some(p) = path {
-        std::fs::read_to_string(p).map_err(|e| format!("cannot read file: {}", e))?
-    } else {
-        let mut buf = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)
-            .map_err(|e| format!("cannot read stdin: {}", e))?;
-        buf
+/// Options for [`handle_convert`].
+#[derive(Debug, Default)]
+pub struct ConvertArgs<'a> {
+    /// Input file; stdin when `None` or `-`.
+    pub path: Option<&'a str>,
+    /// Collection for bare bodies.
+    pub collection: Option<&'a str>,
+    /// `--var KEY=VALUE` substitutions.
+    pub vars: &'a [(String, String)],
+    /// `--out`: write the QQL here (atomically) instead of stdout.
+    pub out: Option<&'a std::path::Path>,
+    /// `--check`: convert without writing. With `--out`, fail when the
+    /// existing file differs from the fresh conversion (CI drift check).
+    pub check: bool,
+}
+
+pub fn handle_convert(args: ConvertArgs<'_>) -> Result<(), Box<dyn std::error::Error>> {
+    let input = match args.path {
+        Some(p) if p != "-" => std::fs::read_to_string(p)
+            .map_err(|e| UsageError::new(format!("cannot read file '{p}': {e}")))?,
+        _ => crate::input::read_stdin()?,
     };
 
-    let input = input.trim().to_string();
+    let input = input.trim();
     if input.is_empty() {
-        return Err("no input provided".into());
+        return Err(UsageError::boxed("no input provided"));
     }
 
     let read_file = read_body;
     let options = qql_convert::ConvertOptions::new()
-        .with_vars(vars)
+        .with_vars(args.vars)
         .with_read_file(&read_file);
-    let statements = qql_convert::convert_with(&input, collection, &options)?;
+    let statements = qql_convert::convert_with(input, args.collection, &options)?;
 
-    for stmt in &statements {
-        // `format_stmt` renders no terminator; the CLI prints canonical QQL,
-        // so each statement gets its `;` back (and `qql fmt --check` passes).
-        println!("{};", stmt);
+    // `format_stmt` renders no terminator; the CLI prints canonical QQL, so
+    // each statement gets its `;` back (and `qql fmt --check` passes).
+    let rendered: String = statements.iter().map(|s| format!("{s};\n")).collect();
+
+    match (args.out, args.check) {
+        (None, false) => print!("{rendered}"),
+        (None, true) => {
+            eprintln!("convert: {} statement(s) convert cleanly", statements.len());
+        }
+        (Some(out), false) => crate::input::write_atomic(out, &rendered)
+            .map_err(|e| format!("cannot write '{}': {e}", out.display()))?,
+        (Some(out), true) => {
+            let existing = std::fs::read_to_string(out).unwrap_or_default();
+            if existing != rendered {
+                return Err(format!(
+                    "{} is out of date with its conversion (run `qql convert --out {}` to refresh)",
+                    out.display(),
+                    out.display()
+                )
+                .into());
+            }
+        }
     }
-
     Ok(())
 }
 
@@ -84,22 +116,26 @@ pub(crate) fn source_is_canonical(source: &str, formatted: &str) -> bool {
 
 /// Format QQL source into canonical form.
 ///
-/// Reads from `path` (or stdin when `None`). In `check` mode the formatted
-/// output is compared against the input and a non-zero exit indicates the
-/// source is not formatted. With `write` the formatted output is written back
-/// to the file; otherwise it is printed to stdout.
+/// Reads from `path` (or stdin when `None` / `-`). In `check` mode the
+/// formatted output is compared against the input and a non-zero exit
+/// indicates the source is not formatted. With `write` the formatted output
+/// replaces the file atomically (temp file + rename); `--write` with stdin is
+/// a usage error. Otherwise the output is printed to stdout.
 pub fn handle_fmt(
     path: Option<&str>,
     check: bool,
     write: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let input = if let Some(p) = path {
-        std::fs::read_to_string(p).map_err(|e| format!("cannot read file '{}': {}", p, e))?
-    } else {
-        let mut buf = String::new();
-        std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)
-            .map_err(|e| format!("cannot read stdin: {}", e))?;
-        buf
+    let path = path.filter(|p| *p != "-");
+    if write && path.is_none() {
+        return Err(UsageError::boxed(
+            "--write needs a file path; stdin input is printed to stdout (drop --write)",
+        ));
+    }
+    let input = match path {
+        Some(p) => std::fs::read_to_string(p)
+            .map_err(|e| UsageError::new(format!("cannot read file '{p}': {e}")))?,
+        None => crate::input::read_stdin()?,
     };
 
     let formatted = qql_core::fmt::format(&input)?;
@@ -113,7 +149,10 @@ pub fn handle_fmt(
     }
 
     if write && let Some(p) = path {
-        std::fs::write(p, &formatted).map_err(|e| format!("cannot write '{}': {}", p, e))?;
+        if input != formatted {
+            crate::input::write_atomic(std::path::Path::new(p), &formatted)
+                .map_err(|e| format!("cannot write '{p}': {e}"))?;
+        }
         return Ok(());
     }
 

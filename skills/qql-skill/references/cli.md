@@ -1,122 +1,25 @@
 # QQL CLI reference
 
-Full `qql` command surface. Global `--url` and `--api-key` override environment variables and `~/.qql/config.json`. Default is `http://localhost:6333`. URLs with `:6334` select gRPC transport where the command supports it.
+Precedence: `--url` / `--api-key` > `QDRANT_URL` / `QDRANT_API_KEY` > `~/.qql/config.json` > `http://localhost:6333`. `:6334` URLs select gRPC. Deep docs: [CLI](https://qql.veristamp.in/docs/tools/cli/), [edge CLI](https://qql.veristamp.in/docs/edge/cli/).
 
-## Configuration precedence
+| Tier | Command | Purpose |
+|---|---|---|
+| Offline | `qql lint [path] [--fix\|--write] [--json] [-p k=v \| --params-file f]` | Parse + plan check, codeframes, autofix; params also via `-- qql-params: {...}` header |
+| Offline | `qql fmt [file\|-] [--check\|--write]` | Canonical formatter; `--write` needs a file (stdin is a usage error), writes atomically |
+| Offline | `qql explain "<query>\|<file>\|-" [--json] [-p k=v]` | Plan tree, no I/O; file/stdin always parsed as a script |
+| Offline | `qql convert [file] [--collection c] [--var K=V] [--out path] [--check]` | REST JSON / curl / JSONL → QQL ([convert-migration.md](convert-migration.md)); `--out` atomic, `--check` validates or fails on stale `--out` |
+| Capture | `qql record [--listen 127.0.0.1:6335] [--target http://127.0.0.1:6333] [--out capture.jsonl] [--qql-out f.qql]` | Capture live REST traffic; non-2xx responses are forwarded but not recorded |
+| Live | `qql run <query\|file.qql> [-p k=v] [--json] [--stop-on-error]` | Run inline query or script (auto-detected) |
+| Live | `qql check "<query>\|<file>\|-" [--json] [-p k=v]` | 5-stage triage: format, plan, embedder, topology, backend (`qql doctor "<query>"` is a hidden compatibility alias) |
+| Cluster | `qql setup [--url U] [--yes]` · `qql config show\|get\|set\|path\|edge` | Config wizard / settings |
+| Cluster | `qql doctor [--json]` | Reachability, auth, embedder, dimensions |
+| Cluster | `qql repl` (alias `connect`) | REPL (`\f` format, `\d` doctor, `\p` params) |
+| Cluster | `qql dump <coll> <out.qql\|-> [--where F] [--shard-key K] [--json]` | Backup script (typed schema + points) |
+| Cluster | `qql restore <file\|-> [--to c] [--recreate] [--resume] [--checkpoint f] [--workers N] [--max-rps N]` | Stream a dump back in; stops on first DDL failure, retries transient UPSERT errors |
+| Cluster | `qql migrate <coll> --to X` | Live schema + point copy |
+| Edge | `qql --edge run ...` · `qql edge bootstrap <coll> --from <url>` · `qql edge optimize <coll>` | Local `qdrant-edge` |
+| — | `qql version` | Edition and `features` |
 
-1. CLI flags: `--url <URL>`, `--api-key <KEY>`
-2. Environment variables: `QDRANT_URL`, `QDRANT_API_KEY`
-3. Configuration file: `~/.qql/config.json` (managed via `qql setup` or `qql config set`)
-4. Default fallback: `http://localhost:6333`
+`--json` prints exactly one JSON document on stdout; failures use `{"ok": false, "error": {kind, exit_code, message, code?}}`. Exit codes: `0` success, `1` runtime/validation, `2` usage. Convert and fmt errors stay plain stderr unless the command has `--json`.
 
----
-
-## Three-tier mental model
-
-### Tier 1: Offline & CI (No backend connection needed)
-
-```bash
-qql lint [file|dir] [--fix] [--write] [--json]
-qql fmt script.qql --check
-qql fmt script.qql --write
-qql explain "QUERY 'hello' FROM docs USING dense LIMIT 5" --json
-qql convert search.json
-qql convert curl.txt --var TENANT=acme --var COLLECTION=docs
-echo '{"ids": [1, "point-2"]}' | qql convert --collection docs
-qql record --listen 127.0.0.1:6334 --target http://127.0.0.1:6333 --out capture.jsonl --qql-out capture.qql
-```
-
-- `lint`: Static analysis and plan verification for QQL scripts. Recovers past syntax errors, compiles plans, flags redundant `WITH PAYLOAD true`, renders codeframes, and autofixes with `--fix` / `--write`. Binds `:name` / `?` via `-p`/`--params-file` or a `-- qql-params: {...}` header. Bare `qql lint` checks the working tree (pipes feed stdin).
-- `fmt`: Canonicalizes QQL. `--check` verifies formatting in CI. `--write` rewrites in place.
-- `explain`: Prints hierarchical ASCII plan tree with zero Qdrant I/O. Accepts `-p`/`--param` and `--params-file`.
-- `convert`: Translates REST JSON, HTTP snippets, and curl commands into typed QQL. `--var NAME=value` substitutes `$NAME`, `${NAME}`, and `<NAME>`; curl `-d`/`--data*`/`--json` read `@file` bodies from disk while `--data-raw` stays literal.
-- `record`: Captures live proxy traffic and outputs JSONL and converted QQL (`--features record`).
-
-### Tier 2: Live query execution & triage (Scoped to one query)
-
-```bash
-qql run "QUERY 'hello' FROM docs USING dense LIMIT 5" --json
-qql run script.qql
-qql run "QUERY TEXT :q FROM docs LIMIT :lim" -p q=hello -p lim=5
-qql run "SHOW COLLECTIONS"
-qql run script.qql --stop-on-error
-qql doctor "QUERY [0.1, 0.2, 0.3] FROM docs LIMIT 1"
-qql check "QUERY 'hello' FROM docs USING dense LIMIT 5"
-```
-
-- `run`: Smart runner. Automatically detects whether the argument is an inline query string or a `.qql` script file. `-p`/`--params-file` bind inline-query placeholders only (rejected with script files). Script progress is printed to stderr only when it is a terminal, and is disabled by `--quiet` and `--json`.
-- `run` is the only execution spelling: inline string or `.qql` file, auto-detected.
-- `doctor "<query>"` (alias `check`): 5-stage live triage loop (format, offline plan, embedder probe, vector topology, backend health). Exits non-zero on first failure. Note: requires live backend reachability.
-
-### Tier 3: Cluster operations & setup
-
-```bash
-qql setup
-qql setup --url http://localhost:6333 --yes
-qql config show
-qql config get url
-qql config set url http://localhost:6333
-qql config path
-qql doctor --json
-qql repl
-qql dump my_collection output.qql --batch-size 128
-qql migrate docs --to docs_copy --dry-run
-qql migrate docs --to docs_copy --recreate --workers 4 --batch-size 128
-qql version
-```
-
-- `setup`: Interactive/non-interactive initial configuration wizard writing to `~/.qql/config.json`.
-- `config`: Inspect and update persistent configuration keys (`show`, `get`, `set`, `path`, `edge`).
-- `doctor`: Cluster-wide reachability, authentication check, embedder probe, and vector dimension consistency check.
-- `repl` (alias `connect`): Interactive shell with multiline buffers, `\f` format, `\d` doctor, `\p` parameter bindings.
-- `dump` and `migrate`: Export to `.qql` script or migrate collections across clusters.
-
----
-
-## Edge commands
-
-```bash
-qql --edge run "QUERY 'hello' FROM docs USING dense LIMIT 5"
-qql config edge --bm25-k1 2.0 --bm25-b 0.5 --bm25-avg-len 8.0 --bm25-language es --bm25-tokenizer whitespace
-qql edge bootstrap docs --from http://localhost:6333
-qql edge bootstrap docs --from http://localhost:6333 --shard-id 0 --force --json
-qql --edge migrate local_docs --target-url http://server:6333 --to docs
-qql edge optimize docs --json
-qql --edge doctor
-```
-
-Key decisions:
-- `--edge` runs against local qdrant-edge with no server. `config edge` persists settings.
-- `edge bootstrap` seeds a local collection from a remote shard snapshot.
-- `edge optimize` triggers background optimization.
-
----
-
-## Environment
-
-| Variable | Role |
-|----------|------|
-| `QDRANT_URL` | REST base, default `http://localhost:6333` |
-| `QDRANT_API_KEY` | Qdrant API key |
-| `QDRANT_TARGET_API_KEY` | Target cluster key for migrate |
-| `EMBED_URL` | OpenAI-compatible embeddings endpoint |
-| `EMBED_MODEL` | Embedding model name |
-| `EMBED_DIM` | Embedding dimension |
-| `QQL_EDGE_WAL_SEGMENT_MB` | Edge WAL segment capacity |
-
----
-
-## Build features
-
-```bash
-cargo install qql-cli --locked
-cargo install qql-cli --locked --features edge
-cargo install qql-cli --locked --features record
-cargo install qql-cli --locked --features full
-cargo build --release -p qql-cli --no-default-features --features rest
-cargo build --release -p qql-cli --no-default-features --features rest,grpc
-cargo build --release -p qql-cli --features edge
-cargo build --release -p qql-cli --features record
-```
-
-Binary is `~/.cargo/bin/qql` for installs and `target/release/qql` for checkouts. Features are `rest`, `grpc`, `edge`, `record`, `full`.
+Environment: `QDRANT_URL`, `QDRANT_API_KEY`, `QDRANT_TARGET_API_KEY`, `EMBED_URL`, `EMBED_MODEL`, `EMBED_DIM`, `QQL_EDGE_WAL_SEGMENT_MB`. Build features: `rest`, `grpc`, `fastembed`, `edge`, `full` ([qql-install.md](qql-install.md)).

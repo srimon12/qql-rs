@@ -128,7 +128,8 @@ pub(crate) fn edge_err(op: EdgeOp, collection: Option<&str>, error: OperationErr
         OperationError::ServiceError { .. } | OperationError::OutOfAppendableCapacity { .. } => {
             ("QQL-EDGE-STORAGE", ErrorKind::Backend)
         }
-        OperationError::InconsistentStorage { .. } => ("QQL-EDGE-CORRUPT", ErrorKind::Backend),
+        OperationError::InconsistentStorage { .. }
+        | OperationError::MalformedPayloadBlob { .. } => ("QQL-EDGE-CORRUPT", ErrorKind::Backend),
         OperationError::FileNotFound { .. } => ("QQL-EDGE-FILE-NOT-FOUND", ErrorKind::Backend),
         OperationError::OutOfMemory { .. } => ("QQL-EDGE-OOM", ErrorKind::Backend),
         OperationError::Cancelled { .. } => ("QQL-EDGE-CANCELLED", ErrorKind::Backend),

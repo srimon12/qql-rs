@@ -45,9 +45,14 @@ Routing field after parse: `stmt.set_shard_key(Some("acme".into()))`
 
 ### PARAMS (selected)
 
-Body search params: `hnsw_ef`, `exact`, `acorn`, `max_selectivity`, `quantization`,
-`idf` (`'global'` or `WHERE <filter>` for sparse IDF, Qdrant ≥ 1.19), …  
-**Request-level** (REST query string / gRPC fields): `timeout`, `consistency`.
+Body search params: `hnsw_ef`, `max_sparse_dims` (Qdrant 1.21), `exact`, `acorn`,
+`max_selectivity`, `quantization`, `idf` (`'global'` or `WHERE <filter>` for sparse IDF,
+Qdrant ≥ 1.19), `bm25_k` / `bm25_b`, `weights` / `rrf_k`, ….
+
+**Request-level**: `timeout`, `consistency` (REST query string / gRPC fields), and
+`with_prefetch_scores` (Qdrant 1.21; REST top-level `QueryRequest` field / gRPC
+`QueryPoints.with_prefetch_scores`, not `SearchParams`; `/points/query` and query
+`BATCH` members, not groups).
 
 ### Filters (selected, Qdrant ≥ 1.19)
 
@@ -61,14 +66,14 @@ WHERE SLICE (4, 1)                -- hash(id) % total == index; total≥1, index
 | Type | Values | Use |
 |------|--------|-----|
 | `MemoryPlacement` | `cold` / `cached` / `pinned` | `WITH HNSW|VECTOR|SPARSE|QUANTIZATION`, index options; `payload_memory` rejects `pinned` |
-| `VectorDatatype` | `float32` / `float16` / `uint8` / `turbo4` | dense `WITH VECTOR (datatype = …)`; sparse rejects `turbo4` |
+| `VectorDatatype` | `float32` / `float16` / `uint8` / `turbo4` / `turbo8` / `turbo16` | dense `WITH VECTOR (datatype = …)`; sparse rejects Turbo types (`QQL-PLAN-COLLECTION-CONFIG`) |
 
 ```sql
 CREATE COLLECTION docs (
   dense VECTOR(384, COSINE)
     WITH VECTOR (memory = 'cached', datatype = 'turbo4')
 ) WITH HNSW (memory = 'cold')
-  WITH PARAMS (payload_memory = 'cold');
+  WITH PARAMS (payload_memory = 'cold', rescoring_strategy = 'by_shard');
 
 CREATE INDEX ON COLLECTION docs FOR title TYPE keyword
   WITH (prefix = true, memory = 'cached');

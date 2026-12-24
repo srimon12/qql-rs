@@ -1,7 +1,7 @@
 # QQL 1.0 language contract
 
 This directory is the source of truth for the QQL 1.x language contract
-(canonical AST schema `qql.ast/v1`). The **current language version is 1.7**.
+(canonical AST schema `qql.ast/v1`). The **current language version is 1.9**.
 The grammar, semantic rules, fixtures, and canonical AST snapshots are
 versioned with the supported Rust implementation so a language change and its
 implementation cannot drift across repositories.
@@ -105,3 +105,8 @@ fixture diff.
 
 QQL 1.0 has no compatibility parser. Pre-v1 `SELECT`, `INSERT`, `BOOST`, and
 other removed aliases are invalid source.
+
+`USING <field> AS TEXT` (QQL 1.9) runs Qdrant's native `TextQuery` against a
+payload field's full-text index instead of embedding the text. With
+`CREATE INDEX … TYPE text WITH (scoring = 'bm25')` the field ranks by BM25;
+`PARAMS (bm25_k = 1.2, bm25_b = 0.75)` overrides the scorer per query.

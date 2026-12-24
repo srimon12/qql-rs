@@ -43,3 +43,11 @@ CREATE SHARD KEY 'a' ON COLLECTION docs WITH (replication_factor = 'three');
 -- @case shard-key-unknown-config-key
 -- @error QQL-PARSE-SHARD-KEY-CONFIG
 CREATE SHARD KEY 'a' ON COLLECTION docs WITH (shards_number = 2, foo = 1);
+
+-- @case bm25-b-out-of-range
+-- @error QQL-VALIDATION-SEARCH-PARAM
+QUERY TEXT 'x' FROM docs USING body AS TEXT PARAMS (bm25_b = 1.5) LIMIT 10;
+
+-- @case bm25-k-negative
+-- @error QQL-VALIDATION-SEARCH-PARAM
+QUERY TEXT 'x' FROM docs USING body AS TEXT PARAMS (bm25_k = -1) LIMIT 10;

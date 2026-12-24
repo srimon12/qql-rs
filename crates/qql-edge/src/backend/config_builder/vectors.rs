@@ -31,6 +31,9 @@ pub(crate) fn build_edge_config(
         req.shard_keys.as_deref(),
     )?;
     reject_collection_params(req.params.as_ref())?;
+    if req.rescoring_strategy.is_some() {
+        return Err(EdgeUnsupported::CollectionParams.error());
+    }
     if req.wal_config.is_some() {
         return Err(EdgeUnsupported::Wal.error());
     }
@@ -129,6 +132,10 @@ fn edge_vector_params(
         size,
         distance,
         on_disk: resolve_on_disk(params.on_disk, params.memory),
+        // qdrant-edge 0.9 `memory`: left unset so the plan tier keeps mapping
+        // through `on_disk` exactly as on 0.8 (engine default: `cached`,
+        // `cold` when `on_disk = true`). Native tier mapping is a follow-up.
+        memory: None,
         multivector_config,
         datatype: params.datatype.map(edge_datatype),
         quantization_config,
@@ -150,9 +157,9 @@ fn edge_sparse_vector_params(
 ) -> Result<qdrant_edge::EdgeSparseVectorParams, QqlError> {
     let index = params.index.as_ref();
     let datatype = match index.and_then(|index| index.datatype) {
-        Some(VectorDatatype::Turbo4) => {
+        Some(dt @ (VectorDatatype::Turbo4 | VectorDatatype::Turbo8 | VectorDatatype::Turbo16)) => {
             return Err(edge_config_error(format!(
-                "sparse vector '{name}': datatype turbo4 is not supported for sparse vectors (expected float32, float16, or uint8)"
+                "sparse vector '{name}': datatype {dt} is not supported for sparse vectors (expected float32, float16, or uint8)"
             )));
         }
         other => other.map(edge_datatype),
@@ -173,6 +180,7 @@ fn edge_sparse_vector_params(
             index.and_then(|index| index.on_disk),
             index.and_then(|index| index.memory),
         ),
+        memory: None,
         modifier: Some(match params.modifier {
             qql_plan::SparseModifier::Idf => qdrant_edge::Modifier::Idf,
             qql_plan::SparseModifier::None => qdrant_edge::Modifier::None,

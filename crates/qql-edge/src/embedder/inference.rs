@@ -7,12 +7,12 @@
 
 use async_trait::async_trait;
 use qql_core::error::QqlError;
-use qql_embed::{Bm25Params, Bm25TextConfig, Embedder, SparseVector};
+use qql_embed::{Embedder, SparseVector};
 
 use super::FastEmbedder;
 use super::accessors::ensure_multi_model_allowed;
-use super::bm25::{embed_sparse_fastembed_batch, ensure_sparse_model_allowed, to_qql_sparse};
 use super::err;
+use super::sparse::{embed_sparse_fastembed_batch, ensure_sparse_model_allowed, to_qql_sparse};
 
 #[async_trait]
 impl Embedder for FastEmbedder {
@@ -28,18 +28,9 @@ impl Embedder for FastEmbedder {
         self.accepts_model(model)
     }
 
-    /// Document-side BM25 hyperparameters the fallback encoder was built with.
-    /// When a fastembed sparse model is configured, sparse inference is
-    /// ONNX-backed and these values are not used.
-    fn bm25_params(&self) -> Bm25Params {
-        self.bm25_params
-    }
-
-    /// Full text configuration the fallback encoder was built with. The
-    /// embedding itself runs in Qdrant's engine; this mirror keeps estimators
-    /// and default-path consumers on the same language/tokenizer.
-    fn bm25_text_config(&self) -> Bm25TextConfig {
-        self.bm25_text.clone()
+    /// Edge has no server: `qdrant/bm25` runs in-process via `EdgeBm25`.
+    fn server_side_sparse_model(&self, _model: &str) -> Option<String> {
+        None
     }
 
     // image_dimension is not on Embedder trait; use dimension() for dense CLIP text.

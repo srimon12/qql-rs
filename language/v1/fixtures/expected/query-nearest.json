@@ -342,8 +342,8 @@
           "max_selectivity": null,
           "quantization": null,
           "rrf_k": null,
-          "rrf_weights": null,
-          "timeout": null
+          "timeout": null,
+          "weights": null
         },
         "score_threshold": null,
         "shard_key": null

@@ -1,3 +1,8 @@
+//! Repository-only QQL language conformance runner.
+//!
+//! Validates parser fixtures, expected AST and canonical-format snapshots, and
+//! can regenerate the snapshot files with `generate` (default command: `check`).
+
 use qql_core::error::QqlError;
 use qql_core::parser::Parser;
 use std::env;

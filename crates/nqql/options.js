@@ -13,8 +13,7 @@
  *
  * The embedder sub-object forwards the full HTTP embedder surface the native
  * layer supports: dense (`endpoint`/`apiKey`/`model`/`dimension`), multi
- * (ColBERT), image (CLIP), rerank (cross-encoder) endpoints, and the
- * client-side BM25 document params (`bm25K1`/`bm25B`/`bm25AvgLen`).
+ * (ColBERT), image (CLIP), and rerank (cross-encoder) endpoints.
  */
 function normalizeClientOptions(options) {
   if (!options) {
@@ -50,24 +49,6 @@ function normalizeClientOptions(options) {
             options.embedder.rerankEndpoint ?? options.embedder.rerank_endpoint,
           rerankApiKey: options.embedder.rerankApiKey ?? options.embedder.rerank_api_key,
           rerankModel: options.embedder.rerankModel ?? options.embedder.rerank_model,
-          // Client-side BM25 document params for the local sparse path
-          // (write-path only; server-side inference is untouched).
-          bm25K1: options.embedder.bm25K1 ?? options.embedder.bm25_k1,
-          bm25B: options.embedder.bm25B ?? options.embedder.bm25_b,
-          bm25AvgLen: options.embedder.bm25AvgLen ?? options.embedder.bm25_avg_len,
-          bm25Language: options.embedder.bm25Language ?? options.embedder.bm25_language,
-          bm25Tokenizer: options.embedder.bm25Tokenizer ?? options.embedder.bm25_tokenizer,
-          bm25Lowercase: options.embedder.bm25Lowercase ?? options.embedder.bm25_lowercase,
-          bm25AsciiFolding:
-            options.embedder.bm25AsciiFolding ?? options.embedder.bm25_ascii_folding,
-          bm25Stopwords: options.embedder.bm25Stopwords ?? options.embedder.bm25_stopwords,
-          bm25StopwordsLanguages:
-            options.embedder.bm25StopwordsLanguages ?? options.embedder.bm25_stopwords_languages,
-          bm25Stemmer: options.embedder.bm25Stemmer ?? options.embedder.bm25_stemmer,
-          bm25MinTokenLen:
-            options.embedder.bm25MinTokenLen ?? options.embedder.bm25_min_token_len,
-          bm25MaxTokenLen:
-            options.embedder.bm25MaxTokenLen ?? options.embedder.bm25_max_token_len,
         }
       : undefined,
   };

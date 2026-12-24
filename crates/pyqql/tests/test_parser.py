@@ -252,3 +252,26 @@ class TestPyQql(unittest.TestCase):
 if __name__ == "__main__":
     unittest.main()
 
+
+
+class TestFmt(unittest.TestCase):
+    def test_fmt_canonicalizes(self):
+        out = pyqql.fmt("query text 'machine learning' from docs using dense limit 5")
+        self.assertEqual(out, pyqql.fmt(out), "fmt must be idempotent")
+        self.assertIn("QUERY", out)
+        self.assertIn("FROM docs", out)
+        self.assertEqual(str(pyqql.parse(out)[0]) + ";\n", out)
+
+    def test_fmt_script_preserves_comments(self):
+        src = "-- keep me\ncount from docs;\n\ncount from users;"
+        out = pyqql.fmt(src)
+        self.assertIn("-- keep me", out)
+        self.assertEqual(len(pyqql.parse(out)), 2)
+
+    def test_fmt_empty_is_empty(self):
+        self.assertEqual(pyqql.fmt(""), "")
+
+    def test_fmt_invalid_raises_syntax_error(self):
+        with self.assertRaises(pyqql.QqlSyntaxError):
+            pyqql.fmt("SELECT * FROM docs")
+

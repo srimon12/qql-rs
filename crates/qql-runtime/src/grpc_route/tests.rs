@@ -17,7 +17,7 @@ use super::typed::{
     point_group_to_typed, retrieved_point_to_hit, scored_point_to_hit, telemetry_from_proto,
     usage_to_json, usage_to_telemetry,
 };
-use crate::executor::{ExecData, ServerUsage};
+use crate::executor::{ExecData, PrefetchResult, ServerUsage};
 use crate::qdrant_grpc::qdrant;
 use qql_core::ast::{VectorDatatype, VectorDistance};
 use qql_core::parser::Parser;
@@ -1461,13 +1461,14 @@ fn proto_value(kind: qdrant::value::Kind) -> qdrant::Value {
 
 fn sample_hardware_usage() -> qdrant::HardwareUsage {
     qdrant::HardwareUsage {
-        cpu: 11,
-        payload_io_read: 22,
-        payload_io_write: 33,
-        payload_index_io_read: 44,
-        payload_index_io_write: 55,
-        vector_io_read: 66,
-        vector_io_write: 77,
+        cpu: Some(11),
+        payload_io_read: Some(22),
+        payload_io_write: Some(33),
+        payload_index_io_read: Some(44),
+        payload_index_io_write: Some(55),
+        vector_io_read: Some(66),
+        vector_io_write: Some(77),
+        ..Default::default()
     }
 }
 
@@ -1517,6 +1518,7 @@ fn typed_query_hit_maps_proto_directly() {
         }),
         shard_key: None,
         order_value: None,
+        prefetch: Vec::new(),
     };
 
     let hit = scored_point_to_hit(point).expect("scored point converts");
@@ -1541,6 +1543,133 @@ fn typed_query_hit_maps_proto_directly() {
             time_s: Some(0.125),
             usage: usage_to_telemetry(Some(&usage)),
         })
+    );
+}
+
+#[test]
+fn grpc_with_prefetch_scores_converts_selector() {
+    use qdrant::with_prefetch_scores_selector::SelectorOptions;
+    let query_with = |sql: &str| {
+        let stmt = Parser::parse(sql).unwrap();
+        let op = qql_plan::plan(&stmt).unwrap();
+        let (collection, request) = match &op {
+            qql_plan::PlannedOperation::Query {
+                collection,
+                request,
+            } => (collection, request),
+            other => panic!("expected Query, got {other:?}"),
+        };
+        to_query_points(request, collection).unwrap()
+    };
+
+    let enabled = query_with(
+        "QUERY FUSION RRF FROM docs PREFETCH (QUERY [0.1] FROM docs LIMIT 5) \
+         PARAMS (with_prefetch_scores = true) LIMIT 5;",
+    );
+    assert!(matches!(
+        enabled
+            .with_prefetch_scores
+            .as_ref()
+            .and_then(|selector| selector.selector_options.as_ref()),
+        Some(SelectorOptions::Enable(true))
+    ));
+    let disabled = query_with(
+        "QUERY FUSION RRF FROM docs PREFETCH (QUERY [0.1] FROM docs LIMIT 5) \
+         PARAMS (with_prefetch_scores = false) LIMIT 5;",
+    );
+    assert!(matches!(
+        disabled
+            .with_prefetch_scores
+            .as_ref()
+            .and_then(|selector| selector.selector_options.as_ref()),
+        Some(SelectorOptions::Enable(false))
+    ));
+    let omitted =
+        query_with("QUERY FUSION RRF FROM docs PREFETCH (QUERY [0.1] FROM docs LIMIT 5) LIMIT 5;");
+    assert!(omitted.with_prefetch_scores.is_none());
+}
+
+#[test]
+fn typed_scored_point_decodes_prefetch_tree() {
+    use qdrant::prefetch_result::Kind;
+    let point = qdrant::ScoredPoint {
+        id: Some(qdrant::PointId {
+            point_id_options: Some(qdrant::point_id::PointIdOptions::Num(7)),
+        }),
+        score: 0.9,
+        prefetch: vec![
+            qdrant::PrefetchResult {
+                kind: Some(Kind::Score(0.75)),
+                prefetch: vec![
+                    qdrant::PrefetchResult {
+                        kind: Some(Kind::Unscored(qdrant::PrefetchResultUnscored {})),
+                        prefetch: Vec::new(),
+                    },
+                    qdrant::PrefetchResult {
+                        kind: Some(Kind::Score(0.0)),
+                        prefetch: Vec::new(),
+                    },
+                ],
+            },
+            qdrant::PrefetchResult {
+                kind: None,
+                prefetch: Vec::new(),
+            },
+            qdrant::PrefetchResult {
+                kind: Some(Kind::Unscored(qdrant::PrefetchResultUnscored {})),
+                prefetch: Vec::new(),
+            },
+        ],
+        ..Default::default()
+    };
+    let hit = scored_point_to_hit(point).expect("scored point converts");
+    assert_eq!(
+        hit.prefetch,
+        Some(vec![
+            Some(PrefetchResult {
+                score: Some(0.75),
+                prefetch: Some(vec![
+                    Some(PrefetchResult {
+                        score: None,
+                        prefetch: None,
+                    }),
+                    Some(PrefetchResult {
+                        score: Some(0.0),
+                        prefetch: None,
+                    }),
+                ]),
+            }),
+            None,
+            Some(PrefetchResult {
+                score: None,
+                prefetch: None,
+            }),
+        ])
+    );
+
+    let mut unscored = qdrant::ScoredPoint {
+        id: Some(qdrant::PointId {
+            point_id_options: Some(qdrant::point_id::PointIdOptions::Num(8)),
+        }),
+        prefetch: Vec::new(),
+        ..Default::default()
+    };
+    assert_eq!(
+        scored_point_to_hit(unscored.clone())
+            .expect("point converts")
+            .prefetch,
+        None
+    );
+    unscored.prefetch = vec![qdrant::PrefetchResult {
+        kind: None,
+        prefetch: Vec::new(),
+    }];
+    assert_eq!(
+        scored_point_to_hit(unscored)
+            .expect("point converts")
+            .prefetch,
+        Some(vec![None]),
+        "a present prefetch array with a missing element stays Some([None])"
     );
 }
 
@@ -1620,6 +1749,7 @@ fn typed_retrieved_hit_maps_proto_directly() {
     // `"payload": {}` record.
     assert_eq!(hit.payload, Some(HashMap::new()));
     assert_eq!(hit.vector, None);
+    assert_eq!(hit.prefetch, None);
 }
 
 /// `point_group_to_typed` maps every `GroupId` variant, keeps ordered hits,
@@ -1638,6 +1768,7 @@ fn typed_groups_map_proto_directly() {
         vectors: None,
         shard_key: None,
         order_value: None,
+        prefetch: Vec::new(),
     };
 
     let groups: Vec<_> = [
@@ -1863,4 +1994,55 @@ fn bulk_upsert_copy_bench_report() {
     eprintln!(
         "bulk upsert {N}x{DIM}: plan min {plan_best:.2}ms, plan→proto min {proto_best:.2}ms, plan→REST min {rest_best:.2}ms"
     );
+}
+
+#[test]
+fn grpc_query_batch_error_converts_every_code() {
+    use super::execute_read::query_batch_error_from_proto;
+    use qql_protocol::QueryBatchErrorCode;
+    let cases = [
+        (
+            qdrant::QueryBatchErrorCode::Other as i32,
+            QueryBatchErrorCode::Other,
+        ),
+        (
+            qdrant::QueryBatchErrorCode::PointNotFound as i32,
+            QueryBatchErrorCode::PointNotFound,
+        ),
+        (
+            qdrant::QueryBatchErrorCode::NotFound as i32,
+            QueryBatchErrorCode::NotFound,
+        ),
+        (
+            qdrant::QueryBatchErrorCode::BadRequest as i32,
+            QueryBatchErrorCode::BadRequest,
+        ),
+        (99, QueryBatchErrorCode::Other),
+    ];
+    for (wire, expected) in cases {
+        let error = query_batch_error_from_proto(qdrant::QueryBatchError {
+            code: wire,
+            message: "m".into(),
+            point_id: None,
+        })
+        .unwrap();
+        assert_eq!(error.code, expected);
+        assert_eq!(error.point_id, None);
+    }
+    let error = query_batch_error_from_proto(qdrant::QueryBatchError {
+        code: qdrant::QueryBatchErrorCode::PointNotFound as i32,
+        message: "No point with id 7 found".into(),
+        point_id: Some(qdrant::PointId {
+            point_id_options: Some(qdrant::point_id::PointIdOptions::Num(7)),
+        }),
+    })
+    .unwrap();
+    assert_eq!(error.point_id, Some(qql_plan::PlanPointId::Number(7)));
+    assert_eq!(error.message, "No point with id 7 found");
+}
+
+#[test]
+fn grpc_batch_error_mode_wire_values_match_proto() {
+    assert_eq!(qdrant::BatchErrorMode::FailBatch as i32, 0);
+    assert_eq!(qdrant::BatchErrorMode::FailQuery as i32, 1);
 }

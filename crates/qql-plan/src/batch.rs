@@ -292,7 +292,14 @@ pub fn build_query_batch(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let opts = opts.expect("non-empty batch sets shared opts");
-    Ok((collection, opts, QueryBatchRequest { searches }))
+    Ok((
+        collection,
+        opts,
+        QueryBatchRequest {
+            searches,
+            on_error: None,
+        },
+    ))
 }
 
 /// Moving variant of [`build_query_batch`]: destructures an owned operation
@@ -357,7 +364,14 @@ pub fn into_query_batch(
         }
     }
     let opts = opts.expect("non-empty batch sets shared opts");
-    Ok((collection, opts, QueryBatchRequest { searches }))
+    Ok((
+        collection,
+        opts,
+        QueryBatchRequest {
+            searches,
+            on_error: None,
+        },
+    ))
 }
 
 /// Build an `UpdateBatchRequest` from a slice of `PlannedOperation` IRs.

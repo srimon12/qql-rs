@@ -16,6 +16,7 @@ const PARAMS_KEYS: &[&str] = &[
     "acorn",
     "quantization",
     "idf",
+    "max_sparse_dims",
 ];
 
 /// Decode a `SearchParams` body.
@@ -29,6 +30,7 @@ pub(crate) fn decode_params(
         hnsw_ef: json::opt_u64(obj, "hnsw_ef", path)?,
         exact: json::opt_bool(obj, "exact", path)?,
         indexed_only: json::opt_bool(obj, "indexed_only", path)?,
+        max_sparse_dims: json::opt_u64(obj, "max_sparse_dims", path)?,
         ..SearchParams::default()
     };
     if let Some(acorn) = json::opt_object(obj, "acorn", path)? {

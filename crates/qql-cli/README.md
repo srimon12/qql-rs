@@ -5,7 +5,7 @@ CLI + REPL for QQL: remote Qdrant (REST/gRPC), convert, dump, migrate, doctor, o
 ## Install
 
 The CLI command is always **`qql`**, available in two installation editions:
-- **Standard**: Lightweight (~15MB), remote Qdrant daily driver with REST, gRPC, built-in transparent traffic recorder (`qql record`), AST converter (`qql convert`), collection migrator (`qql migrate`), dump, REPL, formatter, and linter.
+- **Standard**: Lightweight (~15MB), remote Qdrant daily driver with REST, gRPC, built-in transparent traffic recorder (`qql record`), AST converter (`qql convert`), collection migrator (`qql migrate`), dump/restore, REPL, formatter, and linter.
 - **Full**: Includes all Standard features plus local client-side FastEmbed ONNX inference and the in-process `qdrant-edge` embedded database (`--features full`).
 *(On GitHub Releases, the prebuilt archives are named `qql-*.tar.gz` and `qql-full-*.tar.gz`; both install the single `qql` executable).*
 
@@ -28,7 +28,7 @@ irm https://qql.veristamp.in/install.ps1 | iex
 ### Install from crates.io
 
 ```bash
-# Standard: REST + gRPC + record + convert + migrate (matches qql release archives)
+# Standard: REST + gRPC + record + convert + migrate + restore (matches qql release archives)
 cargo install qql-cli --locked
 
 # Full: Standard + local FastEmbed ONNX embeddings + in-process qdrant-edge (matches qql-full-* archives; archive contains qql exe)
@@ -58,13 +58,15 @@ Binary: `target/release/qql` (or `~/.cargo/bin/qql` for installs).
 | `qql lint [path]` | Offline syntax + plan check, `--fix` autofix, `--json` for CI |
 | `qql run "…"` | One statement (`--json`, `--quiet`, `--param`, `--params-file`) |
 | `qql run file.qql` | Script: one-line human summary by default, full `ScriptResponse` JSON with `--json` (`--stop-on-error`) |
-| `qql explain "…"` | Plan without Qdrant |
+| `qql explain "…" \| file \| -` | Plan without Qdrant; file/stdin parsed as a script |
 | `qql repl` | REPL (alias: `connect`) |
-| `qql doctor ["…"]` | Health + embed host snapshot, or 5-stage query triage (alias: `check`) |
+| `qql check "<query>" \| file \| -` | 5-stage query triage (format, plan, embedder, topology, backend); `qql doctor "<query>"` is a hidden compatibility alias |
+| `qql doctor [--json]` | Health + embed host snapshot (connectivity, embedder dimensions, indexing lag) |
 | `qql setup` | Connection wizard → `~/.qql/config.json` (`0600`) |
 | `qql config …` | Persistent settings (`show`, `get`, `set`, `path`, `edge`) |
-| `qql convert [file.json]` | REST JSON → QQL |
-| `qql dump <coll> out.qql` | Export collection as QQL (custom-sharded collections emit `CREATE SHARD KEY` + `SHARD`-routed batches; replay with `qql run`) |
+| `qql convert [file.json]` | REST JSON / curl / JSONL → QQL; `--out <path>` atomic write, `--check` verify (fails on stale `--out`); legacy `/points/{search,recommend,discover}` reads and `PUT /points/payload` are input-only |
+| `qql dump <coll> out.qql` | Export collection as QQL (schema DDL via the canonical formatter; custom-sharded collections emit `CREATE SHARD KEY` + `SHARD`-routed batches). `--where <filter>`, `--shard-key <key>`, and `-` (stdout) narrow or stream the dump |
+| `qql restore <dump.qql>` | Stream a dump back in (`--to <name>`, `--recreate`, `--resume`, `--workers`, `--max-rps`; stops on the first DDL failure; `-` reads stdin) |
 | `qql migrate <coll> --to <name>` | Version-agnostic collection migration (schema + points) |
 | `qql record` | Transparent REST recorder → JSONL + QQL (built-in) |
 | `qql --edge …` | Use configured local edge backend |
@@ -76,10 +78,12 @@ Binary: `target/release/qql` (or `~/.cargo/bin/qql` for installs).
 qql run "SHOW COLLECTIONS"
 qql run --json "QUERY TEXT 'ml' FROM docs USING dense LIMIT 5"
 qql run "QUERY TEXT :q FROM docs LIMIT :lim" -p q=ml -p lim=5
+qql check "QUERY 'ml' FROM docs USING dense LIMIT 5" --json
 qql run "UPSERT INTO docs VALUES :rows WAIT true" --params-file rows.json
 qql run script.qql          # prints "Ran script script.qql (N succeeded, M failed)"
 qql run --json script.qql   # machine-readable ScriptResponse for CI
 qql explain "QUERY TEXT 'ml' FROM docs USING HYBRID LIMIT 5"
+qql explain queries.qql
 qql doctor --json
 
 # Guide: /docs/operations/cluster-migration/ (migrate)
@@ -111,11 +115,9 @@ qql run "SET QUOTA (enabled = true, max_resident_memory_percent = 80, max_disk_u
 | `IMAGE_EMBED_URL` / `IMAGE_EMBED_KEY` / `IMAGE_EMBED_MODEL` / `IMAGE_EMBED_DIM` | — | Image/CLIP embedding endpoint |
 | `RERANK_URL` / `RERANK_KEY` / `RERANK_MODEL` | — | Cross-encoder reranking endpoint |
 
-Sparse document encoding is **always local** (`qdrant/bm25`-compatible), even on
-the remote path. Tune it in `~/.qql/config.json` via `bm25_k1` / `bm25_b` /
-`bm25_avg_len` (defaults `1.2` / `0.75` / `256`; write-path only; invalid values
-fail closed with `QQL-VALIDATION-CONFIG`). It applies only when an HTTP embedder
-is configured (`EMBED_URL`), since `TEXT` resolution requires an embedder.
+Sparse `qdrant/bm25` legs run as Qdrant server-side inference (no local
+encoder or `bm25_*` settings). For BM25 over a payload field use
+`USING <field> AS TEXT` against a text index with `scoring = 'bm25'`.
 
 ### Local Edge Backend (`qql config edge`)
 
@@ -134,9 +136,6 @@ Edge-specific variables start with `QQL_EDGE_`; the `EMBED_*`, `MULTI_EMBED_*`, 
 | `QQL_EDGE_CACHE_DIR` | `--cache-dir` | — | Model download cache directory |
 | `QQL_EDGE_ON_DISK` | `--in-memory` | `true` | `true`/`false`/`1`/`0` — payloads on disk |
 | `QQL_EDGE_WAL_SEGMENT_MB` | `--wal-segment-mb` | qdrant-edge 32 MiB | WAL segment capacity in MiB (> 0; seeds shards without a persisted capacity, a persisted value wins; also exposed by the Python/Node edge SDKs) |
-| `QQL_EDGE_BM25_K1` | `--bm25-k1` | `1.2` | Client-side BM25 `k1` for the local sparse document encoder (write-path only; malformed values fail closed) |
-| `QQL_EDGE_BM25_B` | `--bm25-b` | `0.75` | Client-side BM25 `b` length normalization in `[0, 1]` |
-| `QQL_EDGE_BM25_AVG_LEN` | `--bm25-avg-len` | `256` | Client-side BM25 expected average document length in tokens |
 | `EMBED_URL` | `--embed-url` | — | HTTP embedding endpoint |
 | `EMBED_KEY` | `--embed-key` | — | HTTP Bearer token |
 | `EMBED_MODEL` | `--embed-model` | `nomic-embed-text` | HTTP embedding model ID |
@@ -164,7 +163,9 @@ qql edge bootstrap docs --from http://localhost:6333
 
 Config: `~/.qql/edge.json`. Edge does **not** support custom `SHARD` / `CREATE SHARD KEY` or
 **`SHOW QUOTAS` / `SET QUOTA`** — use remote Qdrant (REST) for those. `GROUP BY` (without
-`LOOKUP FROM`), sparse `PARAMS (idf = …)`, and ACORN are available offline (qdrant-edge 0.8+).
+`LOOKUP FROM`), sparse `PARAMS (idf = …)`, ACORN, and `PARAMS (with_prefetch_scores = true)`
+are available offline (`qdrant-edge` 0.10); `max_sparse_dims` and `rescoring_strategy`
+fail closed.
 
 Edge → edge `migrate` is rejected before any executor starts; publish edge data to a remote
 target with `qql --edge migrate <coll> --target-url <url>` (or `--source-edge`), and seed other
@@ -195,22 +196,23 @@ Bodyless `SHOW` / `DROP` routes are recorded with no `body`.
 `qql record` is built directly into the CLI:
 
 ```bash
-# Qdrant stays on :6333, the app now points at the recorder on :6334:
-qql record --listen 127.0.0.1:6334 --target http://127.0.0.1:6333 \
+# Qdrant stays on :6333, the app now points at the recorder on :6335:
+qql record --listen 127.0.0.1:6335 --target http://127.0.0.1:6333 \
   --out capture.jsonl --qql-out capture.qql
 # ... run the app ...
-qql convert --collection docs capture.jsonl   # replay/migrate later
+qql convert --collection docs capture.jsonl --out docs.qql --check
 ```
 
 Bare `qql record` uses those defaults. Notes: query strings are forwarded
 upstream and recorded as a `"query"` object (`wait`, `timeout`,
-`consistency`) so `qql convert` recovers `WAIT` and `PARAMS`; a trailing `/`
-is stripped from the recorded path only; non-JSON bodies are forwarded, not
-recorded; bodies are buffered in RAM (multi-hundred-MB single upserts sit in
-memory — fine for ColBERT-size batches); `--qql-out` converts at record time
-and failures become `-- ERROR <file:line> <error>` comments (valid QQL
-comments, so the capture replays without hand-editing). Ctrl-C stops
-the recorder; files are fsynced per line so nothing is lost.
+`consistency`) so `qql convert` recovers `WAIT` and `PARAMS`; non-2xx upstream
+responses are forwarded unchanged but not recorded; a trailing `/` is stripped
+from the recorded path only; non-JSON bodies are forwarded, not recorded;
+bodies are buffered in RAM (multi-hundred-MB single upserts sit in memory —
+fine for ColBERT-size batches); `--qql-out` converts at record time and
+failures become `-- ERROR <file:line> <error>` comments (valid QQL comments,
+so the capture replays without hand-editing). Ctrl-C stops the recorder;
+files are fsynced per line so nothing is lost.
 
 ## Script format
 

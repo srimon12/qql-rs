@@ -137,6 +137,7 @@ mod tests {
                 .map(|map| map.into_iter().collect()),
             collection: None,
             vector: None,
+            prefetch: None,
         }
     }
 
@@ -230,6 +231,7 @@ mod tests {
                 "sec10k".into(),
             ])),
             telemetry: None,
+            batch_error: None,
         };
         assert_eq!(
             collections.data.as_ref().unwrap().collections().unwrap(),
@@ -243,6 +245,7 @@ mod tests {
             message: "Counted".into(),
             data: Some(ExecData::Count(2500)),
             telemetry: None,
+            batch_error: None,
         };
         assert_eq!(count.count(), Some(2500));
         assert!(render_response(&count, false).is_ok());
@@ -355,6 +358,7 @@ mod tests {
                 serde_json::json!({"tag": "test"}),
             )])),
             telemetry: None,
+            batch_error: None,
         };
         assert!(render_response(&get_points_resp, false).is_ok());
 
@@ -368,6 +372,7 @@ mod tests {
                 serde_json::json!({"text": "hello"}),
             )])),
             telemetry: None,
+            batch_error: None,
         };
         assert!(render_response(&query_resp, false).is_ok());
 
@@ -386,6 +391,7 @@ mod tests {
                 },
             ])),
             telemetry: None,
+            batch_error: None,
         };
         assert!(render_response(&facet_resp, false).is_ok());
 
@@ -402,6 +408,7 @@ mod tests {
                 )],
             }])),
             telemetry: None,
+            batch_error: None,
         };
         assert!(render_response(&groups_resp, false).is_ok());
 
@@ -414,6 +421,7 @@ mod tests {
                 PlanShardKey::Number(2),
             ])),
             telemetry: None,
+            batch_error: None,
         };
         assert!(render_response(&shard_resp, false).is_ok());
 
@@ -429,6 +437,7 @@ mod tests {
                 schema: Default::default(),
             })),
             telemetry: None,
+            batch_error: None,
         };
         assert!(render_response(&collection_resp, false).is_ok());
 
@@ -442,6 +451,7 @@ mod tests {
                 ..Default::default()
             })),
             telemetry: None,
+            batch_error: None,
         };
         assert!(render_response(&quotas_resp, false).is_ok());
 
@@ -451,6 +461,7 @@ mod tests {
             message: "Upserted 3 points".into(),
             data: Some(ExecData::Mutation { affected: Some(3) }),
             telemetry: None,
+            batch_error: None,
         };
         assert!(render_response(&mutation_resp, false).is_ok());
     }

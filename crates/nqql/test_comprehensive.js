@@ -100,12 +100,37 @@ test('exports: explainStmt', () => assert.strictEqual(typeof nqql.explainStmt, '
 test('exports: execute', () => assert.strictEqual(typeof nqql.execute, 'function'));
 test('exports: executeStmt', () => assert.strictEqual(typeof nqql.executeStmt, 'function'));
 test('exports: bind', () => assert.strictEqual(typeof nqql.bind, 'function'));
+
+test('exports: formatQuery', () => assert.strictEqual(typeof nqql.formatQuery, 'function'));
+
+// formatQuery: canonical formatter (parity with qql-wasm `formatQuery` / `qql fmt`).
+test('formatQuery canonicalizes and is idempotent', () => {
+  const out = nqql.formatQuery("query text 'machine learning' from docs using dense limit 5");
+  assert.ok(out.includes('QUERY'), out);
+  assert.ok(out.includes('FROM docs'), out);
+  assert.strictEqual(nqql.formatQuery(out), out);
+});
+test('formatQuery formats scripts and preserves comments', () => {
+  const out = nqql.formatQuery('-- keep me\ncount from docs;\n\ncount from users;');
+  assert.ok(out.includes('-- keep me'), out);
+  assert.strictEqual(nqql.parse(out).length, 2);
+});
+test('formatQuery on empty input returns empty string', () => {
+  assert.strictEqual(nqql.formatQuery(''), '');
+});
+test('formatQuery throws a QQL error on invalid source', () => {
+  assert.throws(() => nqql.formatQuery('SELECT * FROM docs'), (e) => {
+    assert.ok(e && typeof e.message === 'string');
+    return true;
+  });
+});
+
 test('exports: scrollCursor', () => assert.strictEqual(typeof nqql.scrollCursor, 'function'));
 test('exports: scrollStream', () => assert.strictEqual(typeof nqql.scrollStream, 'function'));
 
 // Unknown exports check
 const knownKeys = ['Client','ExecutionReport','HttpEmbedder','ScoredPoint','Stmt','bind','compile','execute','executeHits','executeStmt',
-  'explain','explainStmt','injectFilter','isValid','parse','parseJson','scrollCursor','scrollStream','tokenize', 'version', '__version__'];
+  'explain','explainStmt','formatQuery','injectFilter','isValid','parse','parseJson','scrollCursor','scrollStream','tokenize', 'version', '__version__'];
 const actualKeys = Object.keys(nqql).sort();
 test('no extra exports', () => {
   const extras = actualKeys.filter(k => !knownKeys.includes(k));
@@ -531,81 +556,11 @@ test('HttpEmbedder accepts rerank fields (snake_case aliases)', () => {
   assert.strictEqual(e.rerankApiKey, 'rk-snake');
 });
 
-// Client-side BM25 document params (local sparse encoder; write-path only).
-// The wrapper must forward them to the native Client, which fails closed on
-// out-of-range values with QQL-VALIDATION-CONFIG.
-test('HttpEmbedder accepts BM25 fields (camelCase)', () => {
+test('Client with embedder constructs w/o error', () => {
   const e = new nqql.HttpEmbedder({
     endpoint: 'http://localhost:8080/v1/embeddings',
     model: 'test-model',
     dimension: 768,
-    bm25K1: 2.0,
-    bm25B: 0.5,
-    bm25AvgLen: 8,
-    bm25Language: 'es',
-    bm25Tokenizer: 'whitespace',
-    bm25Lowercase: false,
-    bm25AsciiFolding: true,
-    bm25Stopwords: ['el'],
-    bm25Stemmer: 'none',
-    bm25MinTokenLen: 2,
-    bm25MaxTokenLen: 9,
-  });
-  assert.strictEqual(e.bm25K1, 2.0);
-  assert.strictEqual(e.bm25B, 0.5);
-  assert.strictEqual(e.bm25AvgLen, 8);
-  assert.strictEqual(e.bm25Language, 'es');
-  assert.strictEqual(e.bm25Tokenizer, 'whitespace');
-  assert.strictEqual(e.bm25Lowercase, false);
-  assert.strictEqual(e.bm25AsciiFolding, true);
-  assert.deepStrictEqual(e.bm25Stopwords, ['el']);
-  assert.strictEqual(e.bm25Stemmer, 'none');
-  assert.strictEqual(e.bm25MinTokenLen, 2);
-  assert.strictEqual(e.bm25MaxTokenLen, 9);
-  const f = new nqql.HttpEmbedder({
-    endpoint: 'http://localhost:8080/v1/embeddings',
-    model: 'test-model',
-    dimension: 768,
-    bm25StopwordsLanguages: ['fr', 'en'],
-  });
-  assert.deepStrictEqual(f.bm25StopwordsLanguages, ['fr', 'en']);
-});
-
-test('HttpEmbedder accepts BM25 fields (snake_case aliases)', () => {
-  const e = new nqql.HttpEmbedder({
-    endpoint: 'http://localhost:8080/v1/embeddings',
-    model: 'test-model',
-    dimension: 768,
-    bm25_k1: 1.5,
-    bm25_b: 0.25,
-    bm25_avg_len: 16,
-  });
-  assert.strictEqual(e.bm25K1, 1.5);
-  assert.strictEqual(e.bm25B, 0.25);
-  assert.strictEqual(e.bm25AvgLen, 16);
-});
-
-test('HttpEmbedder rejects non-number BM25 values', () => {
-  assert.throws(
-    () =>
-      new nqql.HttpEmbedder({
-        endpoint: 'http://localhost:8080/v1/embeddings',
-        model: 'test-model',
-        dimension: 768,
-        bm25K1: 'nope',
-      }),
-    /must be a number/
-  );
-});
-
-test('Client with embedder (including BM25 fields) constructs w/o error', () => {
-  const e = new nqql.HttpEmbedder({
-    endpoint: 'http://localhost:8080/v1/embeddings',
-    model: 'test-model',
-    dimension: 768,
-    bm25K1: 2.0,
-    bm25B: 0.5,
-    bm25AvgLen: 8,
   });
   const c = new nqql.Client({ url: QDRANT_URL, embedder: e, useGrpc: false });
   assert.ok(c instanceof nqql.Client);

@@ -21,6 +21,7 @@ command to route it to the in-process backend instead of `QDRANT_URL`:
 | Run a `.qql` file | `qql run file.qql` | `qql --edge run file.qql` |
 | Interactive REPL | `qql repl` | `qql --edge repl` |
 | Export a collection | `qql dump docs out.qql` | `qql --edge dump docs out.qql` |
+| Restore a dump | `qql restore docs.qql` | `qql --edge restore docs.qql` |
 | Health check | `qql doctor` | `qql --edge doctor` |
 | Merge segments / build indexes | — | `qql edge optimize docs` |
 | Seed from a remote shard snapshot | — | `qql edge bootstrap docs --from http://host:6333` |
@@ -105,8 +106,8 @@ stdout before exiting non-zero. The same command is exposed as an
 `cargo test -p qql-cli --features edge --test edge_bootstrap -- --ignored`.
 
 {% aside type="note" title="Snapshot creation is remote-side only" %}
-The engine cannot *create* snapshots (qdrant-edge 0.8 exposes unpack/apply
-only). For the opposite direction — edge → remote — use
+The engine cannot *create* snapshots (`qdrant-edge` exposes snapshot
+unpack/load only). For the opposite direction — edge → remote — use
 `qql --edge migrate <collection> --target-url <url>`, which streams points over
 REST. Continuous bidirectional sync is not provided; the documented pattern is
 dual-write plus partial snapshots against a server collection.
@@ -123,7 +124,7 @@ its persisted `--embed-url`. After saving it prints:
 
 ```text
 Saved edge configuration to /home/you/.qql/edge.json
-Use it with: qql --edge exec "SHOW COLLECTIONS"
+Use it with: qql --edge run "SHOW COLLECTIONS"
 ```
 
 ### Storage flags
@@ -133,7 +134,7 @@ Use it with: qql --edge exec "SHOW COLLECTIONS"
 | `--data-dir <dir>` | `~/.qql/edge-data` | Directory for persistent qdrant-edge data |
 | `--in-memory` | off | Keep payloads in memory instead of persisting them to disk (sets `on_disk_payload=false`) |
 | `--on-disk` | on | Persist payloads to disk (flips a persisted `--in-memory` config back) |
-| `--wal-segment-mb <n>` | qdrant-edge 32 MiB | WAL segment capacity in MiB. qdrant-edge pre-allocates each segment to this size, which otherwise dominates the on-disk footprint of small embedded shards. Seeds new shards (and shards without a persisted capacity); an already-persisted value wins on reopen. Must be greater than zero; also exposed by the Python/Node edge SDKs (qdrant-edge 0.8's own Python binding cannot set it) |
+| `--wal-segment-mb <n>` | qdrant-edge 32 MiB | WAL segment capacity in MiB. qdrant-edge pre-allocates each segment to this size, which otherwise dominates the on-disk footprint of small embedded shards. Seeds new shards (and shards without a persisted capacity); an already-persisted value wins on reopen. Must be greater than zero; also exposed by the Python/Node edge SDKs |
 
 ### Embedding model flags (fastembed)
 
@@ -141,7 +142,7 @@ Use it with: qql --edge exec "SHOW COLLECTIONS"
 |---|---|---|
 | `--embedder fastembed\|http` | `fastembed` | Local ONNX inference or an OpenAI-compatible endpoint |
 | `--model <name>` | `BGESmallENV15` (384-d) | Dense model name or alias |
-| `--sparse-model <name>` | local Qdrant-compatible BM25 | Offline sparse model (`splade`, `bge-m3`) |
+| `--sparse-model <name>` | `qdrant/bm25` via `qdrant-edge` `EdgeBm25` | Offline sparse model (`splade`, `bge-m3`) |
 | `--multi-model <name>` | none | Offline multivector / ColBERT model (`bge-m3`) |
 | `--image-model <name>` | none | Offline CLIP vision model (`clip-vision`) |
 | `--reranker-model <name>` | none | Offline cross-encoder (`bge-reranker-base`) |
@@ -193,7 +194,7 @@ embedder reuses the same variables as remote execution.
 
 {% terminal title="One-shot edge override" %}
 QQL_EDGE_DATA_DIR=/tmp/ephemeral QQL_EDGE_MODEL=all-minilm-l6-v2 \
-  qql --edge exec "QUERY 'hi' FROM docs USING dense LIMIT 3"
+  qql --edge run "QUERY 'hi' FROM docs USING dense LIMIT 3"
 {% /terminal %}
 
 ## Edge doctor output

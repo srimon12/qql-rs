@@ -192,6 +192,11 @@ pub enum MatchValue {
         /// Token prefix to match.
         prefix: String,
     },
+    /// Keyword values containing a substring (`{"substring": …}`, Qdrant 1.20).
+    Substring {
+        /// Substring to match (case-sensitive).
+        substring: String,
+    },
 }
 
 /// OpenAPI `Range`: numeric bounds for a field (`gt`/`gte`/`lt`/`lte`).

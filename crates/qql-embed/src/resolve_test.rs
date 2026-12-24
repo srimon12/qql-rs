@@ -40,6 +40,11 @@ impl Default for MockEmbedder {
 
 #[async_trait]
 impl Embedder for MockEmbedder {
+    // Host with its own sparse backend: no server-side delegation.
+    fn server_side_sparse_model(&self, _model: &str) -> Option<String> {
+        None
+    }
+
     async fn embed_dense(&self, text: &str, model: &str) -> Result<Vec<f32>, QqlError> {
         self.dense_calls
             .lock()
@@ -1279,115 +1284,54 @@ impl Embedder for DefaultEmbedder {
 }
 
 #[tokio::test]
-async fn default_embed_sparse_rejects_non_default_model() {
+async fn default_embed_sparse_has_no_client_side_bm25() {
+    // QQL ships no client-side BM25: the default sparse methods reject every
+    // model, including `qdrant/bm25` (which is delegated to the backend).
     let e = DefaultEmbedder;
-    // Empty / default is accepted → returns local wire-compatible BM25.
-    let sv = e.embed_sparse_query("hello", "").await.unwrap();
-    assert!(!sv.indices.is_empty());
-    let sv = e.embed_sparse_document("hello", "default").await.unwrap();
-    assert!(!sv.indices.is_empty());
-    // Non-default model is rejected.
-    let err = e.embed_sparse_query("hello", "splade").await.unwrap_err();
-    assert_eq!(err.code, "QQL-EMBEDDING-SPARSE");
-    assert!(err.message.contains("splade"));
+    for model in ["", "default", "qdrant/bm25", "splade"] {
+        let err = e.embed_sparse_query("hello", model).await.unwrap_err();
+        assert_eq!(err.code, "QQL-EMBEDDING-SPARSE");
+        let err = e.embed_sparse_document("hello", model).await.unwrap_err();
+        assert_eq!(err.code, "QQL-EMBEDDING-SPARSE");
+    }
+}
+
+#[test]
+fn default_server_side_sparse_model_passes_qdrant_bm25_through() {
+    let e = DefaultEmbedder;
+    for alias in ["", "default", "qdrant/bm25", "QDRANT/BM25", "Qdrant/bm25"] {
+        assert_eq!(
+            e.server_side_sparse_model(alias).as_deref(),
+            Some(crate::QDRANT_BM25_MODEL),
+            "{alias:?}"
+        );
+    }
+    assert_eq!(e.server_side_sparse_model("splade"), None);
 }
 
 #[tokio::test]
-async fn default_sparse_methods_match_the_shared_pipeline() {
-    // The default trait methods reuse the process-wide pipeline when the
-    // configured text options are the defaults; output must stay
-    // byte-identical to the free-function pipeline wrappers.
-    let e = DefaultEmbedder;
-    for text in [
-        "Recipe for baking chocolate chip cookies",
-        "the and of to in",
-        "",
-    ] {
-        assert_eq!(
-            e.embed_sparse_document(text, "default").await.unwrap(),
-            crate::sparse::embed_document(text),
-            "document output changed for {text:?}"
-        );
-        assert_eq!(
-            e.embed_sparse_query(text, "").await.unwrap(),
-            crate::sparse::embed_query(text),
-            "query output changed for {text:?}"
-        );
-        assert_eq!(
-            e.embed_sparse_document(text, "QDRANT/BM25").await.unwrap(),
-            crate::sparse::embed_document(text),
-            "alias output changed for {text:?}"
-        );
-    }
-}
-
-/// Default sparse methods with a non-default text config (Spanish), so the
-/// per-config pipeline branch is exercised instead of the cached default.
-struct SpanishEmbedder;
-
-#[async_trait]
-impl Embedder for SpanishEmbedder {
-    async fn embed_dense(&self, _text: &str, _model: &str) -> Result<Vec<f32>, QqlError> {
-        Ok(vec![0.0])
-    }
-
-    fn bm25_text_config(&self) -> crate::Bm25TextConfig {
-        crate::Bm25TextConfig {
-            language: crate::Language::Spanish,
-            ..crate::Bm25TextConfig::default()
-        }
-    }
-}
-
-#[tokio::test]
-async fn overridden_bm25_text_config_is_honored_by_default_sparse_methods() {
-    let e = SpanishEmbedder;
-    let expected = e
-        .bm25_text_config()
-        .pipeline()
-        .embed_document("la casa")
+async fn sparse_query_text_becomes_server_side_bm25_document() {
+    let mut stmt =
+        Parser::parse("QUERY TEXT 'time travel' FROM docs USING s AS SPARSE LIMIT 5").unwrap();
+    resolve_embeddings(&mut stmt, &DefaultEmbedder)
+        .await
         .unwrap();
-    let got = e.embed_sparse_document("la casa", "default").await.unwrap();
-    assert_eq!(got, expected);
-    assert_ne!(
-        got,
-        crate::sparse::embed_document("la casa"),
-        "the Spanish override must not fall back to the English default"
-    );
-    assert_eq!(
-        e.embed_sparse_query("la casa", "qdrant/bm25")
-            .await
-            .unwrap(),
-        e.bm25_text_config()
-            .pipeline()
-            .embed_query("la casa")
-            .unwrap()
-    );
+    let debug = format!("{stmt:?}");
+    assert!(debug.contains("Document"), "{debug}");
+    assert!(debug.contains("qdrant/bm25"), "{debug}");
+    assert!(!debug.contains("Sparse {"), "{debug}");
 }
 
 #[tokio::test]
-async fn default_embed_sparse_accepts_qdrant_bm25_alias() {
-    let e = DefaultEmbedder;
-    // The local pipeline *is* `qdrant/bm25`; the server spelling must be
-    // accepted (any case) instead of rejected.
-    for alias in ["qdrant/bm25", "QDRANT/BM25"] {
-        let query = e.embed_sparse_query("hello world", alias).await.unwrap();
-        let document = e.embed_sparse_document("hello world", alias).await.unwrap();
-        assert_eq!(
-            query,
-            e.embed_sparse_query("hello world", "default")
-                .await
-                .unwrap()
-        );
-        assert_eq!(
-            document,
-            e.embed_sparse_document("hello world", "").await.unwrap()
-        );
-    }
-    // Unrelated models still fail closed with the alias in the message.
-    let err = e.embed_sparse_query("hello", "splade").await.unwrap_err();
-    assert_eq!(err.code, "QQL-EMBEDDING-SPARSE");
-    assert!(err.message.contains("qdrant/bm25"), "got: {}", err.message);
+async fn hybrid_sparse_leg_becomes_server_side_bm25_document() {
+    let mut stmt =
+        Parser::parse("QUERY TEXT 'time travel' FROM docs USING HYBRID LIMIT 5").unwrap();
+    resolve_embeddings(&mut stmt, &DefaultEmbedder)
+        .await
+        .unwrap();
+    let debug = format!("{stmt:?}");
+    assert!(debug.contains("Dense("), "{debug}");
+    assert!(debug.contains("qdrant/bm25"), "{debug}");
 }
 
 /// Embedder echoing the first text byte as the vector, so per-model batch
@@ -1504,24 +1448,13 @@ async fn default_batch_loops_cover_single_methods() {
         .await
         .unwrap();
     assert_eq!(vecs, vec![vec![0.0], vec![0.0]]);
-    // Sparse query batch loops `embed_sparse_query` (default model → BM25).
-    let batch = e
-        .embed_sparse_query_batch(&["hello world".to_string(), "hello".to_string()], "default")
-        .await
-        .unwrap();
-    assert_eq!(batch.len(), 2);
-    assert_eq!(
-        batch[0],
-        e.embed_sparse_query("hello world", "default")
-            .await
-            .unwrap()
-    );
-    // Sparse document batch loops `embed_sparse_document`.
-    let docs = e
+    // Sparse batches loop the single methods, which reject by default
+    // (no client-side BM25).
+    let err = e
         .embed_sparse_document_batch(&["hello world".to_string()], "")
         .await
-        .unwrap();
-    assert_eq!(docs.len(), 1);
+        .unwrap_err();
+    assert_eq!(err.code, "QQL-EMBEDDING-SPARSE");
     // The non-default reject gate holds through the batch entry too.
     let err = e
         .embed_sparse_query_batch(&["x".to_string()], "splade")

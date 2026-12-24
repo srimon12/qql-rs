@@ -60,5 +60,5 @@ WITH
 QUERY FUSION RRF
 FROM docs
 PREFETCH (dense, sparse)
-PARAMS (rrf_k = 30, rrf_weights = [0.7, 0.3])
+PARAMS (rrf_k = 30, weights = [0.7, 0.3])
 LIMIT 10;

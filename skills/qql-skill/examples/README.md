@@ -7,6 +7,7 @@ Template files declare `:name` / `?` placeholders (notably `projections.qql`): t
 | File | Covers |
 |------|--------|
 | `hybrid-fusion.qql` | Multi-stage hybrid, tiered CTEs, per-prefetch filters, RAG grouping, hybrid plus formula |
+| `prefetch-scores.qql` | Per-prefetch score trees (`PARAMS (with_prefetch_scores = true)`), nested prefetch, query BATCH placement, invalid placements |
 | `multivector-rerank.qql` | ColBERT nearest, late-interaction rerank, cross-encoder rerank |
 | `recommend-discover.qql` | Recommend, context, discover, relevance feedback |
 | `filters.qql` | Complex filter chains, at-least-N, token and except match |

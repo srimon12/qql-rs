@@ -91,13 +91,29 @@ fn vector_diff_error(message: impl Into<alloc::borrow::Cow<'static, str>>) -> Qq
     QqlError::validation("QQL-PLAN-VECTOR-DIFF", message, None)
 }
 
-pub(crate) fn lower_sparse_index_params(index: &SparseIndexConfig) -> SparseIndexParams {
-    SparseIndexParams {
+pub(crate) fn lower_sparse_index_params(
+    index: &SparseIndexConfig,
+) -> Result<SparseIndexParams, QqlError> {
+    if let Some(
+        dt @ (qql_core::ast::VectorDatatype::Turbo4
+        | qql_core::ast::VectorDatatype::Turbo8
+        | qql_core::ast::VectorDatatype::Turbo16),
+    ) = index.datatype
+    {
+        return Err(super::collection_config_error(
+            alloc::format!(
+                "sparse vector index does not support Turbo datatype '{}'; use 'float32', 'float16', or 'uint8'",
+                dt.as_str()
+            ),
+            None,
+        ));
+    }
+    Ok(SparseIndexParams {
         full_scan_threshold: index.full_scan_threshold,
         on_disk: index.on_disk,
         memory: index.memory,
         datatype: index.datatype,
-    }
+    })
 }
 
 /// `ALTER COLLECTION` quantization replacement: `disabled` wins, otherwise the

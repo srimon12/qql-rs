@@ -221,6 +221,7 @@ async fn test_grouped_offset_applied_exactly_once() {
             payload: None,
             collection: None,
             vector: None,
+            prefetch: None,
         }],
     };
     let client = MockQdrantClient {

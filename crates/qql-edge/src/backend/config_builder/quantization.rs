@@ -130,5 +130,7 @@ pub(crate) fn edge_datatype(datatype: VectorDatatype) -> qdrant_edge::VectorStor
         VectorDatatype::Float16 => qdrant_edge::VectorStorageDatatype::Float16,
         VectorDatatype::Uint8 => qdrant_edge::VectorStorageDatatype::Uint8,
         VectorDatatype::Turbo4 => qdrant_edge::VectorStorageDatatype::Turbo4,
+        VectorDatatype::Turbo8 => qdrant_edge::VectorStorageDatatype::Turbo8,
+        VectorDatatype::Turbo16 => qdrant_edge::VectorStorageDatatype::Turbo16,
     }
 }

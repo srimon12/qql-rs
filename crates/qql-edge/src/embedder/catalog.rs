@@ -207,7 +207,7 @@ pub(crate) fn is_reranker_alias(name: &str) -> bool {
 /// Resolve offline sparse model (SPLADE, BGE-M3 sparse).
 ///
 /// `"bm25"` is deliberately **not** an alias: it names the built-in
-/// `qdrant/bm25`-compatible encoder, which is used when no `sparse_model` is
+/// qdrant-edge `EdgeBm25` (`qdrant/bm25`) encoder, which is used when no `sparse_model` is
 /// configured. Failing here prevents a "use local BM25" request from silently
 /// downloading SPLADE.
 pub(crate) fn resolve_sparse_model(name: &str) -> Result<SparseModel, QqlError> {
@@ -222,7 +222,7 @@ pub(crate) fn resolve_sparse_model(name: &str) -> Result<SparseModel, QqlError> 
     }
     if matches!(name.to_ascii_lowercase().as_str(), "bm25" | "qdrant/bm25") {
         return Err(err(
-            "'bm25' is the built-in wire-compatible encoder and needs no sparse model: \
+            "'bm25' is the built-in qdrant-edge EdgeBm25 encoder and needs no sparse model: \
              omit `sparse_model` to use it, or pass 'splade' / 'bge-m3' to load an ONNX sparse model",
         ));
     }
