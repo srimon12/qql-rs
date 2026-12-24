@@ -42,7 +42,7 @@ export const ops = {
 		{
 			label: "02 · Debug",
 			title: "Capture traffic & profile queries",
-			cmd: 'qql record --qql-out capture.qql\nqql explain --analyze "QUERY \'timeout\' FROM docs LIMIT 5"',
+			cmd: "qql record --qql-out capture.qql\nqql explain --analyze \"QUERY 'timeout' FROM docs LIMIT 5\"",
 			detail:
 				"Proxy your existing app on :6335 to capture REST calls as QQL, then inspect client phase timings, server time, and hardware usage.",
 			href: "/docs/tools/cli/",
