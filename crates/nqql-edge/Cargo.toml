@@ -6,7 +6,6 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 description = "Native Node.js bindings for local QQL execution with qdrant-edge and FastEmbed"
 publish = false
 
@@ -34,3 +33,6 @@ napi = { version = "3", features = ["napi8", "serde-json", "async"] }
 napi-derive = "3"
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["rt-multi-thread", "macros"] }
+
+[lints]
+workspace = true

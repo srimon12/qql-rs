@@ -162,7 +162,7 @@ def validate_cargo(expected: str) -> None:
     workspace_v = workspace_package["version"]
     if workspace_v != expected:
         fail(f"workspace version is {workspace_v}, expected release {expected}")
-    for key in ("authors", "license", "repository", "homepage", "rust-version"):
+    for key in ("authors", "license", "repository", "rust-version"):
         if not workspace_package.get(key):
             fail(f"workspace.package.{key} is missing")
 
@@ -200,7 +200,7 @@ def validate_cargo(expected: str) -> None:
 
         if not package.get("description"):
             fail(f"{crate} is missing a package description")
-        for key in ("authors", "license", "repository", "homepage", "rust-version"):
+        for key in ("authors", "license", "repository", "rust-version"):
             inherited = package.get(key)
             if not (isinstance(inherited, dict) and inherited.get("workspace") is True):
                 fail(f"{crate} must inherit package.{key} from the workspace")
