@@ -239,7 +239,7 @@ struct RestoreArgs {
     /// Continue an interrupted restore from its checkpoint
     #[arg(long)]
     resume: bool,
-    /// Checkpoint path (default: <file>.restore-checkpoint.json)
+    /// Checkpoint path (default: `<file>.restore-checkpoint.json`)
     #[arg(long, value_name = "PATH")]
     checkpoint: Option<String>,
     /// Concurrent UPSERT batches
