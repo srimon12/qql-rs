@@ -1,8 +1,8 @@
-/** QQL landing copy. Keep it short: the comparator does the convincing. */
+/** QQL landing copy. Lead with the zero-rewrite CLI wedge; the grammar powers it all. */
 
 export const hero = {
-	headline: "SQL for Qdrant.",
-	lede: "One declarative statement for hybrid search, filters, mutations and schema. Runs everywhere Qdrant does.",
+	headline: "The missing CLI for Qdrant.",
+	lede: "Zero-downtime migrations, diffable backups, REST traffic capture, and EXPLAIN ANALYZE — keep your existing SDK. Built on one typed grammar for Rust, Python, Node, WASM, and edge.",
 	eyebrow: "Open source · MIT · v0.6.0",
 	specimenTitle: "search.qql",
 	specimenMeta: "QQL · MIT",
@@ -10,14 +10,14 @@ export const hero = {
 	specimenStatus: "1.2ms",
 	primaryCta: { label: "Try the playground", href: "/playground/" },
 	secondaryCta: {
-		label: "Quickstart",
-		href: "/docs/getting-started/quickstart/",
+		label: "Cluster migration guide",
+		href: "/docs/operations/cluster-migration/",
 	},
 } as const;
 
 export const stats = [
+	{ value: "16", label: "CLI commands" },
 	{ value: "12", label: "Query forms" },
-	{ value: "276", label: "Conformance statements" },
 	{ value: "6", label: "Runtimes & tools" },
 	{ value: "2.5 MB", label: "WASM parser, in-browser" },
 ] as const;
@@ -27,9 +27,87 @@ export const stats = [
 // Re-measure and re-verify when the wasm crate changes.
 export const wasmNote = "2.5 MB parser, in-browser" as const;
 
+export const ops = {
+	heading: "Keep your SDK. Fix the painful ops.",
+	sub: "Zero code changes in your app. Run QQL from your terminal for upgrades, debugging, and schema reviews.",
+	workflows: [
+		{
+			label: "01 · Migrate",
+			title: "Quantize, reshard & cut over",
+			cmd: "qql migrate docs --to docs_v2 \\\n  --quantize scalar \\\n  --shard-key-field tenant_id \\\n  --cutover docs --dry-run",
+			detail:
+				"Cross minor versions, auto-discover shard keys via FACET, resume from fingerprinted checkpoints, verify counts, and swap the alias atomically.",
+			href: "/docs/operations/cluster-migration/",
+		},
+		{
+			label: "02 · Debug",
+			title: "Capture traffic & profile queries",
+			cmd: "qql record --qql-out capture.qql\nqql explain --analyze \\\n  \"QUERY 'timeout' FROM docs LIMIT 5\"",
+			detail:
+				"Proxy your existing app on :6335 to capture REST calls as QQL, then inspect client phase timings, server time, and hardware usage.",
+			href: "/docs/tools/cli/",
+		},
+		{
+			label: "03 · Backup",
+			title: "Schema in Git, dumps in storage",
+			cmd: "qql dump docs schema.qql --schema-only\nqql dump docs - | zstd > docs.qql.zst",
+			detail:
+				"Commit tiny, PR-reviewable DDL to Git. Stream full point backups to compressed storage and replay with resumable qql restore.",
+			href: "/docs/operations/backup-restore/",
+		},
+	],
+	comparisonHeading: "Snapshots vs qql dump vs qql migrate",
+	comparisonNote:
+		"Multi-GB collections expand ~2.5–3.5× as plain text floats in qql dump — pipe to zstd for cold backups, commit --schema-only DDL to Git, and use native snapshots for identical-version fast DR restores.",
+	comparisonRows: [
+		{
+			job: "Same-version fast DR restore",
+			snapshot: "Best (raw segments)",
+			dump: "Slower (rebuilds HNSW)",
+			migrate: "Slower (rebuilds HNSW)",
+		},
+		{
+			job: "Cross-minor version leap",
+			snapshot: "Consecutive only",
+			dump: "Yes",
+			migrate: "Yes",
+		},
+		{
+			job: "Change shards or quantization",
+			snapshot: "No",
+			dump: "Edit DDL, restore",
+			migrate: "On the fly (--quantize, --shard-number)",
+		},
+		{
+			job: "Extract filtered tenant subset",
+			snapshot: "No",
+			dump: "Yes (--where)",
+			migrate: "Yes (--where)",
+		},
+		{
+			job: "Git-tracked schema DDL",
+			snapshot: "No (binary)",
+			dump: "Yes (--schema-only)",
+			migrate: "Preview (--dry-run)",
+		},
+		{
+			job: "Crash-safe resume & alias cutover",
+			snapshot: "Manual",
+			dump: "Resumable restore",
+			migrate: "Yes (checkpoint + --cutover)",
+		},
+		{
+			job: "Publish local edge → remote",
+			snapshot: "No",
+			dump: "Yes",
+			migrate: "Yes (qql --edge migrate)",
+		},
+	],
+} as const;
+
 export const problem = {
-	heading: "Same query. No boilerplate.",
-	sub: "Pick REST JSON or any SDK client. The QQL stays a few lines.",
+	heading: "One grammar makes all of it possible.",
+	sub: "Dry-run DDL plans, AST-safe restore --to, REST-to-QQL conversion, CI lint, and tenant filter injection all share the same typed AST.",
 	guideHref: "/docs/guides/qql-vs-qdrant-json/",
 	guideLabel: "Full comparison in the docs",
 } as const;
@@ -114,9 +192,24 @@ export const faq = {
 	heading: "Questions",
 	items: [
 		{
-			question: "What is QQL?",
+			question: "Do I have to replace qdrant-client to use QQL?",
 			answer:
-				"QQL stands for Qdrant Query Language: a typed, declarative language for Qdrant. It gives you one surface for retrieval, filtering, point mutations, schema, and policy-safe AST rewriting.",
+				"No. Most teams keep their official SDK in production and use the qql CLI for migrations, diffable backups, traffic capture (qql record/convert), offline CI linting, and EXPLAIN ANALYZE.",
+		},
+		{
+			question: "How is qql migrate different from Qdrant snapshots?",
+			answer:
+				"Snapshots are fastest for identical-version DR restores. qql migrate streams schema plus points across minor versions, changes shards or quantization on the fly, auto-discovers shard keys via FACET, filters with --where, checkpoints locally, verifies counts, and swaps aliases atomically.",
+		},
+		{
+			question: "Should I commit a full qql dump to Git?",
+			answer:
+				"No. Multi-GB binary f32 vectors expand ~2.5–3.5× as text floats. Commit qql dump --schema-only (tiny DDL) and .qql query files to Git; pipe full dumps through zstd for cold backups.",
+		},
+		{
+			question: "What does qql explain --analyze do?",
+			answer:
+				"It executes one statement and reports the plan tree, client phase timings (parse, prepare+plan, dispatch, decode), Qdrant server time, and hardware/inference usage. Warning: Qdrant has no rollback, so write/DDL statements mutate data.",
 		},
 		{
 			question: "Is QQL a SQL dialect?",
@@ -124,14 +217,9 @@ export const faq = {
 				"No. QQL borrows SQL's readable shape (QUERY ... FROM ... WHERE ... LIMIT), but each statement plans to Qdrant operations — vector retrieval, filtering, mutations, and collection management — rather than a relational engine.",
 		},
 		{
-			question: "Does QQL replace Qdrant, or does it only work with Qdrant?",
+			question: "How does multitenancy work?",
 			answer:
-				"It only works with Qdrant, and it does not replace it: Qdrant is the execution target. Statements lower to Qdrant REST or gRPC routes, or run against the in-process edge backend.",
-		},
-		{
-			question: "How is QQL different from Qdrant's REST API or client SDKs?",
-			answer:
-				"The SDKs expose typed request builders per language; QQL is one reviewable statement that runs unchanged from Rust, Python, Node.js, WebAssembly, or the CLI, with trusted filters injectable into the AST before planning.",
+				"Parse untrusted QQL, then inject a trusted tenant filter into the AST before planning. SHARD routing is a separate locality concern and can run alongside the filter.",
 		},
 		{
 			question: "Which runtimes ship today?",
@@ -141,19 +229,9 @@ export const faq = {
 				"Rust crates, native Python and Node.js bindings, a ~2.5 MB WASM package, the qql CLI, and a VS Code extension with live diagnostics.",
 		},
 		{
-			question: "How does multitenancy work?",
-			answer:
-				"Parse untrusted QQL, then inject a trusted tenant filter into the AST before planning. SHARD routing is a separate locality concern and can run alongside the filter.",
-		},
-		{
 			question: "Is it production-ready?",
 			answer:
 				"It is young: v0.6.0. Fail-closed defaults, OpenAPI contract tests, a conformance corpus, and a public gaps document. The API surface is stabilizing, not frozen.",
-		},
-		{
-			question: "Can I try it without a cluster?",
-			answer:
-				"The WASM parser runs fully offline in the browser. To execute, point the playground at Docker or your Qdrant URL, or run qql-edge for local HNSW storage.",
 		},
 	],
 } as const;

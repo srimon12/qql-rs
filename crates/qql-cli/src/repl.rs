@@ -196,11 +196,31 @@ pub async fn run_repl(
                 // execution, so `explain` shows the plan that would run.
                 let params = (!session_params.is_empty())
                     .then(|| serde_json::Value::Object(session_params.clone()));
-                match crate::commands::explain_source(&args, params.as_ref()) {
-                    Ok(plan) => {
-                        println!("\x1b[1mQuery Plan:\x1b[0m\n{}", plan);
+                if let Some(query) = cut_command_prefix(&args, "--analyze") {
+                    match crate::params::Bound::from_json(params.as_ref()) {
+                        Ok(bound) => {
+                            match bound
+                                .explain_analyze(&executor, &query, qql::executor::OnError::Stop)
+                                .await
+                            {
+                                Ok(report) => {
+                                    println!("\x1b[1mQuery Plan & Timings:\x1b[0m");
+                                    crate::commands::print_analyze_report(&report);
+                                }
+                                Err(e) => {
+                                    crate::output::print_error(&format!("analyze error: {e}"))
+                                }
+                            }
+                        }
+                        Err(e) => crate::output::print_error(&format!("analyze error: {e}")),
                     }
-                    Err(e) => crate::output::print_error(&format!("explain error: {}", e)),
+                } else {
+                    match crate::commands::explain_source(&args, params.as_ref()) {
+                        Ok(plan) => {
+                            println!("\x1b[1mQuery Plan:\x1b[0m\n{}", plan);
+                        }
+                        Err(e) => crate::output::print_error(&format!("explain error: {}", e)),
+                    }
                 }
                 continue;
             }
@@ -443,7 +463,7 @@ fn print_repl_help() {
   \x1b[36mparam [k=v | load <file> | clear]\x1b[0m, \x1b[36m\\p\x1b[0m Set, load JSON, inspect, or clear session query parameters\n\
   (named `:name` params only; positional `?` needs `qql run --params-file`)\n\
   \x1b[36mfmt <qql>\x1b[0m, \x1b[36m\\f\x1b[0m      Format QQL into canonical syntax\n\
-  \x1b[36mexplain <qql>\x1b[0m     Show hierarchical tree query execution plan\n\
+  \x1b[36mexplain [--analyze] <qql>\x1b[0m Show plan offline, or run & time one statement\n\
   \x1b[36mrun <file>\x1b[0m, \x1b[36m\\e\x1b[0m      Run a .qql script file against Qdrant\n\
   \x1b[36mdump <name> <file>\x1b[0m Dump collection schema and points to .qql\n\
   \x1b[36mexit\x1b[0m, \x1b[36mquit\x1b[0m, \x1b[36m\\q\x1b[0m    Exit the shell\n\

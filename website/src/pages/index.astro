@@ -9,6 +9,7 @@ import CtaBand from "../components/landing/CtaBand.astro";
 import InstallGrid from "../components/landing/InstallGrid.astro";
 import LandingHero from "../components/landing/LandingHero.astro";
 import LanguageSamples from "../components/landing/LanguageSamples.astro";
+import OpsWedge from "../components/landing/OpsWedge.astro";
 import PipelineSteps from "../components/landing/PipelineSteps.astro";
 import ProblemCompare from "../components/landing/ProblemCompare.astro";
 import SiteFooter from "../components/SiteFooter.astro";
@@ -20,14 +21,15 @@ import {
 	getStarted,
 	hero,
 	language,
+	ops,
 	pipeline,
 	problem,
 	stats,
 } from "../data/landing";
 
-const pageTitle = "QQL: SQL for Qdrant vector search";
+const pageTitle = "QQL: The missing CLI and query layer for Qdrant";
 const pageDescription =
-	"QQL is to Qdrant what SQL is to Postgres — one declarative language for hybrid search, filters, and mutations across Rust, Python, Node.js, WASM, and edge.";
+	"Zero-downtime Qdrant migrations, diffable schema backups, REST traffic capture, EXPLAIN ANALYZE, and one typed language across Rust, Python, Node.js, WASM, and edge.";
 
 // The documentation verifier parses every `verifiedQql` String.raw template
 // (see scripts/verify-qql-docs.mjs), so the marker must stay despite none of
@@ -141,10 +143,10 @@ FROM papers LIMIT 10;`;
         installUrl: APPS.github.url,
         license: "https://opensource.org/license/mit",
         featureList: [
-          "Hybrid search with RRF fusion",
-          "Declarative filtering and mutations",
-          "Multitenancy via filter injection and shard routing",
-          "In-browser WASM parser",
+          "Cross-version migration with quantization, resharding, and alias cutover",
+          "Diffable schema-only DDL and streaming backups",
+          "Live REST traffic capture and EXPLAIN ANALYZE profiling",
+          "Hybrid search, multitenancy AST filter injection, and in-browser WASM parser",
         ],
         offers: { "@type": "Offer", price: "0", priceCurrency: "USD" },
         publisher: {
@@ -205,6 +207,15 @@ FROM papers LIMIT 10;`;
         specimenStatus={hero.specimenStatus}
         specimenQql={verifiedQqlHero}
         stats={stats}
+      />
+
+      <OpsWedge
+        heading={ops.heading}
+        sub={ops.sub}
+        workflows={ops.workflows}
+        comparisonHeading={ops.comparisonHeading}
+        comparisonNote={ops.comparisonNote}
+        comparisonRows={ops.comparisonRows}
       />
 
       <ProblemCompare

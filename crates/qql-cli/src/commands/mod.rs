@@ -25,7 +25,8 @@ pub use edge::handle_configure_edge;
 #[cfg(feature = "edge")]
 pub use edge::{handle_edge_bootstrap, handle_edge_optimize};
 pub use lint::handle_lint;
-pub use run::{handle_explain, handle_run_smart};
+pub(crate) use run::print_analyze_report;
+pub use run::{handle_explain, handle_explain_analyze, handle_run_smart};
 pub(crate) use runtime::explain_source;
 pub use runtime::{Backend, handle_connect};
 pub use setup::{

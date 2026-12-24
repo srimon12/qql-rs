@@ -58,14 +58,14 @@ Binary: `target/release/qql` (or `~/.cargo/bin/qql` for installs).
 | `qql lint [path]` | Offline syntax + plan check, `--fix` autofix, `--json` for CI |
 | `qql run "…"` | One statement (`--json`, `--quiet`, `--param`, `--params-file`) |
 | `qql run file.qql` | Script: one-line human summary by default, full `ScriptResponse` JSON with `--json` (`--stop-on-error`) |
-| `qql explain "…" \| file \| -` | Plan without Qdrant; file/stdin parsed as a script |
+| `qql explain [--analyze] "…" \| file \| -` | Offline plan tree; `--analyze` executes one statement and reports phase timings, server time, and usage (WARNING: mutates data for writes/DDL) |
 | `qql repl` | REPL (alias: `connect`) |
 | `qql check "<query>" \| file \| -` | 5-stage query triage (format, plan, embedder, topology, backend); `qql doctor "<query>"` is a hidden compatibility alias |
 | `qql doctor [--json]` | Health + embed host snapshot (connectivity, embedder dimensions, indexing lag) |
 | `qql setup` | Connection wizard → `~/.qql/config.json` (`0600`) |
 | `qql config …` | Persistent settings (`show`, `get`, `set`, `path`, `edge`) |
 | `qql convert [file.json]` | REST JSON / curl / JSONL → QQL; `--out <path>` atomic write, `--check` verify (fails on stale `--out`); legacy `/points/{search,recommend,discover}` reads and `PUT /points/payload` are input-only |
-| `qql dump <coll> out.qql` | Export collection as QQL (schema DDL via the canonical formatter; custom-sharded collections emit `CREATE SHARD KEY` + `SHARD`-routed batches). `--where <filter>`, `--shard-key <key>`, and `-` (stdout) narrow or stream the dump |
+| `qql dump <coll> out.qql` | Export collection as QQL (schema DDL via the canonical formatter; custom-sharded collections emit `CREATE SHARD KEY` + `SHARD`-routed batches). `--schema-only`, `--where <filter>`, `--shard-key <key>`, and `-` (stdout) narrow or stream the dump |
 | `qql restore <dump.qql>` | Stream a dump back in (`--to <name>`, `--recreate`, `--resume`, `--workers`, `--max-rps`; stops on the first DDL failure; `-` reads stdin) |
 | `qql migrate <coll> --to <name>` | Version-agnostic collection migration (schema + points) |
 | `qql record` | Transparent REST recorder → JSONL + QQL (built-in) |
@@ -84,6 +84,7 @@ qql run script.qql          # prints "Ran script script.qql (N succeeded, M fail
 qql run --json script.qql   # machine-readable ScriptResponse for CI
 qql explain "QUERY TEXT 'ml' FROM docs USING HYBRID LIMIT 5"
 qql explain queries.qql
+qql explain --analyze "QUERY TEXT 'ml' FROM docs USING dense LIMIT 5"
 qql doctor --json
 
 # Guide: /docs/operations/cluster-migration/ (migrate)

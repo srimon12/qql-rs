@@ -1,36 +1,52 @@
 ---
 title: "QQL documentation"
-description: "Learn the Qdrant Query Language and use the same typed query surface from Rust, Python, Node.js, WebAssembly, and the QQL CLI."
+description: "Use the missing CLI and typed query layer for Qdrant: zero-downtime migrations, diffable backups, traffic capture, EXPLAIN ANALYZE, and SDKs for Rust, Python, Node.js, WASM, and edge."
 sidebar:
   order: 1
 ---
 
-QQL (Qdrant Query Language) is a typed, declarative language for Qdrant. It
-turns search, hybrid retrieval, mutations, collection management, and
-tenant-safe policies into one portable syntax.
+**Keep your existing Qdrant SDK** — start with the `qql` CLI for
+zero-downtime migrations, diffable schema backups, live REST capture,
+`EXPLAIN ANALYZE`, and offline CI linting. Everything runs on one typed
+grammar shared across Rust, Python, Node.js, WebAssembly, and `qdrant-edge`.
 
 {% grid style="display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 18rem), 1fr)); gap:1rem;" %}
-{% glassCard title="One language" %}
-{% techBadge name="qql-core" variant="cyan" /%}
-The canonical grammar, typed AST, strict full-script parser, validation, and
-filter injection are shared by every SDK.
+{% glassCard title="Zero-downtime migrate" %}
+{% techBadge name="qql migrate" variant="cyan" /%}
+Cross minor versions, quantize and reshard on the fly, auto-discover tenant
+shard keys via `FACET`, resume from checkpoints, and cut aliases over.
 {% /glassCard %}
-{% glassCard title="One plan" %}
-{% techBadge name="qql-plan" variant="purple" /%}
-Statements lower to a transport-neutral plan before REST, gRPC, or in-process
-edge dispatch.
+{% glassCard title="Debug existing apps" %}
+{% techBadge name="record + analyze" variant="purple" /%}
+Proxy live traffic with `qql record`, convert to QQL, and profile slow queries
+with `qql explain --analyze` (client phases, server time, backend usage).
 {% /glassCard %}
-{% glassCard title="Every host" %}
-{% techBadge name="Rust" variant="orange" /%} {% techBadge name="Python" variant="purple" /%}
-Use native Rust, Python, Node.js, WebAssembly, or the `qql` command-line tool
-without learning another query dialect.
+{% glassCard title="Schema & CI hygiene" %}
+{% techBadge name="lint + fmt + dump" variant="orange" /%}
+Commit `qql dump --schema-only` DDL and `.qql` query files to Git. Validate
+offline with `qql lint --fix` and `qql fmt --check`.
 {% /glassCard %}
-{% glassCard title="Policy at the AST" %}
+{% glassCard title="One typed AST" %}
 {% techBadge name="Fail closed" variant="cyan" /%}
-Parse untrusted QQL, recursively inject mandatory filters, then plan and
-execute the rewritten statement.
+The same grammar powers CLI, REST/gRPC/edge SDKs, browser WASM, AST-rewritten
+`restore --to`, and fail-closed `inject_filter` multitenancy.
 {% /glassCard %}
 {% /grid %}
+
+## Snapshots vs `qql dump` vs `qql migrate`
+
+| Job | Qdrant Snapshot | `qql dump` / `restore` | `qql migrate` |
+|---|---|---|---|
+| Same-version fast DR restore | **Best** (raw segments) | Slower (rebuilds HNSW) | Slower (rebuilds HNSW) |
+| Cross-minor version leap | Consecutive only | Yes | **Yes** |
+| Change shards or quantization | No | Edit DDL, restore | **Yes** (`--quantize`, `--shard-number`) |
+| Extract filtered subset (`--where`) | No | Yes | **Yes** |
+| Git-tracked schema DDL | No (binary) | **Yes** (`--schema-only`) | Preview (`--dry-run`) |
+| Crash-safe resume & alias cutover | Manual | Resumable `restore` | **Yes** (checkpoint + `--cutover`) |
+
+Multi-GB binary `f32` vectors expand ~2.5–3.5× as text floats in `qql dump` —
+pipe full backups to `zstd`, commit `--schema-only` DDL to Git, and use native
+snapshots for identical-version fast DR restores. See [Operations](/docs/operations/).
 
 ## A first query
 
@@ -51,11 +67,13 @@ choosing a backend.
 
 ## Choose a path
 
+- [Migrate a collection with zero downtime](/docs/operations/cluster-migration/)
+- [Back up schema or points (`dump` / `restore`)](/docs/operations/backup-restore/)
+- [Capture and convert live REST traffic](/docs/operations/convert/)
+- [Use the CLI (`explain --analyze`, `lint`, `check`, `repl`)](/docs/tools/cli/)
 - [Install the CLI or an SDK](/docs/getting-started/installation/)
 - [Run the five-minute quickstart](/docs/getting-started/quickstart/)
-- [Learn the execution model](/docs/getting-started/execution-model/)
 - [Read the language guide](/docs/language/)
-- [Choose an SDK](/docs/sdks/)
 
 {% aside type="note" title="Executable documentation" %}
 Every QQL example is extracted from this site and parsed by a freshly built

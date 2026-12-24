@@ -16,6 +16,7 @@ the schema.
 
 {% terminal title="Dump a collection" %}
 qql dump docs docs.qql
+qql dump docs schema.qql --schema-only
 qql dump docs docs.qql --batch-size 100 --where "status = 'active'"
 qql dump docs docs.qql --shard-key acme --json
 qql dump docs - > docs.qql
@@ -25,6 +26,7 @@ qql dump docs - > docs.qql
 |---|---|
 | `--batch-size N` | Points per emitted `UPSERT` batch (default `100`, must be at least `1`) |
 | `--bulk-threshold-kb N` | Optimizer `indexing_threshold` (KB) during replay (default `2000000`, must be at least `1`) |
+| `--schema-only` | Emit only schema DDL and custom shard keys without scrolling points or emitting bulk/restore `ALTER` statements (conflicts with `--where` and `--shard-key`) |
 | `--where <filter>` | Dump only points matching a QQL filter; schema prelude stays complete |
 | `--shard-key <key>` | Dump only that custom shard key's points (all-digit keys are numeric) |
 | `--json` | Print a JSON summary instead of a human-readable line |
@@ -72,6 +74,10 @@ Every file has the same six parts in order:
 6. A trailing `ALTER COLLECTION` restoring the source `indexing_threshold`
    (or `10000` KB when the source reports none), followed by a
    `-- Written / Skipped / Batches` footer.
+
+With `--schema-only`, the dump emits steps 1–3 followed by the
+`-- Written / Skipped / Batches` footer (`0` for each), skipping the bulk
+`ALTER`, `UPSERT` batches, and trailing restore `ALTER`.
 
 {% qqlExample title="Dumped schema header" %}
 ```sql

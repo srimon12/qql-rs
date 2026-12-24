@@ -3,7 +3,7 @@ use qql::backend::{
 };
 use qql::executor::{BackendResponse, ExecData, Executor};
 use qql_core::ast::ShardKey;
-use qql_plan::semantic::PlanPointId;
+use qql_plan::semantic::{PlanPointId, PlanShardKey};
 use serde_json::json;
 
 use super::escape::*;
@@ -457,7 +457,7 @@ fn prelude_orders_create_indexes_shard_keys_then_bulk_alter() {
         "docs",
         &info,
         &shard_keys,
-        DEFAULT_BULK_INDEXING_THRESHOLD,
+        Some(DEFAULT_BULK_INDEXING_THRESHOLD),
         &[],
     )
     .expect("prelude");
@@ -816,7 +816,7 @@ fn prelude_from_rest_fixture_is_canonical_and_ordered() {
         "docs",
         &info,
         &[],
-        DEFAULT_BULK_INDEXING_THRESHOLD,
+        Some(DEFAULT_BULK_INDEXING_THRESHOLD),
         &["Partial dump: WHERE price > 1".to_string()],
     )
     .expect("prelude");
@@ -972,4 +972,75 @@ async fn dump_shard_key_requires_custom_sharding() {
         .expect_err("auto-sharded collection");
     assert!(err.to_string().contains("custom-sharded"), "{err}");
     assert!(!output.exists());
+}
+
+#[tokio::test]
+async fn dump_schema_only_emits_ddl_and_shard_keys_without_scrolling() {
+    let mut info = info_with_vectors(
+        vec![VectorSpec {
+            name: None,
+            size: 4,
+            distance: "Cosine".into(),
+            ..VectorSpec::default()
+        }],
+        vec![],
+    );
+    info.schema.payload_indexes = vec![PayloadIndexSpec {
+        field: "title".into(),
+        data_type: "text".into(),
+        params: serde_json::Map::new(),
+        is_tenant: None,
+    }];
+    let ops = scroll_fake::FakeScrollOps::new(vec![json!({
+        "id": 1,
+        "vector": [0.1, 0.2, 0.3, 0.4]
+    })])
+    .with_schema(info, vec![PlanShardKey::Keyword("acme".into())])
+    .forbid_scroll();
+    let executor = Executor::new(Box::new(ops), None);
+    let output = unique_dump_path("schema-only");
+    let opts = DumpOptions {
+        schema_only: true,
+        ..DumpOptions::new("docs", output.to_str().unwrap())
+    };
+    let stats = dump_collection(&executor, &opts, None)
+        .await
+        .expect("schema-only dump succeeds without scrolling");
+    assert_eq!(
+        stats,
+        DumpStats {
+            written: 0,
+            skipped: 0,
+            batches: 0,
+        }
+    );
+
+    let text = std::fs::read_to_string(&output).expect("dump file");
+    let _ = std::fs::remove_file(&output);
+    assert!(text.contains("-- Schema only (no points)\n"), "{text}");
+    assert!(
+        text.contains("-- Written: 0\n-- Skipped: 0\n-- Batches: 0\n"),
+        "{text}"
+    );
+    assert!(!text.contains("UPSERT"), "must not emit UPSERT: {text}");
+    assert!(
+        !text.contains("ALTER COLLECTION"),
+        "must not emit bulk or restore ALTER: {text}"
+    );
+    let statements = crate::script::split_statements(&text).expect("dump splits");
+    assert_eq!(
+        statements.len(),
+        3,
+        "expected CREATE COLLECTION + CREATE INDEX + CREATE SHARD KEY: {text}"
+    );
+    assert!(statements[0].starts_with("CREATE COLLECTION docs"));
+    assert!(statements[1].starts_with("CREATE INDEX ON COLLECTION docs FOR title"));
+    assert_eq!(
+        statements[2].trim_end_matches(';'),
+        "CREATE SHARD KEY 'acme' ON COLLECTION docs"
+    );
+    for stmt in &statements {
+        qql_core::parser::Parser::parse(stmt)
+            .unwrap_or_else(|e| panic!("statement must parse: {e}; {stmt}"));
+    }
 }

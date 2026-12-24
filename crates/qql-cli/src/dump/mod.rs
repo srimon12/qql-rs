@@ -14,7 +14,8 @@
 //! Scroll uses cursor pagination and `with_vector: true` so every page
 //! includes stored vectors. Output is streamed (to a file atomically, or to
 //! stdout for `-`) to bound memory. `--where` and `--shard-key` narrow the
-//! dumped points; the schema prelude is always complete.
+//! dumped points; the schema prelude is always complete. `--schema-only`
+//! emits only steps 1–3 (no bulk/restore `ALTER`, no scrolling, no `UPSERT`).
 
 mod cursor;
 mod escape;
@@ -59,6 +60,9 @@ pub struct DumpOptions<'a> {
     pub output: &'a str,
     /// Points per scroll page / `UPSERT` batch.
     pub batch_size: u32,
+    /// Emit only schema DDL and custom shard keys without scrolling points or
+    /// emitting bulk/restore `ALTER` statements.
+    pub schema_only: bool,
     /// `indexing_threshold` (KB) the replay raises while loading.
     pub bulk_threshold_kb: u64,
     /// Optional QQL `WHERE` predicate narrowing dumped points.
@@ -74,6 +78,7 @@ impl<'a> DumpOptions<'a> {
             collection,
             output,
             batch_size: 100,
+            schema_only: false,
             bulk_threshold_kb: crate::bulk::DEFAULT_BULK_INDEXING_THRESHOLD,
             where_clause: None,
             shard_key: None,
@@ -177,6 +182,9 @@ fn validate(opts: &DumpOptions<'_>) -> Result<(), Box<dyn Error>> {
     if opts.shard_key.is_some_and(|key| key.trim().is_empty()) {
         return Err("--shard-key is empty".into());
     }
+    if opts.schema_only && (opts.where_clause.is_some() || opts.shard_key.is_some()) {
+        return Err("--schema-only cannot be combined with --where or --shard-key".into());
+    }
     Ok(())
 }
 
@@ -211,6 +219,9 @@ async fn resolve_scope(
     // "Shard key not specified". Auto-sharded collections dump as one stream.
     let mut shard_keys = list_shard_keys(ops, collection).await?;
     let mut notes = Vec::new();
+    if opts.schema_only {
+        notes.push("Schema only (no points)".to_string());
+    }
     if let Some(raw) = opts.shard_key {
         let wanted = parse_shard_key_literal(raw);
         if shard_keys.is_empty() {
@@ -268,50 +279,53 @@ async fn write_dump<W: Write>(
 
     // Build the whole prelude first: a schema QQL cannot express fails
     // before a single byte is written.
+    let bulk_threshold_kb = (!opts.schema_only).then_some(opts.bulk_threshold_kb);
     let prelude = generate_prelude(
         collection,
         &info,
         &scope.shard_keys,
-        opts.bulk_threshold_kb,
+        bulk_threshold_kb,
         &scope.notes,
     )?;
     out.write_all(prelude.as_bytes())?;
-
-    let shards: Vec<Option<&ShardKey>> = if scope.shard_keys.is_empty() {
-        vec![None]
-    } else {
-        scope.shard_keys.iter().map(Some).collect()
-    };
 
     let mut written = 0usize;
     let mut skipped = 0usize;
     let mut batches = 0usize;
 
-    for shard in shards {
-        let mut pages = ScrollPages::new(ops, collection, opts.batch_size)
-            .filter(scope.filter.clone())
-            .shard(shard.map(PlanShardKey::from));
-        while let Some(points) = pages.next().await? {
-            let mut records = Vec::with_capacity(points.len());
-            for point in &points {
-                match point_to_upsert_object(point) {
-                    Some(rec) => records.push(rec),
-                    None => skipped += 1,
+    if !opts.schema_only {
+        let shards: Vec<Option<&ShardKey>> = if scope.shard_keys.is_empty() {
+            vec![None]
+        } else {
+            scope.shard_keys.iter().map(Some).collect()
+        };
+
+        for shard in shards {
+            let mut pages = ScrollPages::new(ops, collection, opts.batch_size)
+                .filter(scope.filter.clone())
+                .shard(shard.map(PlanShardKey::from));
+            while let Some(points) = pages.next().await? {
+                let mut records = Vec::with_capacity(points.len());
+                for point in &points {
+                    match point_to_upsert_object(point) {
+                        Some(rec) => records.push(rec),
+                        None => skipped += 1,
+                    }
                 }
-            }
 
-            if !records.is_empty() {
-                write_upsert_batch(out, collection, &records, shard)?;
-                written += records.len();
-                batches += 1;
+                if !records.is_empty() {
+                    write_upsert_batch(out, collection, &records, shard)?;
+                    written += records.len();
+                    batches += 1;
 
-                if let Some(cb) = progress {
-                    cb(DumpProgress {
-                        collection: collection.to_string(),
-                        written,
-                        skipped,
-                        batches,
-                    });
+                    if let Some(cb) = progress {
+                        cb(DumpProgress {
+                            collection: collection.to_string(),
+                            written,
+                            skipped,
+                            batches,
+                        });
+                    }
                 }
             }
         }
@@ -321,16 +335,18 @@ async fn write_dump<W: Write>(
     writeln!(out, "-- Written: {written}")?;
     writeln!(out, "-- Skipped: {skipped}")?;
     writeln!(out, "-- Batches: {batches}")?;
-    writeln!(out)?;
-    writeln!(
-        out,
-        "-- Replay stopped early? Run the next line manually to restore the source indexing threshold."
-    )?;
-    writeln!(
-        out,
-        "{};",
-        restore_optimizers_statement(collection, original_threshold)
-    )?;
+    if !opts.schema_only {
+        writeln!(out)?;
+        writeln!(
+            out,
+            "-- Replay stopped early? Run the next line manually to restore the source indexing threshold."
+        )?;
+        writeln!(
+            out,
+            "{};",
+            restore_optimizers_statement(collection, original_threshold)
+        )?;
+    }
 
     Ok(DumpStats {
         written,

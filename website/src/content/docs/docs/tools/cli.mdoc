@@ -142,10 +142,13 @@ Inspect the hierarchical execution plan tree offline without sending requests to
 - Accepts an inline query string, a `.qql` file path, or `-` for stdin. File/stdin input is parsed as a script (multiple statements are labeled); a path-shaped argument that does not exist is a usage error.
 - `--param key=value` (or `-p`): Binds named parameters (`:key`).
 - `--params-file <path>`: Binds parameters from a JSON file.
-- `--json`: Emits the plan tree as structured JSON.
+- `--analyze`: Executes the **single** statement against the backend and reports the plan tree, client phase timings (`parse_ms`, `prepare_plan_ms`, `dispatch_ms`, `decode_ms`, `total_ms`), `server_time_s`, and backend `usage` (`hardware`, `inference`). Rejects empty or multi-statement scripts. **Warning:** Qdrant has no rollback, so write and DDL statements mutate data.
+- `--json`: Emits the plan tree (or full `AnalyzeReport` with `--analyze`) as structured JSON.
 
 {% terminal title="Inspect execution plan" %}
 qql explain "QUERY 'quantum' FROM papers USING dense LIMIT 5"
+qql explain --analyze "QUERY 'quantum' FROM papers USING dense LIMIT 5"
+qql explain --analyze --json "QUERY 'quantum' FROM papers USING dense LIMIT 5"
 qql explain queries.qql
 qql explain - < query.qql
 qql explain "QUERY TEXT :q FROM docs LIMIT :lim" -p q=search -p lim=10
@@ -317,7 +320,7 @@ qql> \q
 
 Data movement utilities for collections.
 
-- `qql dump <collection> <output.qql|->`: Exports collection schema (typed schema DDL) and points into a portable `.qql` script (`--batch-size N`, default 100; `--bulk-threshold-kb N`, default 2000000; `--where <filter>`; `--shard-key <key>`; `-` streams to stdout; `--json` summary). File output is atomic. See [Dump and restore](/docs/operations/backup-restore/).
+- `qql dump <collection> <output.qql|->`: Exports collection schema (typed schema DDL) and points into a portable `.qql` script (`--batch-size N`, default 100; `--bulk-threshold-kb N`, default 2000000; `--schema-only` to emit only DDL and custom shard keys without points or bulk/restore `ALTER`, conflicts with `--where` and `--shard-key`; `--where <filter>`; `--shard-key <key>`; `-` streams to stdout; `--json` summary). File output is atomic. See [Dump and restore](/docs/operations/backup-restore/).
 - `qql restore <dump.qql|->`: Streams a dump back into a collection (`--to <collection>`, `--recreate`, `--resume`, `--checkpoint <path>`, `--workers N`, `--max-rps N`, `--json`, `-q`); stops on the first DDL failure, retries transient UPSERT errors, and checkpoints by default to `<file>.restore-checkpoint.json`.
 - `qql migrate <collection>`: Copies schema and points directly to another collection or remote cluster; retries transient transport and HTTP 408/425/429/5xx errors.
 
