@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use qql::client::{AliasAction, CollectionInfo, QdrantOps};
 use qql::executor::{BackendResponse, ExecData, SearchHit};
 use qql_core::error::QqlError;
-use qql_plan::semantic::PlanPointId;
+use qql_plan::semantic::{PlanPointId, PlanShardKey};
 use qql_plan::types::ReadConsistencyParam;
 use qql_plan::{
     CreateCollectionRequest, CreateIndexRequest, PlannedOperation, QueryBatchRequest,
@@ -24,6 +24,9 @@ use serde_json::Value;
 /// In-memory scroll backend over `points` (raw scroll JSON, ordered).
 pub(crate) struct FakeScrollOps {
     points: Vec<Value>,
+    info: CollectionInfo,
+    shard_keys: Vec<PlanShardKey>,
+    forbid_scroll: bool,
     /// Every scroll limit requested, in call order.
     pub(crate) limits: Mutex<Vec<u64>>,
 }
@@ -32,8 +35,26 @@ impl FakeScrollOps {
     pub(crate) fn new(points: Vec<Value>) -> Self {
         Self {
             points,
+            info: CollectionInfo::default(),
+            shard_keys: Vec::new(),
+            forbid_scroll: false,
             limits: Mutex::new(Vec::new()),
         }
+    }
+
+    pub(crate) fn with_schema(
+        mut self,
+        info: CollectionInfo,
+        shard_keys: Vec<PlanShardKey>,
+    ) -> Self {
+        self.info = info;
+        self.shard_keys = shard_keys;
+        self
+    }
+
+    pub(crate) fn forbid_scroll(mut self) -> Self {
+        self.forbid_scroll = true;
+        self
     }
 }
 
@@ -56,7 +77,7 @@ impl QdrantOps for FakeScrollOps {
         &self,
         _name: &str,
     ) -> Result<qql::client::CollectionInfo, QqlError> {
-        Ok(CollectionInfo::default())
+        Ok(self.info.clone())
     }
 
     async fn create_collection(
@@ -98,7 +119,7 @@ impl QdrantOps for FakeScrollOps {
     async fn execute_planned(&self, op: &PlannedOperation) -> Result<BackendResponse, QqlError> {
         if matches!(op, PlannedOperation::ListShardKeys { .. }) {
             return Ok(BackendResponse {
-                data: ExecData::ShardKeys(Vec::new()),
+                data: ExecData::ShardKeys(self.shard_keys.clone()),
                 telemetry: None,
                 batch_error: None,
             });
@@ -106,6 +127,10 @@ impl QdrantOps for FakeScrollOps {
         let PlannedOperation::Scroll { request, .. } = op else {
             unimplemented!("FakeScrollOps only implements scroll, shard keys, and metadata")
         };
+        assert!(
+            !self.forbid_scroll,
+            "scroll must not be called for schema-only dump"
+        );
         let limit = request.limit.unwrap_or(10);
         self.limits.lock().expect("limits lock").push(limit);
         let start = match &request.offset {
