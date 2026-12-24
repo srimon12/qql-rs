@@ -11,7 +11,7 @@ pip install pyqql         # remote Qdrant over REST (or gRPC)
 pip install pyqql-edge    # in-process qdrant-edge, zero network
 ```
 
-Package version is `0.5.0`; the QQL language version it speaks is 1.9.
+Package version is `0.6.0`; the QQL language version it speaks is 1.9.
 
 ## Client constructors
 
