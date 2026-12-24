@@ -20,6 +20,8 @@ mod record;
 #[cfg(test)]
 mod record_tests;
 mod repl;
+mod restore;
+mod schema_ddl;
 mod script;
 mod table;
 
@@ -150,12 +152,19 @@ enum Command {
         #[arg(long)]
         write: bool,
     },
-    /// Dump collection to .qql file
+    /// Dump collection to a .qql script (schema + points); '-' streams to stdout
     Dump {
         collection: String,
+        /// Output .qql path, or '-' for stdout
         output: String,
         #[arg(long, default_value = "100")]
         batch_size: u32,
+        /// Only dump points matching this QQL filter (e.g. "city = 'Berlin'")
+        #[arg(long = "where", value_name = "FILTER")]
+        where_clause: Option<String>,
+        /// Only dump points of this custom shard key (all-digit keys are numeric)
+        #[arg(long, value_name = "KEY")]
+        shard_key: Option<String>,
         /// Optimizer indexing_threshold (KB) during dump replay (default 2000000)
         #[arg(long, default_value_t = bulk::DEFAULT_BULK_INDEXING_THRESHOLD)]
         bulk_threshold_kb: u64,
@@ -166,6 +175,8 @@ enum Command {
         #[arg(long, short)]
         quiet: bool,
     },
+    /// Restore a `qql dump` script into a collection (streams, resumable)
+    Restore(Box<RestoreArgs>),
     /// Migrate a collection between clusters (schema + points, not snapshots)
     Migrate(Box<MigrateArgs>),
     /// Local qdrant-edge backend utilities (no server required)
@@ -213,6 +224,36 @@ enum Command {
     },
     /// Show version
     Version,
+}
+
+#[derive(clap::Args)]
+struct RestoreArgs {
+    /// Dump file written by `qql dump`, or '-' for stdin
+    file: String,
+    /// Restore into this collection instead of the dumped one
+    #[arg(long, value_name = "COLLECTION")]
+    to: Option<String>,
+    /// Drop the target collection first if it exists
+    #[arg(long, conflicts_with = "resume")]
+    recreate: bool,
+    /// Continue an interrupted restore from its checkpoint
+    #[arg(long)]
+    resume: bool,
+    /// Checkpoint path (default: `<file>.restore-checkpoint.json`)
+    #[arg(long, value_name = "PATH")]
+    checkpoint: Option<String>,
+    /// Concurrent UPSERT batches
+    #[arg(long, default_value_t = 1)]
+    workers: usize,
+    /// Max UPSERT requests per second across workers (0 = unlimited)
+    #[arg(long, default_value_t = 0)]
+    max_rps: u64,
+    /// Output as JSON
+    #[arg(long)]
+    json: bool,
+    /// Quiet mode
+    #[arg(long, short)]
+    quiet: bool,
 }
 
 #[derive(clap::Args)]
@@ -744,6 +785,8 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             collection,
             output,
             batch_size,
+            where_clause,
+            shard_key,
             bulk_threshold_kb,
             json,
             quiet,
@@ -764,16 +807,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             } else {
                 None
             };
-            let stats = commands::handle_dump(
-                &url,
-                use_edge,
-                &collection,
-                &output,
+            let dump_opts = dump::DumpOptions {
+                collection: &collection,
+                output: &output,
                 batch_size,
                 bulk_threshold_kb,
-                progress_cb,
-            )
-            .await?;
+                where_clause: where_clause.as_deref(),
+                shard_key: shard_key.as_deref(),
+            };
+            let stats = commands::handle_dump(&url, use_edge, &dump_opts, progress_cb).await?;
             if let Ok(mut progress) = progress.lock() {
                 progress.finish();
             }
@@ -781,22 +823,85 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 "Dumped collection '{}' to {} ({} written, {} skipped, {} batches)",
                 collection, output, stats.written, stats.skipped, stats.batches
             );
-            if json {
-                println!(
-                    "{}",
-                    serde_json::json!({
-                        "ok": true,
-                        "operation": "dump",
-                        "collection": collection,
-                        "output": output,
-                        "written": stats.written,
-                        "skipped": stats.skipped,
-                        "batches": stats.batches,
-                        "message": msg,
-                    })
-                );
+            let report = if json {
+                serde_json::json!({
+                    "ok": true,
+                    "operation": "dump",
+                    "collection": collection,
+                    "output": output,
+                    "written": stats.written,
+                    "skipped": stats.skipped,
+                    "batches": stats.batches,
+                    "message": msg,
+                })
+                .to_string()
             } else {
-                println!("{}", msg);
+                msg
+            };
+            // A stdout dump owns stdout: the summary goes to stderr.
+            if dump_opts.to_stdout() {
+                if json || !quiet {
+                    eprintln!("{report}");
+                }
+            } else {
+                println!("{report}");
+            }
+            Ok(())
+        }
+        Command::Restore(args) => {
+            let args = *args;
+            let opts = restore::RestoreOptions {
+                to: args.to,
+                recreate: args.recreate,
+                resume: args.resume,
+                checkpoint: args.checkpoint,
+                workers: args.workers,
+                max_rps: args.max_rps,
+                ..restore::RestoreOptions::new(args.file)
+            };
+            let progress_enabled = !args.json && !args.quiet && progress::stderr_is_tty();
+            let progress =
+                std::sync::Mutex::new(progress::Progress::new(progress_enabled, std::io::stderr()));
+            let progress_fn = |s: &restore::RestoreStats| {
+                if let Ok(mut progress) = progress.lock() {
+                    progress.update(format!(
+                        "Restored {} points ({} batches, {} DDL)...",
+                        s.points, s.batches, s.ddl
+                    ));
+                }
+            };
+            let progress_cb: Option<restore::RestoreProgress<'_>> = if progress_enabled {
+                Some(&progress_fn)
+            } else {
+                None
+            };
+            let stats = commands::handle_restore(&url, use_edge, &opts, progress_cb).await?;
+            if let Ok(mut progress) = progress.lock() {
+                progress.finish();
+            }
+            let resumed = if stats.resumed > 0 {
+                format!(", resumed after {} statements", stats.resumed)
+            } else {
+                String::new()
+            };
+            let msg = format!(
+                "Restored '{}' into '{}' ({} points in {} batches, {} DDL statements{resumed})",
+                stats.source_collection,
+                stats.target_collection,
+                stats.points,
+                stats.batches,
+                stats.ddl
+            );
+            if args.json {
+                let mut value = serde_json::to_value(&stats)?;
+                if let Some(obj) = value.as_object_mut() {
+                    obj.insert("ok".into(), true.into());
+                    obj.insert("operation".into(), "restore".into());
+                    obj.insert("message".into(), msg.into());
+                }
+                println!("{value}");
+            } else if !args.quiet {
+                println!("{msg}");
             }
             Ok(())
         }
