@@ -5,13 +5,14 @@ use qql_plan::semantic::PlanPointId;
 use serde_json::json;
 
 use super::checkpoint::{self, Checkpoint, Phase};
+use super::filter::{parse_where_filter, where_predicate};
 use super::options::{
-    DEFAULT_BULK_INDEXING_THRESHOLD, MigrateOptions, MissingShardKey, QuantizeKind, QuantizeSpec,
+    DEFAULT_BULK_INDEXING_THRESHOLD, EndpointId, MigrateOptions, MissingShardKey, QuantizeKind,
+    QuantizeSpec,
 };
 use super::pipeline::split_by_shard;
 use super::schema::{
-    apply_overrides, build_plan, parse_where_filter, quantize_config, restore_optimizers_statement,
-    suppress_indexing,
+    apply_overrides, build_plan, quantize_config, restore_optimizers_statement, suppress_indexing,
 };
 use super::validate_endpoints;
 use crate::bulk::DEFAULT_INDEXING_THRESHOLD;
@@ -61,8 +62,8 @@ fn base_opts() -> MigrateOptions {
     MigrateOptions {
         source_collection: "docs".into(),
         target_collection: "docs_v2".into(),
-        source_url: "http://localhost:6333".into(),
-        target_url: "http://localhost:6333".into(),
+        source: EndpointId::remote("http://localhost:6333"),
+        target: EndpointId::remote("http://localhost:6333"),
         batch_size: 128,
         workers: 2,
         shard_number: None,
@@ -196,7 +197,7 @@ fn checkpoint_roundtrip_and_fingerprint() {
     let opts = base_opts();
     let mut cp = Checkpoint::new(&opts, 42);
     cp.phase = Phase::Ingest;
-    cp.cursor = Some(PlanPointId::Number(99));
+    cp.cursor = Some(crate::dump::ScrollCursor::LastSeen(PlanPointId::Number(99)));
     cp.written = 128;
     checkpoint::save(path.to_str().unwrap(), &cp).unwrap();
     let loaded = checkpoint::load(path.to_str().unwrap())
@@ -216,22 +217,35 @@ fn checkpoint_roundtrip_and_fingerprint() {
 
 #[test]
 fn default_checkpoint_path_includes_cluster_identity() {
-    let path = checkpoint::default_path("http://old:6333", "docs", "http://new:6334", "docs");
+    let r = EndpointId::remote;
+    let path =
+        checkpoint::default_path(&r("http://old:6333"), "docs", &r("http://new:6334"), "docs");
     assert!(
         path.starts_with(".qql-migrate/http___old_6333__docs__http___new_6334__docs__"),
         "{path}"
     );
     assert!(path.ends_with(".json"), "{path}");
-    let other = checkpoint::default_path("http://staging:6333", "docs", "http://prod:6334", "docs");
+    let other = checkpoint::default_path(
+        &r("http://staging:6333"),
+        "docs",
+        &r("http://prod:6334"),
+        "docs",
+    );
     assert_ne!(path, other);
-    let slashed = checkpoint::default_path("http://old:6333/", "docs", "http://new:6334/", "docs");
+    let slashed = checkpoint::default_path(
+        &r("http://old:6333/"),
+        "docs",
+        &r("http://new:6334/"),
+        "docs",
+    );
     assert_eq!(path, slashed, "trailing slashes map to the same file");
 }
 
 #[test]
 fn default_checkpoint_path_disambiguates_sanitize_collisions() {
-    let a = checkpoint::default_path("http://old:6333", "docs", "http://new:6334", "docs");
-    let b = checkpoint::default_path("http://old/6333", "docs", "http://new/6334", "docs");
+    let r = EndpointId::remote;
+    let a = checkpoint::default_path(&r("http://old:6333"), "docs", &r("http://new:6334"), "docs");
+    let b = checkpoint::default_path(&r("http://old/6333"), "docs", &r("http://new/6334"), "docs");
     assert_ne!(a, b, "inputs that sanitize identically must still differ");
 }
 
@@ -240,11 +254,11 @@ fn checkpoint_urls_ignore_trailing_slash_and_host_case() {
     let opts = base_opts();
     let mut cp = Checkpoint::new(&opts, 1);
     let mut slashed = opts.clone();
-    slashed.source_url = format!("{}/", opts.source_url);
-    slashed.target_url = opts.target_url.to_ascii_uppercase();
+    slashed.source = EndpointId::remote("http://localhost:6333/");
+    slashed.target = EndpointId::remote("HTTP://LOCALHOST:6333");
     checkpoint::compatible(&cp, &slashed)
         .expect("same endpoints with slash/case differences resume");
-    cp.source_url = "http://other:6333".into();
+    cp.source = EndpointId::remote("http://other:6333");
     checkpoint::compatible(&cp, &opts).expect_err("different host must not resume");
 }
 
@@ -351,7 +365,6 @@ fn fingerprint_ignores_workers_and_batch() {
     b.workers = 8;
     b.batch_size = 64;
     b.wait = false;
-    b.recreate = true;
     b.verify = false;
     b.checkpoint_path = ".qql-migrate/other.json".into();
     b.cutover_alias = Some("docs".into());
@@ -368,6 +381,13 @@ fn fingerprint_gates_schema_affecting_options_only() {
         (|o: &mut MigrateOptions| o.where_clause = Some("city = 'x'".into())),
         (|o: &mut MigrateOptions| o.fast_bulk = false),
         (|o: &mut MigrateOptions| o.bulk_indexing_threshold = 1),
+        (|o: &mut MigrateOptions| o.recreate = true),
+        (|o: &mut MigrateOptions| o.target = EndpointId::remote("http://other:6333")),
+        (|o: &mut MigrateOptions| {
+            let mut spec = QuantizeSpec::new(QuantizeKind::Product);
+            spec.compression = super::options::ProductCompression::X32;
+            o.quantize = Some(spec);
+        }),
     ] {
         let mut b = base_opts();
         mutate(&mut b);
@@ -428,15 +448,18 @@ async fn batch_size_one_scroll_streams_all_points_and_counts_collisions() {
     let (written, skipped, batches) = super::pipeline::fill_window_totals_for_test(&mut pages, 2)
         .await
         .expect("window");
-    assert_eq!((written, skipped, batches), (3, 0, 2));
-    assert!(
-        ops.limits
-            .lock()
-            .expect("limits")
-            .iter()
-            .all(|limit| *limit == 2),
-        "scroll must probe batch_size + 1"
+    assert_eq!((written, skipped, batches), (2, 0, 2));
+    let (written, _, batches) = super::pipeline::fill_window_totals_for_test(&mut pages, 2)
+        .await
+        .expect("window");
+    assert_eq!(
+        (written, batches),
+        (1, 1),
+        "the last point arrives in the next window"
     );
+    // First fetch is exactly batch_size; after a last-seen cursor one extra
+    // point covers the inclusive-offset repeat.
+    assert_eq!(*ops.limits.lock().expect("limits"), vec![1, 2, 2, 2]);
 }
 
 #[test]
@@ -448,7 +471,7 @@ fn tenant_index_is_promoted_in_plan() {
     assert!(
         plan.indexes
             .iter()
-            .any(|s| s.contains("tenant_id") && s.contains("is_tenant = true")),
+            .any(|s| s.statement.contains("tenant_id") && s.statement.contains("is_tenant = true")),
         "{:?}",
         plan.indexes
     );
@@ -633,4 +656,326 @@ fn edge_to_edge_migration_fails_closed() {
     );
     assert!(error.contains("qql edge bootstrap"), "{error}");
     assert!(error.contains("--target-url"), "{error}");
+}
+
+// ── PR: migrate safety and correctness ─────────────────────────────
+
+fn temp_checkpoint(tag: &str) -> String {
+    let dir = std::env::temp_dir().join(format!(
+        "qql-migrate-{tag}-{}-{}",
+        std::process::id(),
+        crate::migrate::tests::unique()
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("temp dir");
+    dir.join("cp.json").to_string_lossy().into_owned()
+}
+
+pub(super) fn unique() -> u64 {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    NEXT.fetch_add(1, Ordering::Relaxed)
+}
+
+fn mem_points(n: u64) -> Vec<serde_json::Value> {
+    (1..=n)
+        .map(|id| json!({"id": id, "vector": {"dense": [0.1, 0.2, 0.3, 0.4]}, "payload": {"city": "berlin", "n": id}}))
+        .collect()
+}
+
+fn e2e_opts(tag: &str) -> MigrateOptions {
+    let mut opts = base_opts();
+    opts.checkpoint_path = temp_checkpoint(tag);
+    opts.batch_size = 2;
+    opts.workers = 1;
+    opts
+}
+
+#[test]
+fn no_verify_with_drop_source_after_cutover_is_rejected() {
+    let mut opts = base_opts();
+    opts.cutover_alias = Some("docs".into());
+    opts.drop_source_after_cutover = true;
+    opts.verify = false;
+    let err = super::validate_options(&opts).expect_err("data-loss combination");
+    assert!(err.to_string().contains("--no-verify"), "{err}");
+    opts.verify = true;
+    super::validate_options(&opts).expect("verified drop is allowed");
+}
+
+#[test]
+fn edge_source_and_remote_target_are_distinct_backends() {
+    let mut opts = base_opts();
+    opts.target_collection = opts.source_collection.clone();
+    super::validate_options(&opts).expect_err("same remote cluster + same name must fail");
+
+    opts.source = EndpointId::edge("/tmp/qql-edge-data-does-not-exist");
+    assert!(!opts.same_backend());
+    super::validate_options(&opts).expect("edge → remote with the same name is allowed");
+
+    let edge_to_remote = checkpoint::default_path(&opts.source, "docs", &opts.target, "docs");
+    let remote_to_remote = checkpoint::default_path(&opts.target, "docs", &opts.target, "docs");
+    assert_ne!(edge_to_remote, remote_to_remote);
+    assert!(edge_to_remote.contains("edge_"), "{edge_to_remote}");
+
+    // Reverse direction: remote → edge.
+    let mut reverse = base_opts();
+    reverse.target_collection = reverse.source_collection.clone();
+    reverse.target = EndpointId::edge("/tmp/qql-edge-data-does-not-exist");
+    super::validate_options(&reverse).expect("remote → edge with the same name is allowed");
+    assert_ne!(opts.fingerprint(), reverse.fingerprint());
+}
+
+#[test]
+fn expected_target_count_subtracts_skipped_points() {
+    assert_eq!(super::verify::expected_target_count(10, 3), 7);
+    assert_eq!(super::verify::expected_target_count(2, 5), 0);
+}
+
+#[tokio::test]
+async fn verify_counts_accounts_for_skipped_points() {
+    let ops = super::mem_fake::MemOps::default();
+    ops.seed("docs_v2", sample_info(), mem_points(2));
+    let target = ops.executor();
+    let opts = base_opts();
+    // 3 source points, 1 skipped by --on-missing-shard-key skip → 2 expected.
+    let count = super::verify::verify_counts(&target, &opts, 3, 1)
+        .await
+        .expect("skip-aware verify passes");
+    assert_eq!(count, 2);
+    let err = super::verify::verify_counts(&target, &opts, 3, 0)
+        .await
+        .expect_err("unskipped mismatch still fails");
+    assert!(err.to_string().contains("expected 3"), "{err}");
+}
+
+#[tokio::test]
+async fn non_empty_target_requires_recreate_or_resume() {
+    let ops = super::mem_fake::MemOps::default();
+    ops.seed("docs", sample_info(), mem_points(3));
+    ops.seed(
+        "docs_v2",
+        sample_info(),
+        vec![json!({"id": 99, "vector": {"dense": [0.0, 0.0, 0.0, 1.0]}})],
+    );
+    let exec = ops.executor();
+
+    let opts = e2e_opts("nonempty");
+    let err = super::migrate_collection(&exec, &exec, opts.clone(), None)
+        .await
+        .expect_err("silent merge into a non-empty target must be refused");
+    assert!(
+        err.to_string().contains("already contains 1 points"),
+        "{err}"
+    );
+    assert_eq!(
+        ops.state().collections["docs_v2"].points.len(),
+        1,
+        "target untouched"
+    );
+
+    let mut recreate = e2e_opts("nonempty-recreate");
+    recreate.recreate = true;
+    let stats = super::migrate_collection(&exec, &exec, recreate, None)
+        .await
+        .expect("--recreate replaces the target");
+    assert!(stats.verified);
+    assert_eq!(stats.target_count, Some(3));
+    assert!(!ops.state().collections["docs_v2"].points.contains_key(&99));
+}
+
+#[test]
+fn index_apply_rule_matches_plan_tenant_upgrade() {
+    use super::options::PlannedIndex;
+    use super::schema::index_needs_apply;
+    let tenant = PlannedIndex {
+        field: "tenant_id".into(),
+        statement:
+            "CREATE INDEX ON COLLECTION docs FOR tenant_id TYPE keyword WITH (is_tenant = true)"
+                .into(),
+        tenant: true,
+    };
+    let plain = PlannedIndex {
+        field: "city".into(),
+        statement: "CREATE INDEX ON COLLECTION docs FOR city TYPE keyword".into(),
+        tenant: false,
+    };
+    assert!(index_needs_apply(&tenant, None));
+    assert!(
+        index_needs_apply(&tenant, Some(false)),
+        "keyword → tenant upgrade runs"
+    );
+    assert!(!index_needs_apply(&tenant, Some(true)));
+    assert!(index_needs_apply(&plain, None));
+    assert!(!index_needs_apply(&plain, Some(false)));
+    assert!(!index_needs_apply(&plain, Some(true)));
+}
+
+#[test]
+fn tenant_promotion_flips_explicit_false() {
+    let mut info = sample_info();
+    info.schema.payload_indexes[0].field = "tenant_id".into();
+    info.schema.payload_indexes[0].is_tenant = Some(false);
+    let mut opts = base_opts();
+    opts.shard_key_field = Some("tenant_id".into());
+    let plan = build_plan(&info, &opts);
+    let idx = &plan.indexes[0];
+    assert!(idx.tenant);
+    assert!(
+        idx.statement.contains("is_tenant = true"),
+        "{}",
+        idx.statement
+    );
+    assert!(
+        !idx.statement.contains("is_tenant = false"),
+        "{}",
+        idx.statement
+    );
+    qql_core::parser::Parser::parse(&format!("{idx};")).expect("promoted index parses");
+}
+
+#[tokio::test]
+async fn dry_run_plan_is_exactly_what_prepare_applies() {
+    let ops = super::mem_fake::MemOps::default();
+    ops.seed("docs", sample_info(), mem_points(3));
+    let exec = ops.executor();
+
+    let mut dry = e2e_opts("dryrun");
+    dry.dry_run = true;
+    dry.shard_key_field = None;
+    let planned = super::migrate_collection(&exec, &exec, dry.clone(), None)
+        .await
+        .expect("dry run")
+        .plan;
+    assert!(ops.state().ddl.is_empty(), "dry run must not write");
+
+    let mut real = dry;
+    real.dry_run = false;
+    let stats = super::migrate_collection(&exec, &exec, real, None)
+        .await
+        .expect("migrate");
+    assert_eq!(stats.plan, planned, "dry-run plan == applied plan");
+    let applied: Vec<String> = ops
+        .state()
+        .ddl
+        .iter()
+        .filter_map(|d| d.strip_prefix("index:").map(str::to_string))
+        .collect();
+    let planned_fields: Vec<String> = planned.indexes.iter().map(|i| i.field.clone()).collect();
+    assert_eq!(applied, planned_fields);
+}
+
+#[test]
+fn checkpoint_v2_fingerprint_is_canonical_json() {
+    let opts = base_opts();
+    let fp: serde_json::Value =
+        serde_json::from_str(&opts.fingerprint()).expect("fingerprint is JSON");
+    assert_eq!(fp["source"]["remote"], "http://localhost:6333");
+    assert_eq!(fp["target_collection"], "docs_v2");
+    let mut cased = opts.clone();
+    cased.where_clause = Some("WHERE city = 'berlin'".into());
+    let mut bare = opts.clone();
+    bare.where_clause = Some("city = 'berlin'".into());
+    assert_eq!(
+        cased.fingerprint(),
+        bare.fingerprint(),
+        "WHERE keyword is not identity"
+    );
+    let cp = Checkpoint::new(&opts, 1);
+    assert_eq!(cp.version, checkpoint::CHECKPOINT_VERSION);
+}
+
+#[test]
+fn v1_checkpoint_is_refused_with_restart_hint() {
+    let path = temp_checkpoint("v1");
+    std::fs::write(&path, r#"{"version":1,"source_collection":"docs"}"#).expect("write");
+    let err = checkpoint::load(&path).expect_err("v1 must be refused");
+    assert!(err.to_string().contains("--restart"), "{err}");
+}
+
+#[test]
+fn checkpoint_save_leaves_no_tmp_behind() {
+    let path = temp_checkpoint("atomic");
+    let cp = Checkpoint::new(&base_opts(), 1);
+    checkpoint::save(&path, &cp).expect("save");
+    assert!(
+        !std::path::Path::new(&path)
+            .with_extension("json.tmp")
+            .exists()
+    );
+    assert_eq!(checkpoint::load(&path).expect("load"), Some(cp));
+}
+
+#[tokio::test]
+async fn resume_does_not_reupsert_or_double_count_last_seen_point() {
+    let ops = super::mem_fake::MemOps::default();
+    ops.seed("docs", sample_info(), mem_points(5));
+    ops.state().fail_upsert_after = Some(1);
+    let exec = ops.executor();
+
+    let opts = e2e_opts("resume");
+    super::migrate_collection(&exec, &exec, opts.clone(), None)
+        .await
+        .expect_err("injected crash after the first window");
+    let saved = checkpoint::load(&opts.checkpoint_path)
+        .expect("load")
+        .expect("checkpoint kept");
+    assert_eq!(saved.written, 2);
+    assert_eq!(
+        saved.cursor,
+        Some(crate::dump::ScrollCursor::LastSeen(PlanPointId::Number(2)))
+    );
+
+    ops.state().fail_upsert_after = None;
+    let stats = super::migrate_collection(&exec, &exec, opts.clone(), None)
+        .await
+        .expect("resume");
+    assert!(stats.resumed);
+    assert!(stats.verified);
+    assert_eq!(stats.written, 5, "written must equal source points exactly");
+    let state = ops.state();
+    let target = &state.collections["docs_v2"];
+    assert_eq!(target.points.len(), 5);
+    assert!(
+        target.upserts.values().all(|n| *n == 1),
+        "no point is upserted twice: {:?}",
+        target.upserts
+    );
+}
+
+#[test]
+fn where_predicate_strips_whole_keyword_case_insensitively() {
+    assert_eq!(where_predicate("  WHERE city = 'x' "), "city = 'x'");
+    assert_eq!(where_predicate("where city = 'x'"), "city = 'x'");
+    assert_eq!(where_predicate("Where(city = 'x')"), "(city = 'x')");
+    assert_eq!(where_predicate("whereabouts = 'x'"), "whereabouts = 'x'");
+    assert_eq!(where_predicate("WHERE"), "");
+    parse_where_filter("docs", "Where city = 'berlin'").expect("mixed-case WHERE parses");
+    parse_where_filter("docs", "WHERE  ").expect_err("empty WHERE is rejected");
+}
+
+#[test]
+fn typed_error_classification_prefers_codes_and_status() {
+    use super::errors::{Class, classify};
+    use qql_core::error::QqlError;
+    let not_found: Box<dyn std::error::Error> =
+        QqlError::backend("QQL-BACKEND-HTTP", "opaque", None)
+            .with_status(404)
+            .into();
+    assert_eq!(classify(not_found.as_ref()), Class::NotFound);
+    let conflict: Box<dyn std::error::Error> =
+        QqlError::backend("QQL-BACKEND-HTTP", "opaque", None)
+            .with_status(409)
+            .into();
+    assert_eq!(classify(conflict.as_ref()), Class::AlreadyExists);
+    let untyped: Box<dyn std::error::Error> = "Shard key 'a' already exists".into();
+    assert_eq!(classify(untyped.as_ref()), Class::AlreadyExists);
+    let missing_index: Box<dyn std::error::Error> =
+        "Bad request: Index required but not found for \"city\"".into();
+    assert_eq!(classify(missing_index.as_ref()), Class::MissingIndex);
+    let other: Box<dyn std::error::Error> =
+        QqlError::backend("QQL-BACKEND-AUTH", "forbidden", None)
+            .with_status(403)
+            .into();
+    assert_eq!(classify(other.as_ref()), Class::Other);
 }

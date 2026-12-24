@@ -1,6 +1,7 @@
 //! Point extraction, QQL literal serialization, and batched UPSERT streaming.
 
 use std::error::Error;
+use std::fmt::Write as _;
 use std::io::Write;
 
 use qql_core::ast::{PAYLOAD_BIND_KEY, ShardKey, is_point_envelope_key};
@@ -61,7 +62,7 @@ pub fn format_upsert_statement(
         body.push('\n');
     }
     if let Some(key) = shard_key {
-        body.push_str(&format!(" SHARD {key}"));
+        let _ = write!(body, " SHARD {key}");
     }
     body
 }
@@ -98,10 +99,7 @@ pub fn format_point_literal(point: &Value) -> String {
         envelope_parts.push(format!("vector: {}", format_qql_value(vector)));
     }
 
-    if let Some(payload_val) = obj.get(PAYLOAD_BIND_KEY) {
-        let payload_obj = payload_val
-            .as_object()
-            .expect("meta $payload entry must be an object");
+    if let Some(payload_obj) = obj.get(PAYLOAD_BIND_KEY).and_then(Value::as_object) {
         let mut keys: Vec<&String> = payload_obj.keys().collect();
         keys.sort();
         let mut payload_parts = Vec::new();

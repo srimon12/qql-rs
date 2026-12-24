@@ -7,11 +7,13 @@
 use std::collections::HashMap;
 use std::error::Error;
 
-use qql::executor::{Executor, OnError};
+use qql::executor::{ExecData, Executor};
 use qql_core::ast::ShardKey;
-use qql_plan::types::{FilterExpression, PayloadSelectorReq, VectorSelectorReq};
+use qql_plan::PlannedOperation;
+use qql_plan::types::{FacetRequest, FilterExpression, PayloadSelectorReq, VectorSelectorReq};
 use serde_json::Value;
 
+use super::errors::{Class, classify};
 use super::options::{MigrateOptions, MissingShardKey};
 use crate::dump::{ScrollPages, format_ident};
 
@@ -63,14 +65,7 @@ pub async fn discover_shard_keys(
         return Ok(Vec::new());
     };
 
-    match facet_keys(
-        source,
-        &opts.source_collection,
-        field,
-        opts.where_clause.as_deref(),
-    )
-    .await
-    {
+    match facet_keys(source, &opts.source_collection, field, filter.as_ref()).await {
         Ok((found, truncated)) => {
             for key in found {
                 insert_key(&mut keys, key);
@@ -83,7 +78,7 @@ pub async fn discover_shard_keys(
                 }
             }
         }
-        Err(err) if facet_missing_index(&err.to_string()) => {
+        Err(err) if classify(err.as_ref()) == Class::MissingIndex => {
             for key in scroll_field_keys(source, &opts.source_collection, field, filter).await? {
                 insert_key(&mut keys, key);
             }
@@ -108,30 +103,27 @@ async fn facet_keys(
     source: &Executor,
     collection: &str,
     field: &str,
-    where_clause: Option<&str>,
+    filter: Option<&FilterExpression>,
 ) -> Result<(Vec<ShardKey>, bool), Box<dyn Error>> {
-    let coll = format_ident(collection);
-    let ident = format_ident(field);
-    let sql = match where_clause {
-        Some(clause) if !clause.trim().is_empty() => {
-            let clause = strip_where(clause);
-            format!("FACET {ident} FROM {coll} WHERE {clause} LIMIT {FACET_LIMIT} EXACT true;")
-        }
-        _ => format!("FACET {ident} FROM {coll} LIMIT {FACET_LIMIT} EXACT true;"),
+    let op = PlannedOperation::Facet {
+        collection: collection.to_string(),
+        request: FacetRequest {
+            key: field.to_string(),
+            limit: Some(FACET_LIMIT),
+            filter: filter.cloned(),
+            exact: Some(true),
+            shard_key: None,
+        },
     };
-    let report = source.execute(&sql, OnError::Stop).await?;
-    let resp = report.results.first().ok_or("FACET returned no result")?;
-    if !resp.ok {
-        return Err(resp.message.clone().into());
-    }
-    let hits = resp.facet().unwrap_or_default();
+    let response = source.ops().execute_planned(&op).await?;
+    let ExecData::Facet(hits) = response.data else {
+        return Err(format!("FACET on '{collection}' returned no facet hits").into());
+    };
     let truncated = hits.len() as u64 >= FACET_LIMIT;
-    let mut keys = Vec::new();
-    for (value, _) in hits {
-        if let Some(key) = facet_value_to_shard_key(&value) {
-            keys.push(key);
-        }
-    }
+    let keys = hits
+        .iter()
+        .filter_map(|hit| facet_value_to_shard_key(&hit.value))
+        .collect();
     Ok((keys, truncated))
 }
 
@@ -192,20 +184,6 @@ pub(crate) fn facet_value_to_shard_key(value: &qql::PlanFacetValue) -> Option<Sh
         }
         _ => None,
     }
-}
-
-fn facet_missing_index(msg: &str) -> bool {
-    let lower = msg.to_ascii_lowercase();
-    lower.contains("index does not exist") || lower.contains("no payload index")
-}
-
-fn strip_where(clause: &str) -> &str {
-    let trimmed = clause.trim();
-    trimmed
-        .strip_prefix("WHERE")
-        .or_else(|| trimmed.strip_prefix("where"))
-        .unwrap_or(trimmed)
-        .trim()
 }
 
 fn insert_key(keys: &mut HashMap<String, ShardKey>, key: ShardKey) {

@@ -236,6 +236,14 @@ pub fn compile(
         .map_err(common::to_napi_err)
 }
 
+/// Format a QQL string into canonical form (parity with `qql-wasm`
+/// `formatQuery` and `qql fmt`). Accepts one statement or a
+/// semicolon-delimited script; preserves comments and blank lines.
+#[napi(js_name = formatQuery, catch_unwind)]
+pub fn format_query(input: String) -> napi::Result<String> {
+    common::format_query(&input).map_err(common::to_napi_err)
+}
+
 #[napi(catch_unwind)]
 pub fn explain(query: String) -> napi::Result<String> {
     common::explain(&query).map_err(common::to_napi_err)

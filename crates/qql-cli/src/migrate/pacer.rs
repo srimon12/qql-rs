@@ -4,7 +4,7 @@
 //! dispatches that many concurrent upserts, so a window can still burst. The
 //! pacer hands out one dispatch slot per `1 / max_rps` across every worker.
 
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::Duration;
 
 use tokio::time::Instant;
@@ -21,14 +21,11 @@ pub(crate) struct Pacer {
 
 impl Pacer {
     /// `max_rps == 0` means unlimited (no pacer).
-    pub(crate) fn new(max_rps: u64) -> Option<Arc<Self>> {
-        if max_rps == 0 {
-            return None;
-        }
-        Some(Arc::new(Self {
+    pub(crate) fn new(max_rps: u64) -> Option<Self> {
+        (max_rps > 0).then(|| Self {
             interval: Duration::from_secs_f64(1.0 / max_rps as f64),
             next: Mutex::new(Instant::now()),
-        }))
+        })
     }
 
     /// Reserve the next slot, then sleep for it without holding the lock.
@@ -39,10 +36,11 @@ impl Pacer {
     /// still waits for the interval.
     pub(crate) async fn acquire(&self) {
         let wait = {
+            // Never held across an await; a poisoned lock still holds a valid Instant.
             let mut next = self
                 .next
                 .lock()
-                .expect("pacer mutex is never held across an await");
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
             let now = Instant::now();
             if *next < now {
                 *next = now;

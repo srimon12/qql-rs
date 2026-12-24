@@ -1,25 +1,30 @@
-//! Cursor extraction and point ID parsing for scroll pagination.
+//! Scroll page extraction and point ID parsing for scroll pagination.
+
+use std::error::Error;
 
 use qql::executor::BackendResponse;
 use qql_plan::semantic::PlanPointId;
 use serde_json::Value;
 
-/// Extract JSON points and the next-page cursor from a typed scroll response.
+/// Extract JSON points from a typed scroll response.
 ///
-/// [`ExecData::Hits`](qql::executor::ExecData::Hits) does not carry Qdrant's
-/// `next_page_offset`, so the cursor always comes from the last point id;
-/// [`ScrollPages`](super::ScrollPages) then removes the inclusive-offset repeat.
-pub fn extract_scroll_page(response: &BackendResponse) -> (Vec<Value>, Option<PlanPointId>) {
-    let points = response
-        .data
-        .hits()
-        .map(|hits| {
-            hits.iter()
-                .filter_map(|hit| serde_json::to_value(hit).ok())
-                .collect()
+/// The transport-neutral [`ExecData::Hits`](qql::executor::ExecData::Hits)
+/// IR does not carry Qdrant's `next_page_offset` (REST, gRPC, and edge all
+/// drop it), so [`ScrollPages`](super::ScrollPages) paginates from the last
+/// point id and removes the inclusive-offset repeat itself.
+///
+/// A hit that fails to serialize is an error, never a silently dropped point.
+pub fn extract_scroll_page(response: &BackendResponse) -> Result<Vec<Value>, Box<dyn Error>> {
+    let Some(hits) = response.data.hits() else {
+        return Ok(Vec::new());
+    };
+    hits.iter()
+        .map(|hit| {
+            serde_json::to_value(hit).map_err(|err| -> Box<dyn Error> {
+                format!("failed to serialize scroll point {:?}: {err}", hit.id).into()
+            })
         })
-        .unwrap_or_default();
-    (points, None)
+        .collect()
 }
 
 /// Convert a JSON number or string point identifier to typed `PlanPointId`.

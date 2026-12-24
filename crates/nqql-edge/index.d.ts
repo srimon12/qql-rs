@@ -319,6 +319,10 @@ export function tokenize(
 export function compile(query: string, params?: Record<string, unknown> | unknown[]): CompiledRoute;
 
 export function explain(query: string): string;
+/** Format a QQL string (one statement or a semicolon-delimited script) into
+ * canonical form — parity with `qql-wasm` `formatQuery` and `qql fmt`.
+ * Preserves comments and blank lines; throws on invalid source. */
+export function formatQuery(query: string): string;
 
 export function explainStmt(stmt: Stmt): string;
 
