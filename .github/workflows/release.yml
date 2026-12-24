@@ -12,10 +12,12 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   PYO3_USE_ABI3_FORWARD_COMPATIBILITY: 1
+  # ort-sys prebuilt ONNX Runtime archives target macOS 13.4; rustc defaults to 11.0.
+  MACOSX_DEPLOYMENT_TARGET: "13.4"
 
 jobs:
-  preflight:
-    name: Release preflight
+  gate:
+    name: Release gate
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -93,20 +95,51 @@ jobs:
       - name: Check formatting
         run: cargo fmt --all -- --check
 
-      - name: Audit dependencies (cargo deny)
-        uses: EmbarkStudios/cargo-deny-action@v2
+  audit:
+    name: Release security gate (cargo deny)
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: EmbarkStudios/cargo-deny-action@v2
         with:
           command: check advisories bans licenses sources
 
-  # All artifacts for one OS build sequentially in a single matrix row. Keeping
-  # one macOS 26 arm64 row (macos-26, pinned explicitly instead of macos-latest)
-  # avoids concurrent macOS runner requests, which queued and auto-cancelled
-  # during the v0.6.0 release run.
-  build:
-    name: Build (${{ matrix.target }})
-    needs: preflight
+  package-crates:
+    name: Package crates.io artifacts
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Package qql-core
+        run: cargo package --locked -p qql-core
+
+      - name: Package dependent crates
+        run: |
+          # These dependencies do not exist on crates.io before the first
+          # release. Package their source archives without resolving the
+          # workspace lockfile; the publish job verifies each crate after its
+          # dependencies have propagated through the registry.
+          cargo package --locked --no-verify --exclude-lockfile -p qql-plan
+          cargo package --locked --no-verify --exclude-lockfile -p qql-protocol
+          cargo package --locked --no-verify --exclude-lockfile -p qql-embed
+          cargo package --locked --no-verify --exclude-lockfile -p qql-convert
+          cargo package --locked --no-verify --exclude-lockfile -p qql
+          cargo package --locked --no-verify --exclude-lockfile -p qql-edge
+          cargo package --locked --no-verify --exclude-lockfile -p qql-cli
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: crates-${{ needs.gate.outputs.version }}
+          path: target/package/*.crate
+          if-no-files-found: error
+
+  build-cli:
+    name: CLI (${{ matrix.target }})
+    needs: gate
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
@@ -115,38 +148,23 @@ jobs:
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
             exe: ""
-            manylinux: "2_28"
-            rustflags: ""
           - os: ubuntu-24.04-arm
             target: aarch64-unknown-linux-gnu
             exe: ""
-            manylinux: "2_28"
-            rustflags: ""
+          - os: macos-15
+            target: aarch64-apple-darwin
+            exe: ""
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             exe: ".exe"
-            manylinux: auto
-            rustflags: ""
-          - os: macos-26
-            target: aarch64-apple-darwin
-            exe: ""
-            manylinux: auto
-            rustflags: "-C link-arg=-undefined -C link-arg=dynamic_lookup"
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      - uses: dtolnay/rust-toolchain@stable
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
-        with:
-          targets: wasm32-unknown-unknown
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-auditable@0.7.8
-      - uses: actions/setup-node@v7
-        with:
-          node-version: "24"
 
       - name: Build standard qql CLI
         run: cargo auditable build --locked --release -p qql-cli --target ${{ matrix.target }}
@@ -155,7 +173,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          archive="qql-${{ needs.preflight.outputs.version }}-${{ matrix.target }}"
+          archive="qql-${{ needs.gate.outputs.version }}-${{ matrix.target }}"
           mkdir -p "dist/$archive"
           cp "target/${{ matrix.target }}/release/qql${{ matrix.exe }}" "dist/$archive/"
           cp LICENSE README.md "dist/$archive/"
@@ -165,7 +183,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          archive="qql-${{ needs.preflight.outputs.version }}-${{ matrix.target }}"
+          archive="qql-${{ needs.gate.outputs.version }}-${{ matrix.target }}"
           bin="dist/$archive/qql${{ matrix.exe }}"
           chmod +x "$bin"
           "$bin" version
@@ -178,7 +196,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          archive="qql-full-${{ needs.preflight.outputs.version }}-${{ matrix.target }}"
+          archive="qql-full-${{ needs.gate.outputs.version }}-${{ matrix.target }}"
           mkdir -p "dist/$archive"
           cp "target/${{ matrix.target }}/release/qql${{ matrix.exe }}" "dist/$archive/"
           cp LICENSE README.md "dist/$archive/"
@@ -188,7 +206,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          archive="qql-full-${{ needs.preflight.outputs.version }}-${{ matrix.target }}"
+          archive="qql-full-${{ needs.gate.outputs.version }}-${{ matrix.target }}"
           bin="dist/$archive/qql${{ matrix.exe }}"
           chmod +x "$bin"
           "$bin" version
@@ -200,9 +218,29 @@ jobs:
           path: dist/*.tar.gz
           if-no-files-found: error
 
-      - name: Clean build outputs before Python wheels
-        shell: bash
-        run: rm -rf dist target
+  build-python-core:
+    name: pyqql wheel (${{ matrix.target }})
+    needs: gate
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Pinned for the glibc 2.39 floor; ubuntu-latest moves to 26.04 on 2026-10-19.
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            manylinux: "2_28"
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            manylinux: "2_28"
+          - os: macos-15
+            target: aarch64-apple-darwin
+            manylinux: auto
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            manylinux: auto
+    steps:
+      - uses: actions/checkout@v7
 
       - name: Build pyqql
         uses: PyO3/maturin-action@v1
@@ -228,9 +266,29 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
 
-      - name: Clean build outputs before pyqql-edge wheel
-        shell: bash
-        run: rm -rf dist target
+  build-python-edge:
+    name: pyqql-edge wheel (${{ matrix.target }})
+    needs: gate
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Pinned for the glibc 2.39 floor; ubuntu-latest moves to 26.04 on 2026-10-19.
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            manylinux: "2_28"
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            manylinux: "2_28"
+          - os: macos-15
+            target: aarch64-apple-darwin
+            manylinux: auto
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            manylinux: auto
+    steps:
+      - uses: actions/checkout@v7
 
       - name: Build pyqql-edge
         uses: PyO3/maturin-action@v1
@@ -256,9 +314,37 @@ jobs:
           path: dist/*.whl
           if-no-files-found: error
 
-      - name: Clean build outputs before Node addons
-        shell: bash
-        run: rm -rf dist target
+  build-node-core:
+    name: nqql binding (${{ matrix.target }})
+    needs: gate
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Pinned for the glibc 2.39 floor; ubuntu-latest moves to 26.04 on 2026-10-19.
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            rustflags: ""
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            rustflags: ""
+          - os: macos-15
+            target: aarch64-apple-darwin
+            rustflags: "-C link-arg=-undefined -C link-arg=dynamic_lookup"
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            rustflags: ""
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
 
       - name: Install nqql build dependencies
         working-directory: crates/nqql
@@ -267,8 +353,6 @@ jobs:
       - name: Build nqql
         working-directory: crates/nqql
         shell: bash
-        env:
-          RUSTFLAGS: ${{ matrix.rustflags }}
         run: npx napi build --platform --no-js --release --dts native.d.ts --target ${{ matrix.target }}
 
       - name: Smoke test nqql addon
@@ -285,9 +369,37 @@ jobs:
           path: crates/nqql/index.*.node
           if-no-files-found: error
 
-      - name: Clean build outputs before nqql-edge addon
-        shell: bash
-        run: rm -rf target
+  build-node-edge:
+    name: nqql-edge binding (${{ matrix.target }})
+    needs: gate
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Pinned for the glibc 2.39 floor; ubuntu-latest moves to 26.04 on 2026-10-19.
+          - os: ubuntu-24.04
+            target: x86_64-unknown-linux-gnu
+            rustflags: ""
+          - os: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-gnu
+            rustflags: ""
+          - os: macos-15
+            target: aarch64-apple-darwin
+            rustflags: "-C link-arg=-undefined -C link-arg=dynamic_lookup"
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            rustflags: ""
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
 
       - name: Install nqql-edge build dependencies
         working-directory: crates/nqql-edge
@@ -296,8 +408,6 @@ jobs:
       - name: Build nqql-edge
         working-directory: crates/nqql-edge
         shell: bash
-        env:
-          RUSTFLAGS: ${{ matrix.rustflags }}
         run: npx napi build --platform --no-js --release --dts native.d.ts --target ${{ matrix.target }}
 
       - name: Smoke test nqql-edge addon
@@ -314,102 +424,17 @@ jobs:
           path: crates/nqql-edge/index.*.node
           if-no-files-found: error
 
-      - name: Clean build outputs before wasm package
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
-        shell: bash
-        run: rm -rf dist target
-
-      - name: Install wasm-pack
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
-        run: cargo install wasm-pack --locked --version 0.15.0
-
-      - name: Build web package
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
-        run: wasm-pack build crates/qql-wasm --release --target web --out-dir "$GITHUB_WORKSPACE/dist/qql-wasm"
-
-      - name: Include license and pack
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
-        run: |
-          cp LICENSE dist/qql-wasm/LICENSE
-          node -e 'const p = require("./dist/qql-wasm/package.json"); p.repository = { type: "git", url: "https://github.com/srimon12/qql-rs.git" }; p.publishConfig = { access: "public" }; require("fs").writeFileSync("./dist/qql-wasm/package.json", JSON.stringify(p, null, 2));'
-          npm pack ./dist/qql-wasm --ignore-scripts --pack-destination dist
-
-      - uses: actions/upload-artifact@v7
-        if: matrix.target == 'x86_64-unknown-linux-gnu'
-        with:
-          name: wasm-package-${{ needs.preflight.outputs.version }}
-          path: dist/*.tgz
-          if-no-files-found: error
-
-  package-attest:
-    name: Package and attest release artifacts
-    needs: [preflight, build]
+  package-node:
+    name: Package npm native bindings
+    needs: [gate, build-node-core, build-node-edge]
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      id-token: write
-      attestations: write
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: taiki-e/install-action@v2
-        with:
-          tool: cargo-cyclonedx@0.5.10,cyclonedx@0.33.1
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
-          package-manager-cache: false
 
-      - name: Package qql-core
-        run: cargo package --locked -p qql-core
-
-      - name: Package dependent crates
-        run: |
-          # These dependencies do not exist on crates.io before the first
-          # release. Package their source archives without resolving the
-          # workspace lockfile; the publish job verifies each crate after its
-          # dependencies have propagated through the registry.
-          cargo package --locked --no-verify --exclude-lockfile -p qql-plan
-          cargo package --locked --no-verify --exclude-lockfile -p qql-protocol
-          cargo package --locked --no-verify --exclude-lockfile -p qql-embed
-          cargo package --locked --no-verify --exclude-lockfile -p qql-convert
-          cargo package --locked --no-verify --exclude-lockfile -p qql
-          cargo package --locked --no-verify --exclude-lockfile -p qql-edge
-          cargo package --locked --no-verify --exclude-lockfile -p qql-cli
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: crates-${{ needs.preflight.outputs.version }}
-          path: target/package/*.crate
-          if-no-files-found: error
-
-      - name: Generate merged workspace CycloneDX SBOM
-        shell: bash
-        env:
-          VERSION: ${{ needs.preflight.outputs.version }}
-        run: |
-          set -euo pipefail
-          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
-          cargo cyclonedx --format json --all-features --manifest-path Cargo.toml
-          mapfile -t boms < <(find crates -name '*.cdx.json' -print | sort)
-          cyclonedx merge \
-            --input-files "${boms[@]}" \
-            --output-file "qql-rust-${VERSION}.cdx.json" \
-            --output-format json \
-            --hierarchical \
-            --name qql-rs \
-            --version "${VERSION}"
-          cyclonedx validate \
-            --input-file "qql-rust-${VERSION}.cdx.json" \
-            --fail-on-errors
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: sbom-rust-${{ needs.preflight.outputs.version }}
-          path: qql-rust-${{ needs.preflight.outputs.version }}.cdx.json
-          if-no-files-found: error
-
-      - name: Install npm packaging tools
+      - name: Install packaging tools
         run: |
           npm install --prefix crates/nqql --no-package-lock --omit=optional --no-audit --no-fund
           npm install --prefix crates/nqql-edge --no-package-lock --omit=optional --no-audit --no-fund
@@ -456,14 +481,93 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: node-packages-${{ needs.preflight.outputs.version }}
+          name: node-packages-${{ needs.gate.outputs.version }}
           path: dist/*.tgz
           if-no-files-found: error
+
+  build-wasm:
+    name: Package qql-wasm
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+
+      - name: Install wasm-pack
+        run: cargo install wasm-pack --locked --version 0.15.0
+
+      - name: Build web package
+        run: wasm-pack build crates/qql-wasm --release --target web --out-dir "$GITHUB_WORKSPACE/dist/qql-wasm"
+
+      - name: Include license and pack
+        run: |
+          cp LICENSE dist/qql-wasm/LICENSE
+          node -e 'const p = require("./dist/qql-wasm/package.json"); p.repository = { type: "git", url: "https://github.com/srimon12/qql-rs.git" }; p.publishConfig = { access: "public" }; require("fs").writeFileSync("./dist/qql-wasm/package.json", JSON.stringify(p, null, 2));'
+          npm pack ./dist/qql-wasm --ignore-scripts --pack-destination dist
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wasm-package-${{ needs.gate.outputs.version }}
+          path: dist/*.tgz
+          if-no-files-found: error
+
+  sbom-rust:
+    name: Generate Rust workspace SBOM
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-cyclonedx@0.5.10,cyclonedx@0.33.1
+
+      - name: Generate merged workspace CycloneDX SBOM
+        shell: bash
+        env:
+          VERSION: ${{ needs.gate.outputs.version }}
+        run: |
+          set -euo pipefail
+          export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          cargo cyclonedx --format json --all-features --manifest-path Cargo.toml
+          mapfile -t boms < <(find crates -name '*.cdx.json' -print | sort)
+          cyclonedx merge \
+            --input-files "${boms[@]}" \
+            --output-file "qql-rust-${VERSION}.cdx.json" \
+            --output-format json \
+            --hierarchical \
+            --name qql-rs \
+            --version "${VERSION}"
+          cyclonedx validate \
+            --input-file "qql-rust-${VERSION}.cdx.json" \
+            --fail-on-errors
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: sbom-rust-${{ needs.gate.outputs.version }}
+          path: qql-rust-${{ needs.gate.outputs.version }}.cdx.json
+          if-no-files-found: error
+
+  package-vscode:
+    name: Package VS Code extension
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
 
       - name: Package VSIX
         working-directory: editors/vscode
         env:
-          EXPECTED_VERSION: ${{ needs.preflight.outputs.version }}
+          EXPECTED_VERSION: ${{ needs.gate.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
@@ -481,19 +585,53 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          npm sbom --sbom-format cyclonedx > "qql-lang-vscode-${{ needs.preflight.outputs.version }}.cdx.json"
+          npm sbom --sbom-format cyclonedx > "qql-lang-vscode-${{ needs.gate.outputs.version }}.cdx.json"
 
       - uses: actions/upload-artifact@v7
         with:
-          name: vscode-extension-${{ needs.preflight.outputs.version }}
+          name: vscode-extension-${{ needs.gate.outputs.version }}
           path: editors/vscode/qql-lang.vsix
           if-no-files-found: error
 
       - uses: actions/upload-artifact@v7
         with:
-          name: sbom-vscode-${{ needs.preflight.outputs.version }}
-          path: editors/vscode/qql-lang-vscode-${{ needs.preflight.outputs.version }}.cdx.json
+          name: sbom-vscode-${{ needs.gate.outputs.version }}
+          path: editors/vscode/qql-lang-vscode-${{ needs.gate.outputs.version }}.cdx.json
           if-no-files-found: error
+
+  artifacts-ready:
+    name: All release artifacts ready
+    needs:
+      [
+        gate,
+        audit,
+        package-crates,
+        build-cli,
+        build-python-core,
+        build-python-edge,
+        package-node,
+        build-wasm,
+        sbom-rust,
+        package-vscode,
+      ]
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "All release artifacts built successfully."
+
+  attest:
+    name: Attest release artifacts
+    needs: [gate, artifacts-ready]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: crates-*
+          path: release-artifacts
+          merge-multiple: true
 
       - uses: actions/download-artifact@v8
         with:
@@ -515,19 +653,28 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: wasm-package-${{ needs.preflight.outputs.version }}
+          name: node-packages-${{ needs.gate.outputs.version }}
           path: release-artifacts
 
-      - name: Collect local package outputs for attestation
-        shell: bash
-        run: |
-          set -euo pipefail
-          mkdir -p release-artifacts
-          cp target/package/*.crate release-artifacts/
-          cp dist/*.tgz release-artifacts/
-          cp "qql-rust-${{ needs.preflight.outputs.version }}.cdx.json" release-artifacts/
-          cp editors/vscode/qql-lang.vsix release-artifacts/
-          cp "editors/vscode/qql-lang-vscode-${{ needs.preflight.outputs.version }}.cdx.json" release-artifacts/
+      - uses: actions/download-artifact@v8
+        with:
+          name: wasm-package-${{ needs.gate.outputs.version }}
+          path: release-artifacts
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: vscode-extension-${{ needs.gate.outputs.version }}
+          path: release-artifacts
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: sbom-rust-${{ needs.gate.outputs.version }}
+          path: release-artifacts
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: sbom-vscode-${{ needs.gate.outputs.version }}
+          path: release-artifacts
 
       - name: Generate release checksums
         working-directory: release-artifacts
@@ -557,17 +704,18 @@ jobs:
             release-artifacts/*.tar.gz
             release-artifacts/*.whl
             release-artifacts/*.tgz
-          sbom-path: release-artifacts/qql-rust-${{ needs.preflight.outputs.version }}.cdx.json
+          sbom-path: release-artifacts/qql-rust-${{ needs.gate.outputs.version }}.cdx.json
 
       - name: Attest VS Code SBOM (SBOM predicate)
         uses: actions/attest@v4
         with:
           subject-path: release-artifacts/qql-lang.vsix
-          sbom-path: release-artifacts/qql-lang-vscode-${{ needs.preflight.outputs.version }}.cdx.json
+          sbom-path: release-artifacts/qql-lang-vscode-${{ needs.gate.outputs.version }}.cdx.json
 
-      - uses: actions/upload-artifact@v7
+      - name: Upload attested GitHub release assets
+        uses: actions/upload-artifact@v7
         with:
-          name: release-assets-${{ needs.preflight.outputs.version }}
+          name: release-assets-${{ needs.gate.outputs.version }}
           path: |
             release-artifacts/qql-*.tar.gz
             release-artifacts/*.cdx.json
@@ -576,7 +724,7 @@ jobs:
 
   publish-crates:
     name: Publish crates.io
-    needs: [preflight, package-attest]
+    needs: [gate, artifacts-ready, attest]
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     environment: release
@@ -587,7 +735,7 @@ jobs:
       - name: Publish dependency chain
         env:
           CARGO_REGISTRY_TOKEN: ${{ secrets.CRATES_IO_TOKEN }}
-          VERSION: ${{ needs.preflight.outputs.version }}
+          VERSION: ${{ needs.gate.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
@@ -625,7 +773,7 @@ jobs:
 
   publish-pyqql:
     name: Publish pyqql to PyPI
-    needs: [preflight, package-attest]
+    needs: [gate, artifacts-ready, attest]
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     environment: release-pyqql
@@ -647,7 +795,7 @@ jobs:
 
   publish-pyqql-edge:
     name: Publish pyqql-edge to PyPI
-    needs: [preflight, package-attest]
+    needs: [gate, artifacts-ready, attest]
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     environment: release-pyqql-edge
@@ -667,9 +815,9 @@ jobs:
           skip-existing: true
           attestations: true
 
-  publish-npm:
-    name: Publish npm packages
-    needs: [preflight, package-attest]
+  publish-node:
+    name: Publish npm native bindings
+    needs: [gate, artifacts-ready, attest]
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     environment: release
@@ -711,12 +859,12 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: node-packages-${{ needs.preflight.outputs.version }}
+          name: node-packages-${{ needs.gate.outputs.version }}
           path: dist
 
       - name: Publish platform packages, then root packages
         env:
-          VERSION: ${{ needs.preflight.outputs.version }}
+          VERSION: ${{ needs.gate.outputs.version }}
         shell: bash
         run: |
           set -euo pipefail
@@ -811,12 +959,48 @@ jobs:
             exit 1
           fi
 
-      - name: Clean dist before wasm package download
-        run: rm -rf dist
+  publish-wasm:
+    name: Publish qql-wasm to npm
+    needs: [gate, artifacts-ready, attest]
+    if: ${{ github.event_name == 'push' }}
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "24"
+          package-manager-cache: false
+
+      - name: Ensure npm supports OIDC trusted publishing
+        run: |
+          set -euo pipefail
+          npm install -g npm@latest
+          npm --version
+          node -e '
+            const [maj, min, pat] = require("child_process")
+              .execSync("npm --version", { encoding: "utf8" })
+              .trim()
+              .split(".")
+              .map(Number);
+            const ok =
+              maj > 11 ||
+              (maj === 11 && min > 5) ||
+              (maj === 11 && min === 5 && pat >= 1);
+            if (!ok) {
+              console.error(
+                `npm ${maj}.${min}.${pat} is too old for Trusted Publishing; need >= 11.5.1`
+              );
+              process.exit(1);
+            }
+            console.log(`npm ${maj}.${min}.${pat} supports Trusted Publishing`);
+          '
 
       - uses: actions/download-artifact@v8
         with:
-          name: wasm-package-${{ needs.preflight.outputs.version }}
+          name: wasm-package-${{ needs.gate.outputs.version }}
           path: dist
 
       - name: Publish qql-wasm
@@ -848,8 +1032,7 @@ jobs:
 
   github-release:
     name: Publish GitHub release
-    needs:
-      [preflight, package-attest, publish-crates, publish-pyqql, publish-pyqql-edge, publish-npm]
+    needs: [gate, attest, publish-crates, publish-pyqql, publish-pyqql-edge, publish-node, publish-wasm]
     if: ${{ github.event_name == 'push' }}
     runs-on: ubuntu-latest
     permissions:
@@ -861,7 +1044,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: release-assets-${{ needs.preflight.outputs.version }}
+          name: release-assets-${{ needs.gate.outputs.version }}
           path: release-artifacts
 
       - name: Verify release checksums
@@ -874,7 +1057,7 @@ jobs:
           set -euo pipefail
           previous="$(git describe --tags --abbrev=0 HEAD^ 2>/dev/null || true)"
           {
-            echo "QQL ${{ needs.preflight.outputs.version }}"
+            echo "QQL ${{ needs.gate.outputs.version }}"
             echo
             if [[ -n "$previous" ]]; then
               echo "## Changes since $previous"
@@ -889,7 +1072,7 @@ jobs:
       - uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ github.ref_name }}
-          name: QQL ${{ needs.preflight.outputs.version }}
+          name: QQL ${{ needs.gate.outputs.version }}
           body_path: release-notes.md
           files: release-artifacts/*
           prerelease: ${{ contains(github.ref_name, '-alpha') || contains(github.ref_name, '-beta') || contains(github.ref_name, '-rc') }}
@@ -898,12 +1081,13 @@ jobs:
     name: Publish VS Code extension
     needs:
       [
-        preflight,
-        package-attest,
+        gate,
+        attest,
         publish-crates,
         publish-pyqql,
         publish-pyqql-edge,
-        publish-npm,
+        publish-node,
+        publish-wasm,
         github-release,
       ]
     if: ${{ github.event_name == 'push' }}
@@ -921,7 +1105,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: vscode-extension-${{ needs.preflight.outputs.version }}
+          name: vscode-extension-${{ needs.gate.outputs.version }}
           path: dist
 
       - name: Install vsce
