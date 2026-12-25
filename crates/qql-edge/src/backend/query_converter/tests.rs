@@ -339,6 +339,30 @@ fn test_acorn_search_params_conversion() {
     );
 }
 
+/// `PARAMS (max_sparse_dims = N)` lowers onto `qdrant_edge::SearchParams.max_sparse_dims`
+/// on `qdrant-edge` 0.10.0.
+#[test]
+fn test_max_sparse_dims_search_params_conversion() {
+    let params = SearchParamsRequest {
+        hnsw_ef: None,
+        exact: None,
+        acorn: None,
+        indexed_only: None,
+        quantization: None,
+        idf: None,
+        max_sparse_dims: Some(64),
+    };
+    let converted = convert_search_params(&params).expect("max_sparse_dims conversion");
+    assert_eq!(converted.max_sparse_dims, Some(64));
+
+    let none_params = SearchParamsRequest {
+        max_sparse_dims: None,
+        ..params
+    };
+    let converted_none = convert_search_params(&none_params).expect("none max_sparse_dims");
+    assert_eq!(converted_none.max_sparse_dims, None);
+}
+
 /// A grouped request lowers onto `GroupRequest` with the plan `limit` as
 /// the group count and `group_size` as the hits per group.
 #[test]

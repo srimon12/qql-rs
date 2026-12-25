@@ -76,7 +76,7 @@ FROM <collection>
 | Key | Values / rule |
 |---|---|
 | `hnsw_ef`, `exact`, `indexed_only` | HNSW tuning |
-| `max_sparse_dims` | Positive integer sparse search ceiling (1.21); rejects `exact = true`; edge rejects |
+| `max_sparse_dims` | Positive integer sparse search ceiling (1.21); rejects `exact = true`; REST, gRPC, and edge |
 | `acorn`, `max_selectivity` | Filter-aware search; `max_selectivity` in `(0, 1]` needs `acorn = true` |
 | `quantization` | `{ignore, rescore, oversampling}` |
 | `idf` | `'global'` or `WHERE <filter>` (sparse IDF corpus; not isolation) |
@@ -121,7 +121,7 @@ A failing member returns `ok = false`, no `data`, message `QQL-BATCH-QUERY-ERROR
 |---|---|
 | REST | Full surface incl. `SHOW QUOTAS` / `SET QUOTA` |
 | gRPC | Same plan as proto; no quotas (`QQL-GRPC-QUOTA`) |
-| Edge (`qdrant-edge` 0.10.0) | Supports `with_prefetch_scores` offline; rejects shards, quotas, `GROUP BY ... LOOKUP FROM`, PiPNN, strict mode, `rescoring_strategy`, `max_sparse_dims` (`QQL-EDGE-QUERY`), weighted DBSF, `fail_query` (`QQL-EDGE-UNSUPPORTED-*`). See [capabilities](https://qql.veristamp.in/docs/edge/capabilities/) |
+| Edge (`qdrant-edge` 0.10.0) | Supports `with_prefetch_scores` and `max_sparse_dims` offline; rejects shards, quotas, `GROUP BY ... LOOKUP FROM`, PiPNN, strict mode, `rescoring_strategy`, weighted DBSF, `fail_query` (`QQL-EDGE-UNSUPPORTED-*`). See [capabilities](https://qql.veristamp.in/docs/edge/capabilities/) |
 
 ## Routing table
 

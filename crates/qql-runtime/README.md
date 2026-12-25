@@ -59,7 +59,7 @@ batches). Implementations: `RestQdrant`, `GrpcQdrant`, `EdgeQdrant` (other crate
 |---------|----------------|--------|
 | REST | 6333 | OpenAPI **1.21.0** JSON body (`openapi.json`) |
 | gRPC | 6334 | tonic + public protos in `proto/` (1.21.0 pin) |
-| Edge | n/a | qdrant-edge **0.10.0** (with_prefetch_scores + IDF + ACORN + GROUP BY yes; quotas / SHARD / LOOKUP FROM / max_sparse_dims / rescoring_strategy no) |
+| Edge | n/a | qdrant-edge **0.10.0** (with_prefetch_scores + max_sparse_dims + IDF + ACORN + GROUP BY yes; quotas / SHARD / LOOKUP FROM / rescoring_strategy no) |
 
 Qdrant 1.21 additions flow through the same typed plan: `with_prefetch_scores`
 is a top-level `QueryRequest` / `QueryPoints.with_prefetch_scores` selector and

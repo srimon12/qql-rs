@@ -164,9 +164,9 @@ qql edge bootstrap docs --from http://localhost:6333
 
 Config: `~/.qql/edge.json`. Edge does **not** support custom `SHARD` / `CREATE SHARD KEY` or
 **`SHOW QUOTAS` / `SET QUOTA`** — use remote Qdrant (REST) for those. `GROUP BY` (without
-`LOOKUP FROM`), sparse `PARAMS (idf = …)`, ACORN, and `PARAMS (with_prefetch_scores = true)`
-are available offline (`qdrant-edge` 0.10); `max_sparse_dims` and `rescoring_strategy`
-fail closed.
+`LOOKUP FROM`), sparse `PARAMS (idf = …)`, `PARAMS (max_sparse_dims = N)`, ACORN, and
+`PARAMS (with_prefetch_scores = true)` are available offline (`qdrant-edge` 0.10);
+`rescoring_strategy` fails closed.
 
 Edge → edge `migrate` is rejected before any executor starts; publish edge data to a remote
 target with `qql --edge migrate <coll> --target-url <url>` (or `--source-edge`), and seed other

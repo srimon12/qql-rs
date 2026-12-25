@@ -24,7 +24,7 @@ Qdrant" hint.
 | Hybrid dense + sparse | yes | front-form or tail-form `USING HYBRID` |
 | Fusion RRF / DBSF | partial | plain `FUSION RRF` uses `k = 2`; parameterized form honors `PARAMS (rrf_k, weights)` (`rrf_weights` alias). Weighted `FUSION DBSF` fails `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS` (per-prefetch DBSF weights are not mapped to the engine yet) |
 | `PARAMS (with_prefetch_scores = true\|false)` | yes | `qdrant-edge` 0.10.0; same recursive `prefetch` hit tree as REST/gRPC (Qdrant 1.21) |
-| `PARAMS (max_sparse_dims)` | no | `QQL-EDGE-QUERY` (not supported by the edge backend yet) |
+| `PARAMS (max_sparse_dims)` | yes | `qdrant-edge` 0.10.0; approximate sparse query cutting (Qdrant 1.21) |
 | `rescoring_strategy` | no | create-time `QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS`; `ALTER` `QQL-EDGE-UNSUPPORTED-ALTER-PARAMS` |
 | MMR | yes | dense only |
 | Recommend | partial | `best_score` and `sum_scores` only |
@@ -316,8 +316,7 @@ embedded by the configured model work; point-id-only inputs fail with
 transports and are rejected offline with `QQL-EDGE-UNSUPPORTED-TIMEOUT` and
 `QQL-EDGE-UNSUPPORTED-CONSISTENCY`. `hnsw_ef`, `exact`, `acorn` (with
 `max_selectivity`), `quantization`, and `indexed_only` are honored.
-`with_prefetch_scores` is honored on `qdrant-edge` 0.10.0; `max_sparse_dims`
-is rejected with `QQL-EDGE-QUERY`.
+`with_prefetch_scores` and `max_sparse_dims` are honored on `qdrant-edge` 0.10.0.
 
 ## Transport
 

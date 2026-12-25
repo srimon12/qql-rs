@@ -488,9 +488,7 @@ LIMIT 10;
 ```
 {% /qqlExample %}
 
-Qdrant Server `1.21+` executes it. The edge backend rejects
-`PARAMS (max_sparse_dims = …)` with `QQL-EDGE-QUERY`; use remote Qdrant for
-this option.
+Qdrant Server `1.21+` and the edge backend (`qdrant-edge` 0.10.0) both execute it.
 
 ## Parameter binding & prepared queries
 

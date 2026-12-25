@@ -37,7 +37,7 @@ introduced in 1.20 / 1.21. The edge backend is an in-process engine on
 | Nested payload index `WITH (nested = ...)` (1.20) | yes | yes | yes |
 | Weighted fusion `PARAMS (weights)` | RRF + DBSF (DBSF 1.20.3) | RRF + DBSF (DBSF 1.20.3) | RRF only (DBSF weights not mapped yet) |
 | `PARAMS (with_prefetch_scores = true)` + recursive `prefetch` hits (1.21) | yes | yes | yes (`qdrant-edge` 0.10.0) |
-| `PARAMS (max_sparse_dims = N)` (1.21) | yes | yes | no (`QQL-EDGE-QUERY`) |
+| `PARAMS (max_sparse_dims = N)` (1.21) | yes | yes | yes (`qdrant-edge` 0.10.0) |
 | Collection `WITH PARAMS (rescoring_strategy = ...)` (1.21) | yes | yes | no (`QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS` / `-ALTER-PARAMS`) |
 | `SHOW QUOTAS` / `SET QUOTA` | yes | no | no |
 | Route affinity (`X-Qdrant-Route-Affinity`) | yes | yes | n/a |
@@ -90,8 +90,8 @@ Notes:
   for present-but-unscored stages and `0.0` preserved. `qdrant-edge` `0.10.0`
   executes it offline; `GROUP BY`, `CROSS RERANK`, `PREFETCH` sources,
   `QUERY POINTS`, and `true` without a prefetch fail closed.
-- **`max_sparse_dims`** is sent in `SearchParams`; edge rejects it with
-  `QQL-EDGE-QUERY`. **`rescoring_strategy`** is a top-level collection
+- **`max_sparse_dims`** is sent in `SearchParams` across REST, gRPC, and edge
+  (`qdrant-edge` 0.10.0). **`rescoring_strategy`** is a top-level collection
   create/update field; edge has no params setter and rejects it on create and
   alter.
 - **Snapshot `wait` proto sync**: the bundled `snapshots_service.proto`

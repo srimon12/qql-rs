@@ -157,7 +157,7 @@ Intel Mac users should disable default features and use `http-embedding` or
 |---------|------|
 | `PARAMS (idf = 'global' \| WHERE <filter>)` | **Supported** (qdrant-edge 0.10) |
 | `PARAMS (with_prefetch_scores = true \| false)` | **Supported** (qdrant-edge 0.10; per-prefetch hit tree matches REST/gRPC) |
-| `PARAMS (max_sparse_dims = N)` | **Unsupported** — rejected with `QQL-EDGE-QUERY` (use remote Qdrant) |
+| `PARAMS (max_sparse_dims = N)` | **Supported** (qdrant-edge 0.10; approximate sparse query cutting) |
 | `PARAMS (acorn = …, max_selectivity = …)` | **Supported** (qdrant-edge 0.10 wires ACORN into HNSW search) |
 | `QUERY … GROUP BY field [SIZE n] [LIMIT/OFFSET]` | **Supported** (qdrant-edge grouping driver; hits hydrated per output selector) |
 | `ALTER COLLECTION … WITH HNSW / WITH OPTIMIZERS` / `WITH VECTOR <name> (HNSW (…))` | **Supported** (persisted via `set_hnsw_config` / `set_optimizers_config` / `set_vector_hnsw_config`; the per-vector diff merges over the vector's effective config and pins the merged block) |
