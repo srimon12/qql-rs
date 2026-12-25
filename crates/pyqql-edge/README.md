@@ -80,7 +80,8 @@ fractional, or overflowing values fail closed with `QQL-VALIDATION-CONFIG`.
 | `SHARD`, quotas | Unsupported offline — use remote Qdrant (`QQL-EDGE-UNSUPPORTED-*`) |
 | Sparse `idf` | Supported (qdrant-edge 0.10) |
 | `with_prefetch_scores` | Supported (`ScoredPoint.prefetch`; `ExecutionReport.from_results` accepts hit `prefetch`) |
-| `max_sparse_dims`, `rescoring_strategy` | Rejected offline (`QQL-EDGE-QUERY` / `QQL-EDGE-UNSUPPORTED-*`) |
+| `max_sparse_dims` | Supported (qdrant-edge 0.10; approximate sparse query cutting) |
+| `rescoring_strategy` | Rejected offline (`QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS` / `-ALTER-PARAMS`) |
 | Models | Locked at executor construction |
 | Lifetime | Call `close()` before deleting `data_dir` |
 

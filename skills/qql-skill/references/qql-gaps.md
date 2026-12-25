@@ -29,7 +29,6 @@ Do **not** invent syntax for anything here. Everything not listed here and docum
 | Weighted `FUSION DBSF` (weighted RRF works; weights not mapped to engine yet) | `QQL-EDGE-UNSUPPORTED-DBSF-WEIGHTS` |
 | `BATCH ... PARAMS (on_error = 'fail_query')` (`fail_batch` works) | `QQL-EDGE-UNSUPPORTED-BATCH-ON-ERROR` |
 | `PARAMS (timeout\|consistency)` | `QQL-EDGE-UNSUPPORTED-TIMEOUT`, `-CONSISTENCY` |
-| `PARAMS (max_sparse_dims = ...)` | `QQL-EDGE-QUERY` (use remote Qdrant) |
 | `rescoring_strategy` on create / alter | `QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS` / `-ALTER-PARAMS` |
 | `ALTER ... WITH PARAMS` / `QUANTIZATION`; per-vector fields other than `HNSW`; sparse diffs | `-ALTER-PARAMS`, `-ALTER-QUANTIZATION`, `-VECTOR-DIFF`, `-SPARSE-DIFF` |
 | Create-time `WITH PARAMS` beyond `on_disk_payload` | `QQL-EDGE-UNSUPPORTED-COLLECTION-PARAMS` |
