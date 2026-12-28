@@ -396,7 +396,7 @@
     "publish": "npx @vscode/vsce publish"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.6.11",
+    "@biomejs/biome": "^2.6.12",
     "@types/node": "^26.6.12",
     "@types/vscode": "~1.138.0",
     "@vscode/vsce": "^4.1.1",
